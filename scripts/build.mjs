@@ -49,10 +49,55 @@ function main() {
       if (!file.endsWith('.json')) continue;
       fs.copyFileSync(path.join(rulesSource, file), path.join(rulesDist, file));
     }
-    console.log(`· 分类规则已拷贝到 ${path.relative(root, rulesDist)}`);
+  console.log(`· 分类规则已拷贝到 ${path.relative(root, rulesDist)}`);
   }
 
+  pruneStaleTests();
+
   console.log('构建完成。启动：node dist/host/main.js');
+}
+
+/**
+ * 删掉 dist/tests 里没有对应源文件的编译产物。
+ *
+ * 为什么需要：`pnpm test` 跑的是 `dist/tests/*.test.js`。删掉或改名一个测试后，
+ * 旧产物会留在 dist 里继续被加载，于是「源码里没有的测试」决定构建成败——
+ * 真实发生过：删掉 unit-pacer.test.ts 后，dist 里残留的旧产物 import 了不存在的模块，
+ * 整个测试套件报 ERR_MODULE_NOT_FOUND。
+ */
+function pruneStaleTests() {
+  const srcTests = path.join(root, 'src', 'tests');
+  const distTests = path.join(root, 'dist', 'tests');
+  if (!fs.existsSync(distTests)) return;
+  const expected = new Set();
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
+        expected.add(path.relative(srcTests, full).replace(/\.ts$/, '.js'));
+      }
+    }
+  };
+  if (fs.existsSync(srcTests)) walk(srcTests);
+
+  let removed = 0;
+  const sweep = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        sweep(full);
+        continue;
+      }
+      const rel = path.relative(distTests, full);
+      const base = rel.replace(/\.js\.map$/, '.js').replace(/\.d\.ts$/, '.js');
+      if (expected.has(base)) continue;
+      fs.rmSync(full, { force: true });
+      removed += 1;
+    }
+  };
+  sweep(distTests);
+  if (removed) console.log(`· 清理 ${removed} 个没有源文件的测试产物`);
 }
 
 main();

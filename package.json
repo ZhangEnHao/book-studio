@@ -18,9 +18,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/host/main.js",
     "dev": "node dist/host/main.js --dev",
-    "test": "node --test --test-isolation=none --test-concurrency=1 \"dist/tests/*.test.js\"",
-    "test:isolated": "node --test \"dist/tests/*.test.js\"",
-    "verify": "pnpm run build && pnpm run test",
+    "test": "node scripts/build.mjs && node --test --test-isolation=none --test-concurrency=1 \"dist/tests/*.test.js\"",
+    "test:only": "node --test --test-isolation=none --test-concurrency=1 \"dist/tests/*.test.js\"",
+    "test:isolated": "node scripts/build.mjs && node --test \"dist/tests/*.test.js\"",
+    "verify": "pnpm run clean && pnpm run build && pnpm run test:only",
     "clean": "node scripts/clean.mjs"
   },
   "devDependencies": {
