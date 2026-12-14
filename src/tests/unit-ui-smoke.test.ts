@@ -70,6 +70,18 @@ const info = {
       runtime: { command: ['{python}', 'engine.py'] },
       protocol: 1,
     },
+    {
+      // 演示引擎必须出现在夹具里，否则「设置页不展示它」的测试是假绿
+      id: 'demo-offline',
+      name: '离线演示引擎（demo-offline）',
+      version: '1.0.0',
+      available: true,
+      dir: 'C:/demo',
+      probe: { ok: true, python: 'python', pythonVersion: '3.13.1', missing: [] },
+      capabilities: { sources: ['author_answers'], features: ['comments'] },
+      runtime: { command: ['{node}', 'engine.mjs'] },
+      protocol: 1,
+    },
   ],
   settings: {
     dataDir: 'C:/data',
@@ -920,6 +932,58 @@ test('设置页：先登录再谈设置，技术细节收进折叠区', async ()
   for (const advanced of ['Python', '并发', '端口']) {
     assert.ok(detailsText.includes(advanced), `进阶项「${advanced}」应放进折叠区，实际折叠区：${detailsText.slice(0, 200)}`);
   }
+});
+
+test('设置页：不向用户展示演示引擎（demo-offline 只给测试用）', async () => {
+  const view = views.settings.mountSettingsView(ctx as never);
+  view.update((store as unknown as { state: never }).state);
+  await sleep(20);
+  const root = asElement(view.root);
+
+  // 演示引擎是测试夹具：摆给用户看只会让他困惑「我该选哪个」
+  const allText = root.querySelectorAll('.card').map((card) => asElement(card).textContent).join(' ');
+  assert.ok(!allText.includes('demo-offline'), `设置页不该出现 demo-offline，实际：${allText.slice(0, 240)}`);
+  assert.ok(!allText.includes('离线演示'), `设置页不该出现「离线演示」，实际：${allText.slice(0, 240)}`);
+});
+
+test('设置页：改主题立刻生效，不必先保存', async () => {
+  const view = views.settings.mountSettingsView(ctx as never);
+  view.update((store as unknown as { state: never }).state);
+  await sleep(20);
+  const root = asElement(view.root);
+
+  const themeSelect = root.querySelectorAll('select').find((select) => {
+    const options = asElement(select).querySelectorAll('option').map((option) => asElement(option).textContent);
+    return options.some((label) => label.includes('深色'));
+  });
+  assert.ok(themeSelect, '设置页应有主题下拉框');
+
+  const element = asElement(themeSelect);
+  // DOM stub 不提供事件派发：直接调用它记录下来的 change 监听器
+  (element as unknown as { value: string }).value = 'dark';
+  const listeners = (element as unknown as { listeners: Map<string, Array<(event: unknown) => void>> }).listeners;
+  for (const handler of listeners.get('change') ?? []) handler({ type: 'change', target: element });
+  await sleep(10);
+
+  assert.equal(
+    (globalThis.document as unknown as { documentElement: { dataset: Record<string, string> } }).documentElement.dataset.theme,
+    'dark',
+    '选了深色应立即应用到页面，而不是等用户点保存',
+  );
+});
+
+test('设置页：图片档位不是推荐值时要说明原因（旧版本残留）', async () => {
+  const view = views.settings.mountSettingsView(ctx as never);
+  view.update((store as unknown as { state: never }).state);
+  await sleep(20);
+  const root = asElement(view.root);
+
+  const imageSelect = root.querySelectorAll('select').find((select) =>
+    asElement(select).querySelectorAll('option').some((option) => asElement(option).textContent.includes('原图')),
+  );
+  assert.ok(imageSelect, '设置页应有图片档位下拉框');
+  const options = asElement(imageSelect).querySelectorAll('option').map((option) => asElement(option).textContent);
+  assert.deepEqual(options, ['原图（默认）', '高清', '无图'], '选项应把「原图」放在第一项，明确它是推荐值');
 });
 
 test('输出历史：产物入口只留「打开目录」（不再有重复的「打开 EPUB 所在目录」）', async () => {

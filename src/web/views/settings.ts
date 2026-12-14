@@ -6,6 +6,14 @@ import { buildButton } from '../components/button.js';
 import type { AppState } from '../store.js';
 import type { ViewContext, ViewInstance } from '../main.js';
 
+/** 推荐的图片档位；旧版本默认是「高清」，老设置文件里会残留。 */
+const DEFAULT_IMAGE_MODE = 'original';
+const IMAGE_MODE_LABEL: Record<string, string> = {
+  original: '原图',
+  hd: '高清',
+  none: '无图',
+};
+
 export function mountSettingsView(ctx: ViewContext): ViewInstance {
   const root = el('section', { class: 'view view-scroll' });
   const basicsCard = el('div', { class: 'card' });
@@ -51,6 +59,10 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
         );
         on(select, 'change', () => {
           form = { ...(form as AppSettings), [key]: select.value as never };
+          // 主题这类「看得见」的选项要立刻生效：等用户点保存再变，他会以为功能坏了
+          if (key === 'theme') {
+            document.documentElement.dataset.theme = select.value;
+          }
         });
         input = select;
       } else {
@@ -191,7 +203,10 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
           { value: 'original', label: '原图（默认）' },
           { value: 'hd', label: '高清' },
           { value: 'none', label: '无图' },
-        ]),
+        ],
+        form?.defaultImageMode && form.defaultImageMode !== DEFAULT_IMAGE_MODE
+          ? `当前是「${IMAGE_MODE_LABEL[form.defaultImageMode] ?? form.defaultImageMode}」，推荐用「原图」；这是早期版本留下的设置`
+          : undefined),
         field('界面主题', 'theme', 'select', [
           { value: 'light', label: '浅色' },
           { value: 'dark', label: '深色' },
@@ -303,8 +318,11 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
     );
   }
 
-  function renderPacks(state: AppState): void {
-    const cards = packs.map((pack) =>
+function renderPacks(state: AppState): void {
+    // 演示引擎是测试夹具（无网络、内置样例数据），对用户没有意义：
+    // 摆在设置页只会让人犹豫「我该选哪个」。它仍留在 packs/ 里给测试用。
+    const visiblePacks = packs.filter((pack) => !/^demo/i.test(pack.id) && !pack.id.includes('demo'));
+    const cards = visiblePacks.map((pack) =>
       el(
         'div',
         { style: 'border:1px solid var(--border);border-radius:9px;padding:10px 12px;margin-bottom:10px' },
@@ -329,7 +347,7 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
       'select',
       { class: 'select sm' },
       el('option', { value: '', selected: !(state.info?.settings.activePackId ?? '') }, '自动（优先真实引擎）'),
-      ...packs.map((pack) =>
+      ...visiblePacks.map((pack) =>
         el(
           'option',
           { value: pack.id, selected: state.info?.settings.activePackId === pack.id },
