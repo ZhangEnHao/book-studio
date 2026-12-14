@@ -177,7 +177,13 @@ export class TaskManager {
     return this.supervisor?.status() ?? null;
   }
 
-  /** 登录 / 检查登录态：日志通过 SSE 实时进界面。 */
+  /**
+   * 登录 / 检查登录态：日志通过 SSE 实时进界面。
+   *
+   * 登录成功后**自动**把浏览器里的 Cookie 接进设置并重启引擎，用户不需要再做任何事。
+   * 为什么必须重启：Cookie 是启动引擎进程时经环境变量传下去的，
+   * 不重启的话引擎一直按「没有 Cookie」跑浏览器模式——这正是之前「导入了却不生效」的原因。
+   */
   async login(taskIdless?: { timeoutMs?: number }): Promise<{ loggedIn: boolean; name: string }> {
     const supervisor = this.ensureSupervisor();
     const logger = new ScopedLogger(this.logBus, { source: 'engine', scope: 'auth' });
@@ -188,6 +194,10 @@ export class TaskManager {
       { idleTimeoutMs: 0 },
     );
     logger.info(result?.loggedIn ? `已登录：${result.name ?? ''}` : '未检测到登录态');
+    if (result?.loggedIn) {
+      const imported = await this.importCookieFromBrowser().catch(() => ({ ok: false, cookie: '', note: '' }));
+      if (imported.ok) logger.info('已自动接入登录凭据，后续抓取将走 HTTP 模式（更快）');
+    }
     return { loggedIn: Boolean(result?.loggedIn), name: result?.name ?? '' };
   }
 
@@ -222,6 +232,8 @@ export class TaskManager {
     }
     this.config.update({ cookie });
     logger.info(`已从浏览器导入 Cookie（${cookie.length} 字节），HTTP 模式可用`);
+    // 重启引擎让新 Cookie 生效（环境变量只在进程启动时读取）
+    await this.supervisor?.restart().catch(() => undefined);
     return { ok: true, cookie, note };
   }
 

@@ -302,6 +302,19 @@ export class EngineSupervisor {
     this.child = null;
     this.state = 'stopped';
   }
+
+  /**
+   * 重启引擎进程，让新的设置（Cookie、抓取方式）生效。
+   *
+   * 设置是进程启动时经环境变量传下去的，运行中改设置不会影响已启动的进程。
+   * 之前「导入了 Cookie 却仍走浏览器」就是这个原因。
+   */
+  async restart(): Promise<void> {
+    await this.stop();
+    // 主动停止不应被当成崩溃；清掉 lastError 以免状态显示为失败
+    this.lastError = undefined;
+    this.state = 'stopped';
+  }
 }
 
 export function delay(ms: number): Promise<void> {

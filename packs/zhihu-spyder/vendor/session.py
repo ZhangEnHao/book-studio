@@ -172,6 +172,12 @@ class ZhihuSession:
         self._browser = None
         self._page = None
         self._launched = False
+        # 节奏由服务器反馈决定：REQUEST_DELAY 只是起点（与 HTTP 路径共用一个实现）
+        try:
+            import pacer as _pacer_module
+            self.pacer = _pacer_module.Pacer(initial_ms=int(config.REQUEST_DELAY * 1000))
+        except Exception:  # noqa: BLE001
+            self.pacer = None
         self._connect()
 
     # ------------------------------------------------------------ 连接
@@ -325,7 +331,10 @@ class ZhihuSession:
             except Exception as exc:
                 logger.debug("预热检查失败: %s", exc)
             try:
+                # 自己计时：_FETCH_JS 不返回 elapsedMs，靠它会让「慢响应退让」永远不触发
+                _started = time.monotonic()
                 result = self._page.evaluate(_FETCH_JS, {"path": path})
+                result["__elapsedMs"] = int((time.monotonic() - _started) * 1000)
             except Exception as exc:
                 message = str(exc)
                 last = CrawlerError(f"页面内请求失败: {exc}")
@@ -351,6 +360,9 @@ class ZhihuSession:
                             f"接口要求登录/签名（{err.get('name')}: {err.get('message')}）。"
                             f"请先运行 python main.py login 登录知乎。")
                     raise CrawlerError(f"接口返回错误: {err.get('message') or err}")
+                # 一次顺利的请求：让节奏器知道可以收紧
+                if self.pacer is not None:
+                    self.pacer.on_success(int(result.get("__elapsedMs") or 0))
                 return data
             if status in allow_status:
                 return {"__status__": status}
@@ -370,12 +382,16 @@ class ZhihuSession:
                     raise AuthError("知乎要求登录后才能读取这个接口（40353）。"
                                     "请先运行 python main.py login 完成登录。")
                 last = RateLimitError("HTTP 403：被风控拦截")
+                if self.pacer is not None:
+                    self.pacer.on_throttle(403)
                 wait = 4 * attempt + random.uniform(0, 2)
                 logger.warning("被风控（第 %s 次），%.1fs 后重试", attempt, wait)
                 time.sleep(wait)
                 continue
             if status == 429 or "频繁" in str(data):
                 last = RateLimitError(f"HTTP {status}：被限流")
+                if self.pacer is not None:
+                    self.pacer.on_throttle(429)
                 wait = 3 * attempt + random.uniform(0, 2)
                 logger.warning("被限流（第 %s 次），%.1fs 后重试", attempt, wait)
                 time.sleep(wait)
@@ -504,8 +520,21 @@ class ZhihuSession:
 
     # ------------------------------------------------------------ 杂项
     def _sleep(self, attempt=1):
-        base = config.REQUEST_DELAY * (1 + 0.12 * (attempt - 1))
-        time.sleep(base + random.uniform(0, config.DELAY_JITTER))
+        """请求前等待：由 pacer 按服务器反馈给出，失败重试时按次数加长。
+
+        原实现是固定 REQUEST_DELAY + 抖动。真实数据显示这部分占到单条耗时的一半
+        （167 篇 703 秒）。改成按反馈收紧/退让后，请求总数不变，等待只花在需要时。
+        """
+        if self.pacer is None:
+            self._raw_sleep(config.REQUEST_DELAY + random.uniform(0, config.DELAY_JITTER))
+            return
+        base = self.pacer.current_seconds() * (1 + 0.12 * (attempt - 1))
+        self._raw_sleep(base + random.uniform(0, config.DELAY_JITTER))
+
+    def _raw_sleep(self, seconds):
+        """真正睡下去的那一处（测试注入点）。"""
+        if seconds > 0:
+            time.sleep(seconds)
 
     def close(self):
         """只断开连接，不关闭浏览器（登录态要留着，反复续跑更友好）。"""

@@ -72,26 +72,12 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
       return wrapper;
     };
 
-    // Cookie 不再让用户手工粘贴：登录一次后从浏览器直接导出。
-    const cookieState = el('span', { class: 'hint' }, form?.cookie ? '已导入（可重新导入覆盖）' : '尚未导入');
-    const importCookieButton = el('button', { class: 'btn sm', type: 'button' }, '从浏览器导入 Cookie');
-    on(importCookieButton, 'click', async () => {
-      importCookieButton.disabled = true;
-      cookieState.textContent = '正在从浏览器读取…';
-      try {
-        const result = await api.importCookie();
-        if (result.ok) {
-          form = { ...(form as AppSettings), cookie: result.cookie };
-          cookieState.textContent = `已导入（${result.cookie.length} 字节）`;
-        } else {
-          cookieState.textContent = result.note || '导入失败：先在「登录」里完成扫码';
-        }
-      } catch (error) {
-        cookieState.textContent = `导入失败：${(error as Error).message}`;
-      } finally {
-        importCookieButton.disabled = false;
-      }
-    });
+    // 登录一次即自动接入凭据，用户不需要再做任何额外操作。
+    const loginHint = el(
+      'span',
+      { class: 'hint' },
+      form?.cookie ? '已登录（凭据已自动保存）' : '还没登录：点上面「登录」，扫码一次即可',
+    );
 
     const signerInput = el('input', {
       class: 'input sm',
@@ -195,17 +181,11 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
         ),
       ),
       el('div', { class: 'grid-3' },
-        field('Python 解释器', 'pythonPath', 'text', undefined, '引擎包用它，默认 python / python3'),
-        field('Chrome / Edge 路径', 'chromePath', 'text', undefined, '留空自动探测；用 HTTP 模式可完全不装'),
         field('抓取方式', 'fetchDriver', 'select', [
-          { value: 'auto', label: '自动（有 Cookie 优先免 Chrome）' },
-          { value: 'http', label: 'HTTP + Cookie（完全免 Chrome）' },
-          { value: 'browser', label: '浏览器（Chrome 自动化）' },
+          { value: 'auto', label: '自动（推荐）' },
+          { value: 'http', label: '快速模式（不启动浏览器）' },
+          { value: 'browser', label: '浏览器模式（较慢）' },
         ]),
-        field('浏览器调试端口', 'chromeDebugPort', 'number', undefined, '与雪球插件错开（雪球 9222）'),
-        field('请求间隔（秒）', 'requestDelay', 'number', undefined, '越小越快，越容易被风控'),
-        field('正文并发', 'detailConcurrency', 'number', undefined, '1 最稳'),
-        field('图片并发', 'imageConcurrency', 'number', undefined, '下载图片的并发数'),
         field('默认图片档位', 'defaultImageMode', 'select', [
           { value: 'original', label: '原图（默认）' },
           { value: 'hd', label: '高清' },
@@ -217,15 +197,29 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
         ]),
         field('完成后自动提示', 'openOutputOnFinish', 'checkbox'),
       ),
-      el('div', { class: 'field', style: 'margin-top:12px' },
-        el('label', {}, '知乎 Cookie（HTTP 模式用，免装 Chrome）'),
-        el('div', { class: 'row' }, importCookieButton, cookieState),
-        el('span', { class: 'hint' }, '先在下方「登录」扫码一次，再点这里导入；之后 HTTP 模式即可免 Chrome 抓取'),
+      el(
+        'details',
+        { class: 'field', style: 'margin-top:8px' },
+        el('summary', { class: 'hint' }, '进阶设置（一般不用改）'),
+        el('div', { class: 'grid-3', style: 'margin-top:8px' },
+          field('Python 路径', 'pythonPath', 'text', undefined, '留空即自动查找'),
+          field('浏览器路径', 'chromePath', 'text', undefined, '留空即自动查找'),
+          field('浏览器端口', 'chromeDebugPort', 'number', undefined, '留空即默认'),
+          field('请求间隔（秒）', 'requestDelay', 'number', undefined, '仅作为起点，实际快慢由服务器反馈自动调整'),
+          field('正文并发', 'detailConcurrency', 'number', undefined, '1 最稳'),
+          field('图片并发', 'imageConcurrency', 'number', undefined, '下载图片的并发数'),
+        ),
       ),
-      el('div', { class: 'field', style: 'margin-top:8px' },
-        el('label', {}, '签名器命令（可选）'),
-        signerInput,
-        el('span', { class: 'hint' }, '深分页或评论接口被拦时可挂任意可执行程序：stdin 收 {d_c0,url}，stdout 输出 x-zse-96'),
+      el('div', { class: 'field', style: 'margin-top:12px' }, el('label', {}, '登录状态'), loginHint),
+      el(
+        'details',
+        { class: 'field', style: 'margin-top:12px' },
+        el('summary', { class: 'hint' }, '高级选项（一般不用改）'),
+        el('div', { class: 'field', style: 'margin-top:8px' },
+          el('label', {}, '签名器命令'),
+          signerInput,
+          el('span', { class: 'hint' }, '遇到深分页或评论抓不全时才会用到；不确定就留空'),
+        ),
       ),
     );
   }
