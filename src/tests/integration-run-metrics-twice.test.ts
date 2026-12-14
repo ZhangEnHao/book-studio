@@ -33,7 +33,13 @@ async function waitForTerminal(tasks: TaskManager, taskId: string, timeoutMs = 9
   throw new Error('等待任务结束超时');
 }
 
-test('连续两轮运行，第二轮的 metrics 也有命令计数', { timeout: 180000 }, async () => {
+/**
+ * 锁定「per-run 状态不能被长生命周期对象持有」。
+ *
+ * 三轮而不是两轮：引擎进程在**第二轮**才被复用，而统计收集器在第一轮创建 client 时定死。
+ * 两轮已能暴露，三轮才能证明「复用后每轮都重新取」而不是碰巧对了一次。
+ */
+test('连续三轮运行，每轮 metrics 都有命令计数', { timeout: 240000 }, async () => {
   const dir = tempDir('zhihu-studio-twice-');
   const config = new ConfigStore(dir);
   config.update({ activePackId: 'demo-offline', detailConcurrency: 1, requestDelay: 0.2 });
@@ -56,14 +62,16 @@ test('连续两轮运行，第二轮的 metrics 也有命令计数', { timeout: 
     const first = tasks.runtimeOf(task.id).result as { metrics?: { calls: number } } | undefined;
     assert.ok((first?.metrics?.calls ?? 0) > 0, '第一轮应该有命令计数');
 
-    // 第二轮：引擎进程大概率复用，正是故障发生的位置
-    await tasks.start(task.id);
-    assert.equal(await waitForTerminal(tasks, task.id), 'success');
-    const second = tasks.runtimeOf(task.id).result as { metrics?: { calls: number } } | undefined;
-    assert.ok(
-      (second?.metrics?.calls ?? 0) > 0,
-      `第二轮应该有命令计数，实际为 ${second?.metrics?.calls}`,
-    );
+    // 第二、三轮：引擎进程复用，正是故障发生的位置（旧实现从第二轮起恒为 0）
+    for (const round of [2, 3]) {
+      await tasks.start(task.id);
+      assert.equal(await waitForTerminal(tasks, task.id), 'success');
+      const metrics = (tasks.runtimeOf(task.id).result as { metrics?: { calls: number } } | undefined)?.metrics;
+      assert.ok(
+        (metrics?.calls ?? 0) > 0,
+        `第 ${round} 轮应该有命令计数，实际为 ${metrics?.calls}（per-run 状态被长生命周期对象持有会这样）`,
+      );
+    }
   } finally {
     await tasks.shutdown();
     logs.close();
