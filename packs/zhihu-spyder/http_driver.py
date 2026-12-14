@@ -302,23 +302,32 @@ class HttpDriver:
         html = self._get_html("%s/people/%s" % (ZHIHU_HOME, token))
         data = _initial_state(html)
         entities = (data.get("entities") or {}) if data else {}
-        people = (entities.get("people") or {})
-        record = people.get(token) or (list(people.values())[0] if people else {}) or {}
+        # 真实页面（2026-12-14 实测）：资料在 entities.users[token]，entities.people 是空的；
+        # 字段是 camelCase（name / urlToken / avatarUrl）。旧的 people + snake_case 写法
+        # 只对早期样例成立，保留作兜底。
+        record = (entities.get("users") or {}).get(token) or {}
+        if not record:
+            people = (entities.get("people") or {})
+            record = people.get(token) or (list(people.values())[0] if people else {}) or {}
         if not record:
             raise HttpDriverError("个人主页里没解析到用户资料：%s" % token)
+        counts = _tab_counts(html)
         return {
-            "token": record.get("url_token") or token,
-            "screenName": record.get("name") or token,
+            "token": record.get("urlToken") or record.get("url_token") or token,
+            "screenName": record.get("name") or record.get("screen_name") or token,
             "headline": record.get("headline") or "",
             "description": record.get("description") or "",
-            "avatarUrl": record.get("avatar_url") or "",
-            "profileUrl": "%s/people/%s" % (ZHIHU_HOME, record.get("url_token") or token),
-            # 字段名是全项目的 answers_count（复数）；写成单数会永远取到 0，
-            # 进而让「主页显示 187 回答」的账号被判成「没有可归档的内容」。
-            "answersCount": int(record.get("answers_count") or record.get("answer_count") or 0),
-            "articlesCount": int(record.get("articles_count") or 0),
-            "pinsCount": int(record.get("pins_count") or 0),
-            "followersCount": int(record.get("follower_count") or 0),
+            "avatarUrl": record.get("avatarUrl") or record.get("avatar_url") or "",
+            "profileUrl": "%s/people/%s" % (
+                ZHIHU_HOME,
+                record.get("urlToken") or record.get("url_token") or token,
+            ),
+            # 资料实体里没有计数（实测 users 记录不含任何 *count 字段）；
+            # 「回答 188」只出现在标签栏与 og:description 里，所以按 HTML 取。
+            "answersCount": _count_of(record, "answers_count", "answer_count", counts.get("answer", 0)),
+            "articlesCount": _count_of(record, "articles_count", counts.get("article", 0)),
+            "pinsCount": _count_of(record, "pins_count", counts.get("pin", 0)),
+            "followersCount": int(record.get("follower_count") or record.get("followerCount") or 0),
             "source": "http-ssr",
         }
 
@@ -482,6 +491,15 @@ class HttpDriver:
                 break
             state = _initial_state(html)
             rows = _list_rows_from_state(state, kind)
+            if not rows:
+                # 实测（2026-12-14）：知乎的列表页 SSR 里没有条目，列表是浏览器里
+                # 调接口现拼的。继续翻页只会白等，所以直接说清原因并停下。
+                self._log(
+                    "HTML 列表页第 %s 页里没有条目（知乎这个页面的清单要浏览器执行脚本才出现），"
+                    "HTTP 模式抓不到清单" % page_no,
+                    level="warn",
+                )
+                break
             fresh = []
             for raw in rows:
                 item = self.normalize_from_state(kind, raw)
@@ -693,6 +711,49 @@ def _list_rows_from_state(state, kind):
     bucket_name = {"answer": "answers", "article": "articles", "pin": "pins"}.get(kind, "answers")
     bucket = entities.get(bucket_name) or {}
     return list(bucket.values())
+
+
+# 主页标签栏：<a class="Tabs-link" href="/people/<token>/answers">回答<span class="Tabs-meta">188</span></a>
+_TAB_COUNT_RE = re.compile(
+    r'href="[^"]*/(answers|posts|pins|collections)"[^>]*>[^<]*<span[^>]*class="[^"]*Tabs-meta[^"]*"[^>]*>([\d,]+)</span>',
+    re.I,
+)
+_OG_ANSWER_COUNT_RE = re.compile(r"回答数\s*([\d,]+)")
+
+
+def _to_int(text):
+    try:
+        return int(str(text or "").replace(",", "").strip())
+    except ValueError:
+        return 0
+
+
+def _tab_counts(html):
+    """从主页标签栏取「回答 / 文章 / 想法」数量（实测唯一可靠的来源）。
+
+    资料实体里没有计数；og:description 里只有回答数，拿来做兜底。
+    """
+    counts = {}
+    for tab, raw in _TAB_COUNT_RE.findall(html or ""):
+        key = {"answers": "answer", "posts": "article", "pins": "pin", "collections": "collection"}.get(
+            tab.lower(), tab.lower()
+        )
+        counts.setdefault(key, _to_int(raw))
+    if "answer" not in counts:
+        meta = _OG_ANSWER_COUNT_RE.search(html or "")
+        if meta:
+            counts["answer"] = _to_int(meta.group(1))
+    return counts
+
+
+def _count_of(record, *candidates):
+    """按顺序取第一个非空的计数字段；最后一项是 HTML 兜底值。"""
+    *keys, fallback = candidates
+    for key in keys:
+        value = record.get(key)
+        if value not in (None, ""):
+            return int(value or 0)
+    return int(fallback or 0)
 
 
 def _entity_from_state(state, kind, item_id):

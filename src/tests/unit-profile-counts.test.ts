@@ -42,7 +42,7 @@ function runPython(script: string): string {
   return (run.stdout ?? '').trim();
 }
 
-test('SSR 资料解析：answers_count（复数）必须被读出来', { skip: SKIP }, () => {
+test('SSR 资料解析：真实页面里计数只在标签栏，资料实体在 entities.users', { skip: SKIP }, () => {
   const out = runPython(`
 import sys
 sys.path.insert(0, '.')
@@ -55,12 +55,21 @@ class Sink:
 
 class Probe(hd.HttpDriver):
     def _get_html(self, url, retries=None):
-        # 只保留解析需要的结构：entities.people.<token> 里的计数
-        return '''<script id="js-initialData" type="text/json">{"initialState":{"entities":{"people":{"9-31-77-69-50":{"url_token":"9-31-77-69-50","name":"异乡人","answers_count":187,"articles_count":0,"pins_count":111}}}}}</script>'''
+        # 真实主页结构（2026-12-14 实测，去掉无关脚本）：
+        # 1) 资料在 entities.users.<token>，字段是 camelCase，且**没有任何计数**；
+        # 2) 「回答 188 / 文章 0 / 想法 111」只出现在标签栏（与 og:description 的回答数）。
+        return '''<html><head>
+<meta property="og:description" content="电商十年防身行业老板 Gks397 回答数 188，获得 12,151 次赞同"/>
+</head><body>
+<a class="Tabs-link" href="/people/9-31-77-69-50/answers">回答<span class="Tabs-meta">188</span></a>
+<a class="Tabs-link" href="/people/9-31-77-69-50/posts">文章<span class="Tabs-meta">0</span></a>
+<a class="Tabs-link" href="/people/9-31-77-69-50/pins">想法<span class="Tabs-meta">111</span></a>
+<script id="js-initialData" type="text/json">{"initialState":{"entities":{"people":{},"users":{"9-31-77-69-50":{"urlToken":"9-31-77-69-50","name":"异乡人","headline":"电商十年防身行业老板 Gks397"}}}}}</script>
+</body></html>'''
 
 d = Probe(Sink(), cookie='z_c0=x')
 p = d._profile_from_html('9-31-77-69-50')
-print(p['answersCount'], p['articlesCount'], p['screenName'])
+print(p['answersCount'], p['articlesCount'], p['pinsCount'], p['screenName'], p['token'])
 `);
-  assert.equal(out, '187 0 异乡人');
+  assert.equal(out, '188 0 111 异乡人 9-31-77-69-50');
 });
