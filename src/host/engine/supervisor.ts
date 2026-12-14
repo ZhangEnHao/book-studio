@@ -200,7 +200,12 @@ export class EngineSupervisor {
     this.port = handshake.port;
     this.token = handshake.token || token;
 
-    const client = new EngineClient({ port: handshake.port, token: this.token, stats: this.stats });
+    // 传取值函数而不是实例：client 会跨轮次复用，统计是每轮新建的
+    const client = new EngineClient({
+      port: handshake.port,
+      token: this.token,
+      getStats: () => this.stats,
+    });
     try {
       const hello = await client.call<{
         engine?: { id?: string; version?: string; protocol?: number };

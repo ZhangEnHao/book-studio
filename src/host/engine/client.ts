@@ -29,10 +29,13 @@ export interface ClientOptions {
   token: string;
   host?: string;
   /**
-   * 可选统计收集器。挂在这里而不是每个调用点：
-   * 一处覆盖 call 与 stream，且不会漏掉某个新加的调用点。
+   * 统计收集器的**取值函数**（不是实例）。
+   *
+   * 必须是函数：client 只在引擎首次启动时创建一次，而统计是「每轮运行」的概念。
+   * 早先直接传实例，导致引擎进程复用后，后续每一轮都拿到最初那个 undefined，
+   * 日志里永远是「命令 0 次」（2026-12-14 的真实故障）。
    */
-  stats?: RunStats;
+  getStats?: () => RunStats | undefined;
 }
 
 let requestSeq = 0;
@@ -84,7 +87,7 @@ export class EngineClient {
     const noteCall = (ok: boolean): void => {
       if (settled) return;
       settled = true;
-      this.options.stats?.recordCall({ cmd, ms: Date.now() - startedAt, ok });
+      this.options.getStats?.()?.recordCall({ cmd, ms: Date.now() - startedAt, ok });
     };
     const socket = net.connect({ port: this.options.port, host: this.host });
     socket.setNoDelay(true);
@@ -152,7 +155,7 @@ export class EngineClient {
       if (!payload) return;
       // S3：包内请求事实上报——挂在这里，调用点无需各自传 onEvent
       if (payload.t === 'stats') {
-        this.options.stats?.recordRequestStats((payload as { req?: unknown }).req as never);
+        this.options.getStats?.()?.recordRequestStats((payload as { req?: unknown }).req as never);
       }
       if (payload.t === 'result' || payload.t === 'error') finished = true;
       options.onEvent?.(payload);
