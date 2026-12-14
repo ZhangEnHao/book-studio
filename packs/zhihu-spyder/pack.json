@@ -1,8 +1,8 @@
 {
   "id": "zhihu-spyder",
-  "name": "知乎爬虫引擎（zhihu-spyder）",
+  "name": "知乎文集抓取",
   "version": "1.1.0",
-  "description": "把本地 zhihu-spyder 技能包成可替换的抓取引擎。支持两种驱动：HTTP+Cookie（免 Chrome）与浏览器（Chrome）。",
+  "description": "把一位知乎作者的回答和专栏文章整理成书。登录一次就会记住，之后不用再管。",
   "protocol": 1,
   "runtime": {
     "command": ["{python}", "-u", "engine.py"],
@@ -48,4 +48,3 @@
     }
   ]
 }
-

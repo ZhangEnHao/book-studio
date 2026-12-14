@@ -61,7 +61,8 @@ const info = {
   packs: [
     {
       id: 'zhihu-spyder',
-      name: '知乎爬虫引擎',
+      // 与 packs/zhihu-spyder/pack.json 保持一致：界面上要显示中文名
+      name: '知乎文集抓取',
       version: '1.0.0',
       available: true,
       dir: 'C:/pack',
@@ -957,21 +958,38 @@ test('设置页：不向用户展示演示引擎（demo-offline 只给测试用�
   assert.ok(!allText.includes('demo-offline'), `设置页不该出现 demo-offline，实际：${allText.slice(0, 240)}`);
   assert.ok(!allText.includes('离线演示'), `设置页不该出现「离线演示」，实际：${allText.slice(0, 240)}`);
 
-  // 标题里的数量必须是「用户看得到的包数」，不能把隐藏的演示包算进去
+  // 标题不再带数量：只有一个引擎时「（1）」没有信息量（用户 2026-12-14 提出）
   const packTitle = root
     .querySelectorAll('h2')
     .map((h2) => asElement(h2).textContent)
-    .find((text) => text.includes('引擎包'));
-  assert.ok(packTitle, '应有一张引擎包卡片');
+    .find((text) => text.includes('抓取引擎'));
+  assert.ok(packTitle, '应有一张抓取引擎卡片');
+  assert.equal(packTitle, '抓取引擎', `标题应只写「抓取引擎」，实际：${packTitle}`);
+  assert.ok(!/（\d+）/.test(packTitle), `标题不该带数量，实际：${packTitle}`);
+
+  // 引擎的名字要说人话：中文名在前，内部标识不上首屏
   const visibleCount = root
     .querySelectorAll('.card')
-    .filter((card) => asElement(card).textContent.includes('zhihu-spyder') || asElement(card).textContent.includes('爬虫引擎'))
+    .filter((card) => asElement(card).textContent.includes('知乎文集抓取'))
     .length;
-  assert.equal(
-    packTitle,
-    `引擎包（${visibleCount}）`,
-    `标题数量应等于可见包数 ${visibleCount}，实际标题：${packTitle}`,
-  );
+  assert.ok(visibleCount >= 1, '应展示「知乎文集抓取」这个中文引擎名');
+
+  // 首屏 = 折叠区之外（目录、运行环境这些收在折叠区里，不算）
+  const firstScreenParts: string[] = [];
+  const walkFirstScreen = (node: unknown): void => {
+    const element = node as { tagName?: string; children?: unknown[]; textContent?: string };
+    if (element.tagName === 'DETAILS') return;
+    if (element.children?.length) {
+      for (const child of element.children) walkFirstScreen(child);
+      return;
+    }
+    if (element.textContent) firstScreenParts.push(element.textContent);
+  };
+  walkFirstScreen(root);
+  const firstScreenText = firstScreenParts.join(' ');
+  for (const raw of ['zhihu-spyder', 'author_answers', 'browser_login', 'auth_status', 'HTTP']) {
+    assert.ok(!firstScreenText.includes(raw), `首屏不该出现内部标识「${raw}」`);
+  }
 });
 
 test('设置页：关于卡只留必要信息，不引导用户导出日志', async () => {

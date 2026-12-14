@@ -333,10 +333,13 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
     );
   }
 
-function renderPacks(state: AppState): void {
+  function renderPacks(state: AppState): void {
     // 演示引擎是测试夹具（无网络、内置样例数据），对用户没有意义：
     // 摆在设置页只会让人犹豫「我该选哪个」。它仍留在 packs/ 里给测试用。
     const visiblePacks = packs.filter((pack) => !/^demo/i.test(pack.id) && !pack.id.includes('demo'));
+    const activeId = state.info?.settings.activePackId ?? '';
+    const activePack = visiblePacks.find((pack) => pack.id === activeId) ?? visiblePacks[0];
+
     const cards = visiblePacks.map((pack) =>
       el(
         'div',
@@ -344,36 +347,45 @@ function renderPacks(state: AppState): void {
         el(
           'div',
           { class: 'row', style: 'justify-content:space-between' },
-          el('strong', {}, `${pack.name} v${pack.version}`),
-          el('span', { class: `chip ${pack.available ? 'ok' : 'warn'}` }, pack.available ? '就绪' : `缺少：${pack.probe.missing.join('、')}`),
+          // 名字在前、版本在后且更小：用户只关心「这是什么」，版本是报问题时才用得上的
+          el('div', { class: 'row' }, el('strong', {}, pack.name), el('span', { class: 'small muted' }, `v${pack.version}`)),
+          el(
+            'span',
+            { class: `chip ${pack.available ? 'ok' : 'warn'}` },
+            pack.available ? '就绪' : `缺少：${pack.probe.missing.join('、')}`,
+          ),
         ),
         el('div', { class: 'small muted' }, pack.description ?? ''),
+        // 目录、运行环境这些是排错时 agent 才要看的：收进折叠区，不占首屏
         el(
-          'div',
-          { class: 'small muted' },
-          `抓取源：${pack.capabilities.sources.join('、')} · 能力：${pack.capabilities.features.join('、')}`,
+          'details',
+          { class: 'field', style: 'margin-top:6px' },
+          el('summary', { class: 'hint' }, '进阶信息（一般不用看）'),
+          el('div', { class: 'small muted ellipsis', style: 'margin-top:6px' }, `位置：${pack.dir}`),
+          ...(pack.probe.pythonVersion
+            ? [el('div', { class: 'small muted' }, `运行环境：Python ${pack.probe.pythonVersion}`)]
+            : []),
         ),
-        el('div', { class: 'small muted ellipsis' }, pack.dir),
-        pack.probe.pythonVersion ? el('div', { class: 'small muted' }, `Python ${pack.probe.pythonVersion} · ${pack.probe.python ?? ''}`) : null,
       ),
     );
 
     const packSelect = el(
       'select',
       { class: 'select sm' },
-      el('option', { value: '', selected: !(state.info?.settings.activePackId ?? '') }, '自动（优先真实引擎）'),
+      el('option', { value: '', selected: !activeId }, '自动选择'),
       ...visiblePacks.map((pack) =>
         el(
           'option',
-          { value: pack.id, selected: state.info?.settings.activePackId === pack.id },
-          `${pack.id}${pack.available ? '' : '（未就绪）'}`,
+          { value: pack.id, selected: activeId === pack.id },
+          `${pack.name}${pack.available ? '' : '（还没准备好）'}`,
         ),
       ),
     );
     on(packSelect, 'change', async () => {
       try {
         await api.saveSettings({ activePackId: packSelect.value });
-        ctx.toast(packSelect.value ? `已切换到引擎包 ${packSelect.value}` : '已恢复自动选择引擎包', 'info');
+        const chosen = visiblePacks.find((pack) => pack.id === packSelect.value);
+        ctx.toast(chosen ? `已改用「${chosen.name}」` : '已改回自动选择', 'info');
         await ctx.refresh();
       } catch (error) {
         ctx.toast((error as Error).message, 'error');
@@ -384,12 +396,30 @@ function renderPacks(state: AppState): void {
       el(
         'div',
         { class: 'card-head' },
-        el('h2', {}, `引擎包（${visiblePacks.length}）`),
-        el('div', { class: 'row' }, el('span', { class: 'small muted' }, '当前引擎'), packSelect),
+        // 标题不写数量：只有一个引擎时「（1）」没有信息量，只是噪音
+        el('h2', {}, '抓取引擎'),
         el('div', { class: 'spacer' }),
-        el('span', { class: 'small muted' }, 'packs/ 与数据目录/packs/ 都会被发现，放一个新目录就能接入'),
+        activePack
+          ? el('span', { class: `chip ${activePack.available ? 'ok' : 'warn'}` }, activePack.available ? '可用' : '缺少组件')
+          : el('span', { class: 'chip warn' }, '未找到'),
       ),
-      ...(cards.length ? cards : [el('div', { class: 'empty' }, '没有发现引擎包：packs/zhihu-spyder/pack.json 是否存在？')]),
+      ...(cards.length ? cards : [el('div', { class: 'empty' }, '没有找到可用的抓取引擎，请重新安装。')]),
+      // 切换引擎属于「一般不用改」：只有一个引擎时连这一项都不显示
+      ...(visiblePacks.length > 1
+        ? [
+            el(
+              'details',
+              { class: 'field' },
+              el('summary', { class: 'hint' }, '进阶信息（一般不用看）'),
+              el(
+                'div',
+                { class: 'row', style: 'margin-top:8px' },
+                el('span', { class: 'small muted' }, '使用哪个引擎'),
+                packSelect,
+              ),
+            ),
+          ]
+        : []),
     );
     void state;
   }
