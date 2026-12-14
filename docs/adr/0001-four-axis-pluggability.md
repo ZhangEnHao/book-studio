@@ -80,3 +80,12 @@
 - Anti-Corruption Layer（Microsoft）— https://learn.microsoft.com/en-us/azure/architecture/patterns/anti-corruption-layer
 - Terraform plugin protocol（主/次版本兼容）— https://developer.hashicorp.com/terraform/plugin/terraform-plugin-protocol
 - LLVM pass plugins（向流水线注入步骤）— https://llvm.org/docs/NewPassManager.html
+
+## 修订 2026-12-14
+
+决策 6 把排序轴与成书轴冻结，原意是「不为假设中的需求做抽象」。实施抓取吞吐与编排收敛时，遇到两处需要澄清的边界，现补充如下（不改变决策 6 的意图）：
+
+1. **书籍元数据的产出位置可以从排序轴移到接口上。** 判定标准是「小改动，且不改变该过滤器的功能」：`meta` 的内容与计算方式不变，只是从「排序阶段的副作用」变成「排序接口的返回值」。这类为消除隐式依赖而做的接口调整**允许**，不算破坏冻结。反之，凡是改变排序规则、字段集、成书产物内容或格式的改动，仍然禁止。
+2. **图片管线属于抓取轴，不属于成书轴。** 降档、只下被引用图、跨条目去重、并发与失败策略都可以改；成书轴的产物语义（引用的图片仍在产物里）不变。此前把「图片」隐式算作成书职责，是划分错误。
+
+另：抓取吞吐的验收目标不再用固定百分比，改为「先埋点得出时间归因预算，再据预算承诺可达成值」（见 `docs/specs/2026-12-14-fetch-throughput.md`）。ADR-0001 决策 1 的「轴内可换、轴外零改动」不受影响——预算与哈希验收只是在同一 seam 上增加了观测手段。
