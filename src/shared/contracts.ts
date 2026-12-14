@@ -329,6 +329,38 @@ export interface BuildResultSummary {
   warnings: string[];
   finishedAt: number;
   durationMs: number;
+  /**
+   * 本轮运行的引擎侧统计（Phase 0 埋点）。
+   *
+   * 只在结果与日志里使用；界面不展示（`itemsPerMinute` 这类派生值只进日志）。
+   * 字段刻意与 `RunStatsSnapshot` 同形，但不在此处 import，避免与流水线互相依赖。
+   */
+  metrics?: RunMetrics;
+}
+
+/** 一轮运行的引擎统计快照。 */
+export interface RunMetrics {
+  /** 引擎命令调用次数（含握手、关停）。 */
+  calls: number;
+  /** 失败的命令调用次数。 */
+  failed: number;
+  /** 按命令名分组。 */
+  byCmd: Record<string, number>;
+  /** 命令耗时合计（毫秒，含包内睡眠）。 */
+  totalMs: number;
+  maxMs: number;
+  /** 命令耗时 p95（最近秩）。 */
+  p95Ms: number;
+  /** 包内 HTTP 请求条数；旧包不上报时为 0。 */
+  requests: number;
+  /** 包内请求耗时合计（不含睡眠）。 */
+  requestMs: number;
+  /** 包内主动睡眠合计——时间归因预算的关键项。 */
+  sleepMs: number;
+  /** 响应体字节合计。 */
+  bytes: number;
+  /** 按 HTTP 状态码分组。 */
+  byStatus: Record<string, number>;
 }
 
 /** 输出历史（GUI 的「输出历史」区域读取）。 */

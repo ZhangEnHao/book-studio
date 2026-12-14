@@ -16,6 +16,7 @@ import { ensureDir, exists, readJsonSync } from '../util/fsx.js';
 import type { ScopedLogger } from '../logbus.js';
 import { EngineClient, EngineError } from './client.js';
 import { findChrome, probePython } from './packs.js';
+import type { RunStats } from '../pipeline/stats.js';
 
 export type EngineState = 'stopped' | 'starting' | 'ready' | 'failed';
 
@@ -58,6 +59,11 @@ export class EngineSupervisor {
   private capabilities?: { sources: string[]; features: string[] };
   /** 主动停止时不要报「启动失败」。 */
   private stopping = false;
+  /**
+   * 当前这一轮的统计收集器（由任务管理器每轮设置）。
+   * 放在这里而不是进程创建时：统计是「一轮运行」的概念，不是「一个进程」的。
+   */
+  stats?: RunStats;
 
   constructor(private readonly options: SupervisorOptions) {}
 
@@ -194,7 +200,7 @@ export class EngineSupervisor {
     this.port = handshake.port;
     this.token = handshake.token || token;
 
-    const client = new EngineClient({ port: handshake.port, token: this.token });
+    const client = new EngineClient({ port: handshake.port, token: this.token, stats: this.stats });
     try {
       const hello = await client.call<{
         engine?: { id?: string; version?: string; protocol?: number };

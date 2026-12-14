@@ -23,6 +23,7 @@ import type { ConfigStore } from '../config.js';
 import type { EventBus } from '../events.js';
 import { LogBus, ScopedLogger } from '../logbus.js';
 import { DEFAULT_STAGES } from '../pipeline/stages.js';
+import { createRunStats } from '../pipeline/stats.js';
 import { CancelledError, StageRegistry, type BuildState, type StageHooks } from '../pipeline/registry.js';
 import { WorkspaceStore, bookRootFor, findWorkspaceByTarget, newBuildId } from '../workspace/store.js';
 import { EngineSupervisor, EngineError } from '../engine/supervisor.js';
@@ -323,6 +324,11 @@ export class TaskManager {
 
     const registry = new StageRegistry(DEFAULT_STAGES);
 
+    // Phase 0：本轮引擎统计。挂到 supervisor 上，由 EngineClient 统一记账——
+    // 这样每一处 call/stream 都自动计入，不需要改动各个调用点。
+    const runStats = createRunStats();
+    this.ensureSupervisor().stats = runStats;
+
     try {
       if (!task.offline) {
         state.engine = (await this.ensureSupervisor().ensureReady()) as BuildState['engine'];
@@ -333,12 +339,23 @@ export class TaskManager {
       });
 
       const finishedAt = Date.now();
+      const metrics = runStats.snapshot();
       const summary: BuildResultSummary = {
         ...(state.result as BuildResultSummary),
         warnings: state.warnings,
         finishedAt,
         durationMs: finishedAt - startedAt,
+        metrics,
       };
+      // 归因预算：这几项决定「还能快多少」，所以每条都写进日志（界面不展示）
+      const seconds = Math.max(0.001, (finishedAt - startedAt) / 1000);
+      const perMinute = (summary.itemCount ?? 0) / seconds * 60;
+      logger.info(
+        `统计：命令 ${metrics.calls} 次（失败 ${metrics.failed}）· 请求 ${metrics.requests} 条`
+          + ` · 包内睡眠 ${(metrics.sleepMs / 1000).toFixed(1)}s · 请求耗时 ${(metrics.requestMs / 1000).toFixed(1)}s`
+          + ` · ${perMinute.toFixed(1)} 篇/分钟`,
+        { stage: 'report' },
+      );
       // 输出历史
       const root = state.store?.root;
       if (root) {

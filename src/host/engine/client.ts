@@ -8,6 +8,7 @@ import net from 'node:net';
 import readline from 'node:readline';
 
 import type { EngineCommand, EngineEvent } from '../../shared/contracts.js';
+import type { RunStats } from '../pipeline/stats.js';
 
 export class EngineError extends Error {
   readonly code: string;
@@ -27,6 +28,11 @@ export interface ClientOptions {
   port: number;
   token: string;
   host?: string;
+  /**
+   * 可选统计收集器。挂在这里而不是每个调用点：
+   * 一处覆盖 call 与 stream，且不会漏掉某个新加的调用点。
+   */
+  stats?: RunStats;
 }
 
 let requestSeq = 0;
@@ -73,6 +79,13 @@ export class EngineClient {
     options: { idleTimeoutMs?: number; signal?: AbortSignal; onEvent?: (event: EngineEvent) => void } = {},
   ): AsyncGenerator<EngineEvent, void, unknown> {
     const id = `r${Date.now().toString(36)}${(requestSeq += 1).toString(36)}`;
+    const startedAt = Date.now();
+    let settled = false;
+    const noteCall = (ok: boolean): void => {
+      if (settled) return;
+      settled = true;
+      this.options.stats?.recordCall({ cmd, ms: Date.now() - startedAt, ok });
+    };
     const socket = net.connect({ port: this.options.port, host: this.host });
     socket.setNoDelay(true);
     const lines = readline.createInterface({ input: socket, crlfDelay: Number.POSITIVE_INFINITY });
@@ -137,6 +150,10 @@ export class EngineClient {
         payload = { id, t: 'log', level: 'debug', msg: text } as EngineEvent;
       }
       if (!payload) return;
+      // S3：包内请求事实上报——挂在这里，调用点无需各自传 onEvent
+      if (payload.t === 'stats') {
+        this.options.stats?.recordRequestStats((payload as { req?: unknown }).req as never);
+      }
       if (payload.t === 'result' || payload.t === 'error') finished = true;
       options.onEvent?.(payload);
       queue.push(payload);
@@ -147,20 +164,28 @@ export class EngineClient {
       for (;;) {
         if (queue.length) {
           const event = queue.shift() as EngineEvent;
-          if (event.t === 'error') {
-            throw new EngineError(event.code, event.message, event.detail, event.retryable);
-          }
-          yield event;
-          if (event.t === 'result') return;
-          continue;
+        if (event.t === 'error') {
+          noteCall(false);
+          throw new EngineError(event.code, event.message, event.detail, event.retryable);
         }
-        if (failure) throw failure;
-        if (finished) return;
+        yield event;
+        if (event.t === 'result') {
+          noteCall(true);
+          return;
+        }
+        continue;
+      }
+      if (failure) {
+        noteCall(false);
+        throw failure;
+      }
+      if (finished) return;
         await new Promise<void>((resolve) => {
           notify = resolve;
         });
       }
     } finally {
+      noteCall(false);
       cleanup();
     }
   }
