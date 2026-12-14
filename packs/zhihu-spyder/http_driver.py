@@ -21,6 +21,7 @@ import urllib.parse
 import urllib.request
 
 from pagination import PageOutcome, PaginationPolicy, as_https
+from pacer import Pacer
 
 ZHIHU_HOME = (os.environ.get("ZHIHU_STUDIO_BASE_URL") or "https://www.zhihu.com").rstrip("/")
 UA = (
@@ -76,6 +77,8 @@ class HttpDriver:
         self.retries = int(retries or 3)
         self.timeout = int(timeout or 30)
         self.log_prefix = log_prefix
+        # 节奏由服务器反馈决定：delay 只是起点，之后由 Pacer 收紧/拉长
+        self.pacer = Pacer(initial_ms=int(self.delay * 1000))
         self._signature_blocked = False
         self._json_api_blocked = False
 
@@ -149,6 +152,8 @@ class HttpDriver:
             try:
                 with urllib.request.urlopen(request, timeout=self.timeout) as response:
                     body = response.read()
+                    elapsed_ms = int(max(0.0, time.monotonic() - started) * 1000)
+                    self.pacer.on_success(elapsed_ms)
                     self._report_stats(url, started, sleep_total, response.status, len(body))
                     return response.status, body
             except urllib.error.HTTPError as error:
@@ -157,6 +162,8 @@ class HttpDriver:
                     body = error.read()
                 except Exception:
                     body = b""
+                if Pacer.is_throttle_status(error.code):
+                    self.pacer.on_throttle(error.code)
                 self._report_stats(url, started, sleep_total, error.code, len(body))
                 if error.code in (403, 401) and for_json:
                     # 大概率是签名/登录问题，交给上层降级
@@ -170,7 +177,9 @@ class HttpDriver:
             except Exception as error:  # noqa: BLE001
                 last_error = HttpDriverError(str(error))
             if attempt < attempts:
-                wait = self.delay * (1 + attempt) + (0.4 * attempt)
+                # 重试等待以「当前节奏」为基准：节奏已被 on_throttle 拉长，
+                # 所以重试自然比常规请求更慢，不需要另设一套退避常数。
+                wait = self.pacer.current_seconds() * (1 + attempt) + (0.4 * attempt)
                 sleep_total += wait
                 self._log("请求失败（第 %s 次），%.1fs 后重试：%s" % (attempt, wait, last_error), level="warn")
                 time.sleep(wait)
@@ -419,24 +428,33 @@ class HttpDriver:
             )
             self._log("HTML 第 %s 页新增 %s 条（累计 %s）" % (page_no, len(fresh), len(collected)))
             page_no += 1
-            # 页间睡眠也计入预算：它不在 _request 内，漏了就会低估「纯等待」的占比
-            time.sleep(self.delay)
-            self._report_stats("page-gap:%s" % kind, time.monotonic(), self.delay, 0, 0)
+            # 页间等待由同一个节拍器给：与请求后间隔共享一个节奏，
+            # 否则两处各自 sleep 会叠加成「隐形加倍等待」
+            gap = self.pacer.current_seconds()
+            time.sleep(gap)
+            self._report_stats("page-gap:%s" % kind, time.monotonic(), gap, 0, 0)
         return collected
 
     # ------------------------------------------------------------ 单篇正文
     def item_detail(self, kind, item_id, url, image_mode="hd", assets_dir=""):
         """正文：先试接口（需要签名），失败就走内容页 SSR —— 后者不需要签名。"""
         api_kind = KIND_API.get(kind, "answers")
-        try:
-            data = self._get_json(
-                "%s/api/v4/%s/%s?include=content,voteup_count,comment_count,created_time,updated_time,title"
-                % (ZHIHU_HOME, api_kind, item_id)
-            )
-            if isinstance(data, dict) and data.get("content"):
-                return self._detail_payload(kind, item_id, url, data, route="http-api")
-        except Exception as error:  # noqa: BLE001
-            self._log("正文接口不可用（%s），改用内容页 SSR" % error, level="warn")
+        # 接口已被判定不可用（签名/限流）时不要再逐篇试探：
+        # 那等于每篇白跑一次注定失败的请求——既费时间，也在反复暴露自己。
+        if not self._json_api_blocked:
+            try:
+                data = self._get_json(
+                    "%s/api/v4/%s/%s?include=content,voteup_count,comment_count,created_time,updated_time,title"
+                    % (ZHIHU_HOME, api_kind, item_id)
+                )
+                if isinstance(data, dict) and data.get("content"):
+                    return self._detail_payload(kind, item_id, url, data, route="http-api")
+            except SignatureRequired:
+                # 正文接口也遇签名/403：整轮后续都别再来试了（列表路径同一开关）
+                self._json_api_blocked = True
+                self._log("正文接口需要签名（403/401），后续正文直接走内容页 SSR", level="warn")
+            except Exception as error:  # noqa: BLE001
+                self._log("正文接口不可用（%s），改用内容页 SSR" % error, level="warn")
 
         html = self._get_html(url)
         state = _initial_state(html)
