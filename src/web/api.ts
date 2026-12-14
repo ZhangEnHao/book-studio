@@ -70,6 +70,8 @@ export const api = {
   engineStatus: () => request<unknown>('GET', '/api/engine/status'),
   login: (timeoutMs = 300000) => request<{ loggedIn: boolean; name: string }>('POST', '/api/engine/login', { timeoutMs }),
   authStatus: () => request<{ loggedIn: boolean; name: string }>('GET', '/api/engine/auth-status'),
+  importCookie: () =>
+    request<{ ok: boolean; cookie: string; note: string }>('POST', '/api/engine/import-cookie', {}),
   selftest: () => request<{ ok: boolean; checks: Array<{ name: string; ok: boolean; detail: string }> }>(
     'POST',
     '/api/engine/selftest',
@@ -117,7 +119,7 @@ export const api = {
 export interface EventHandlers {
   onLog?: (entries: LogEntry[]) => void;
   onState?: (snapshot: TaskSnapshot) => void;
-  onProgress?: (payload: { taskId: string; runId: string; progress: RunProgress }) => void;
+  onProgress?: (payload: { taskId: string; runId: string; progress: RunProgress; stages?: RunProgress[] }) => void;
   onToast?: (payload: { message: string; level: string }) => void;
   onStatus?: (connected: boolean) => void;
 }
@@ -149,7 +151,12 @@ export function subscribeEvents(handlers: EventHandlers, sinceSeq = 0): () => vo
     source.addEventListener('progress', (event) => {
       try {
         handlers.onProgress?.(
-          JSON.parse((event as MessageEvent).data) as { taskId: string; runId: string; progress: RunProgress },
+          JSON.parse((event as MessageEvent).data) as {
+            taskId: string;
+            runId: string;
+            progress: RunProgress;
+            stages?: RunProgress[];
+          },
         );
       } catch {
         /* ignore */

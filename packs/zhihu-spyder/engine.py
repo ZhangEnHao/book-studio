@@ -72,6 +72,8 @@ def worker_loop(work_queue, log_file):
                 data = binding.auth_status(request.args)
             elif request.cmd == "auth.login":
                 data = binding.auth_login(request.args)
+            elif request.cmd == "auth.cookie":
+                data = binding.auth_cookie(request.args)
             elif request.cmd == "profile.resolve":
                 data = binding.profile_resolve(request.args)
             elif request.cmd == "source.list":

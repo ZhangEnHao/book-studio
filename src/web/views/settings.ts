@@ -72,15 +72,25 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
       return wrapper;
     };
 
-    const cookieArea = el('textarea', {
-      class: 'textarea',
-      style: 'min-height:64px',
-      placeholder: 'z_c0=...; d_c0=...; _xsrf=...',
-      spellcheck: 'false',
-    });
-    cookieArea.value = form?.cookie ?? '';
-    on(cookieArea, 'input', () => {
-      form = { ...(form as AppSettings), cookie: cookieArea.value.trim() };
+    // Cookie 不再让用户手工粘贴：登录一次后从浏览器直接导出。
+    const cookieState = el('span', { class: 'hint' }, form?.cookie ? '已导入（可重新导入覆盖）' : '尚未导入');
+    const importCookieButton = el('button', { class: 'btn sm', type: 'button' }, '从浏览器导入 Cookie');
+    on(importCookieButton, 'click', async () => {
+      importCookieButton.disabled = true;
+      cookieState.textContent = '正在从浏览器读取…';
+      try {
+        const result = await api.importCookie();
+        if (result.ok) {
+          form = { ...(form as AppSettings), cookie: result.cookie };
+          cookieState.textContent = `已导入（${result.cookie.length} 字节）`;
+        } else {
+          cookieState.textContent = result.note || '导入失败：先在「登录」里完成扫码';
+        }
+      } catch (error) {
+        cookieState.textContent = `导入失败：${(error as Error).message}`;
+      } finally {
+        importCookieButton.disabled = false;
+      }
     });
 
     const signerInput = el('input', {
@@ -209,8 +219,8 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
       ),
       el('div', { class: 'field', style: 'margin-top:12px' },
         el('label', {}, '知乎 Cookie（HTTP 模式用，免装 Chrome）'),
-        cookieArea,
-        el('span', { class: 'hint' }, '在浏览器打开知乎 → F12 → Network → 任意请求 → 复制 Request Headers 里的 Cookie 整串（需含 z_c0、d_c0）'),
+        el('div', { class: 'row' }, importCookieButton, cookieState),
+        el('span', { class: 'hint' }, '先在下方「登录」扫码一次，再点这里导入；之后 HTTP 模式即可免 Chrome 抓取'),
       ),
       el('div', { class: 'field', style: 'margin-top:8px' },
         el('label', {}, '签名器命令（可选）'),
@@ -413,4 +423,3 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
     },
   };
 }
-

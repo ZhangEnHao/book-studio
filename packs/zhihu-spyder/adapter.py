@@ -270,6 +270,41 @@ class Adapter:
         ok, name = session.login_state()
         if ok:
             return {"loggedIn": True, "name": name}
+
+    def auth_cookie(self, args):
+        """从已登录的浏览器上下文导出 Cookie 头，供 HTTP 模式使用。
+
+        用户不想手工 F12 复制：浏览器本来就登录着，直接读它。
+        读不到就明确说原因，让界面引导去登录，而不是返回空串假装成功。
+        """
+        session = self._ensure_session()
+        ok, name = session.login_state()
+        if not ok:
+            return {
+                "cookie": "",
+                "loggedIn": False,
+                "name": name or "",
+                "note": "浏览器里没有检测到登录态，请先点「登录」完成扫码",
+            }
+        try:
+            cookies = session._context().cookies(["https://www.zhihu.com"])
+        except Exception as error:  # noqa: BLE001
+            return {
+                "cookie": "",
+                "loggedIn": True,
+                "name": name or "",
+                "note": "读取浏览器 Cookie 失败：%s" % error,
+            }
+        header = http_driver_module.cookies_to_header(cookies) if http_driver_module else ""
+        if not header:
+            return {
+                "cookie": "",
+                "loggedIn": True,
+                "name": name or "",
+                "note": "浏览器里没有知乎 Cookie，请先打开一次知乎页面",
+            }
+        self.sink.log("已从浏览器导出 Cookie（%d 字节）" % len(header), scope="auth")
+        return {"cookie": header, "loggedIn": True, "name": name or "", "note": ""}
         self.sink.log("已打开知乎登录页，请在弹出的浏览器里完成登录（扫码或密码都行）", scope="auth")
         page = session.show_page(skill_config.ZHIHU_HOME + "signin", wait_ms=2000)
         try:

@@ -97,6 +97,8 @@ export function buildRouter(deps: ApiDeps): Router {
     return ok(result);
   });
 
+  router.post('/api/engine/import-cookie', async () => ok(await tasks.importCookieFromBrowser()));
+
   router.post('/api/engine/selftest', async () => ok(await tasks.selftest()));
 
   // ---------------------------------------------------------------- 任务

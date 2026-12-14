@@ -128,6 +128,11 @@ export interface TaskConfig {
   id: string;
   /** 知乎链接 / url_token / 昵称。 */
   target: string;
+  /**
+   * 创建时间（毫秒）。界面按它「新任务在前」排；
+   * 早期版本的任务没有这个字段，读取时按 0 处理（排在新建任务之后，彼此保持原顺序）。
+   */
+  createdAt?: number;
   /** 抓取方式覆盖（留空沿用全局设置）。 */
   fetchDriver?: FetchDriver;
   /** 书名，留空则用「（昵称）的知乎（回答合集 / 文章合集 / 文集）」（见 shared/naming.ts）。 */
@@ -182,6 +187,13 @@ export interface TaskRuntime {
   finishedAt?: number;
   message?: string;
   progress?: RunProgress;
+  /**
+   * 本轮各阶段的最后一条进度（含 `elapsedMs`）。
+   *
+   * 只留 `progress`（当前阶段）时，跑完就只剩下最后一个阶段，
+   * 界面上便只能看到「收尾 0s」——之前每个节点用了多久全丢了。
+   */
+  stages?: RunProgress[];
   result?: BuildResultSummary;
 }
 
@@ -205,6 +217,10 @@ export interface RunProgress {
   total: number;
   message: string;
   updatedAt: number;
+  /** 本阶段开始时间（`start` 时写入，用于跑动中显示实时耗时）。 */
+  startedAt?: number;
+  /** 本阶段实际耗时（毫秒）：只在该阶段结束时才有值。 */
+  elapsedMs?: number;
 }
 
 /** 流水线阶段标识；顺序即执行顺序。 */
@@ -474,6 +490,8 @@ export type EngineCommand =
   | 'hello'
   | 'auth.status'
   | 'auth.login'
+  /** 从已登录浏览器导出 Cookie 头（HTTP 模式用，免手工粘贴）。 */
+  | 'auth.cookie'
   | 'profile.resolve'
   | 'source.list'
   | 'item.detail'

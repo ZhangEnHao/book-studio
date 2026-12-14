@@ -185,6 +185,33 @@ export class TaskManager {
     return { loggedIn: Boolean(result?.loggedIn), name: result?.name ?? '' };
   }
 
+  /**
+   * 从已登录的浏览器导出 Cookie，直接写进设置，供 HTTP 模式使用。
+   *
+   * 用户明确不要「F12 手工粘贴」这条路；登录本来就要扫码一次，
+   * 把登录产生的 Cookie 自动接上，是他能接受的最省事形态。
+   * 导出为空时**不覆盖**已有设置，避免一次失败把可用的 Cookie 清掉。
+   */
+  async importCookieFromBrowser(): Promise<{ ok: boolean; cookie: string; note: string }> {
+    const supervisor = this.ensureSupervisor();
+    const logger = new ScopedLogger(this.logBus, { source: 'engine', scope: 'auth' });
+    const client = await supervisor.ensureReady();
+    const result = await client.call<{ cookie?: string; loggedIn?: boolean; note?: string }>(
+      'auth.cookie',
+      {},
+      { idleTimeoutMs: 120000 },
+    );
+    const cookie = (result?.cookie ?? '').trim();
+    const note = result?.note ?? '';
+    if (!cookie) {
+      logger.warn(`未能从浏览器导出 Cookie：${note || '原因未知'}`);
+      return { ok: false, cookie: '', note: note || '未能从浏览器导出 Cookie' };
+    }
+    this.config.update({ cookie });
+    logger.info(`已从浏览器导入 Cookie（${cookie.length} 字节），HTTP 模式可用`);
+    return { ok: true, cookie, note };
+  }
+
   async selftest(): Promise<unknown> {
     const supervisor = this.ensureSupervisor();
     const client = await supervisor.ensureReady();

@@ -60,6 +60,27 @@ def _extract_d_c0(cookie):
     return ""
 
 
+def cookies_to_header(cookies):
+    """把 Playwright/CDP 的 cookie 列表拼成 HTTP `Cookie:` 头。
+
+    只取知乎域：浏览器上下文里还躺着别的站点 cookie，
+    混进来会让请求头超长，也可能被服务端判为异常。
+    空值或无名项直接跳过——宁缺一条，不发坏头。
+    """
+    parts = []
+    for item in cookies or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        domain = str(item.get("domain") or "").strip().lower()
+        if domain and "zhihu.com" not in domain:
+            continue
+        parts.append("%s=%s" % (name, str(item.get("value") or "")))
+    return "; ".join(parts)
+
+
 class HttpDriver:
     """
     cookie 模式驱动。
