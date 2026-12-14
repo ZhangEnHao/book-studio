@@ -879,6 +879,49 @@ test('输出视图与设置视图能挂载', async () => {
   assert.ok(settingsRoot.querySelectorAll('button').some((button) => button.textContent.includes('登录知乎')));
 });
 
+test('设置页：先登录再谈设置，技术细节收进折叠区', async () => {
+  const view = views.settings.mountSettingsView(ctx as never);
+  view.update((store as unknown as { state: never }).state);
+  await sleep(20);
+  const root = asElement(view.root);
+
+  // 1) 用户唯一的必做动作是登录，它必须排在所有设置之前
+  const cardTitles = root
+    .querySelectorAll('.card')
+    .map((card) => asElement(card).querySelectorAll('h2').map((h2) => asElement(h2).textContent)[0] ?? '')
+    .filter(Boolean);
+  assert.ok(cardTitles.length >= 2, '设置页应有多张卡片');
+  assert.ok(
+    cardTitles[0].includes('登录'),
+    `第一张卡应是登录（用户唯一的必做动作），实际顺序：${cardTitles.join(' → ')}`,
+  );
+
+  // 2) 首屏（折叠区之外）不出现技术词：用户是小白，看到 Cookie/F12 会劝退
+  const visibleText: string[] = [];
+  const walk = (node: unknown): void => {
+    const element = node as { tagName?: string; children?: unknown[]; textContent?: string };
+    if (element.tagName === 'DETAILS') return; // 折叠区内部不计入首屏
+    if (element.children?.length) {
+      for (const child of element.children) walk(child);
+      return;
+    }
+    if (element.textContent) visibleText.push(element.textContent);
+  };
+  walk(root);
+  const firstScreen = visibleText.join(' ');
+  for (const jargon of ['Cookie', 'F12', 'z_c0', 'd_c0']) {
+    assert.ok(!firstScreen.includes(jargon), `首屏不该出现技术词「${jargon}」，实际：${firstScreen.slice(0, 200)}`);
+  }
+
+  // 3) 技术项必须存在于折叠区里（不是删掉，而是收起来）
+  const details = root.querySelectorAll('details');
+  assert.ok(details.length >= 1, '应有至少一个折叠区');
+  const detailsText = details.map((node) => asElement(node).textContent).join(' ');
+  for (const advanced of ['Python', '并发', '端口']) {
+    assert.ok(detailsText.includes(advanced), `进阶项「${advanced}」应放进折叠区，实际折叠区：${detailsText.slice(0, 200)}`);
+  }
+});
+
 test('输出历史：产物入口只留「打开目录」（不再有重复的「打开 EPUB 所在目录」）', async () => {
   const view = views.outputs.mountOutputsView(ctx as never);
   const element = asElement(view.root);

@@ -12,7 +12,8 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
   const engineCard = el('div', { class: 'card' });
   const packsCard = el('div', { class: 'card' });
   const aboutCard = el('div', { class: 'card' });
-  root.append(basicsCard, engineCard, packsCard, aboutCard);
+    // 顺序即引导：用户唯一的必做动作（登录）放在最前，其余设置都在它之后
+    root.append(engineCard, basicsCard, packsCard, aboutCard);
 
   let form: AppSettings | null = null;
   let authInfo: { loggedIn: boolean; name: string } | null = null;
@@ -249,44 +250,56 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
       el(
         'div',
         { class: 'card-head' },
-        el('h2', {}, '登录与引擎自检'),
+        el('h2', {}, '登录'),
         status,
         el('div', { class: 'spacer' }),
-        buildButton('检查登录态', '', async () => {
-          try {
-            authInfo = await api.authStatus();
-            ctx.toast(authInfo.loggedIn ? `已登录：${authInfo.name}` : '未登录', authInfo.loggedIn ? 'info' : 'warn');
-            render(state);
-          } catch (error) {
-            ctx.toast(`检查失败：${(error as Error).message}`, 'error');
-          }
-        }),
         buildButton('登录知乎', 'primary', async () => {
-          ctx.toast('已打开浏览器登录页，请在弹出窗口里完成登录（最多等 5 分钟）', 'info');
+          ctx.toast('已打开登录窗口，扫码完成即可，登录后会自动记住', 'info');
           try {
             authInfo = await api.login(300000);
-            ctx.toast(authInfo.loggedIn ? `登录成功：${authInfo.name}` : '未检测到登录态', authInfo.loggedIn ? 'info' : 'warn');
+            ctx.toast(
+              authInfo.loggedIn ? `登录成功：${authInfo.name}` : '还没完成登录，可以再点一次',
+              authInfo.loggedIn ? 'info' : 'warn',
+            );
             render(state);
           } catch (error) {
             ctx.toast(`登录失败：${(error as Error).message}`, 'error');
-          }
-        }),
-        buildButton('离线自检', '', async () => {
-          try {
-            selftest = await api.selftest();
-            ctx.toast(selftest.ok ? '自检通过' : '自检有未通过项', selftest.ok ? 'info' : 'warn');
-            render(state);
-          } catch (error) {
-            ctx.toast(`自检失败：${(error as Error).message}`, 'error');
           }
         }),
       ),
       el(
         'div',
         { class: 'small muted' },
-        '登录态保存在数据目录下的 browser-profile 里，一次登录长期有效；换机器或清 cookie 后重新登录即可。',
+        '登录一次就够了，之后会一直记得。换电脑或清理过浏览器数据时，回来再点一次「登录知乎」。',
       ),
-      checks ?? el('div', {}),
+      el(
+        'details',
+        { class: 'field', style: 'margin-top:10px' },
+        el('summary', { class: 'hint' }, '遇到问题时（检查登录、自检）'),
+        el(
+          'div',
+          { class: 'row', style: 'margin-top:8px' },
+          buildButton('检查登录状态', '', async () => {
+            try {
+              authInfo = await api.authStatus();
+              ctx.toast(authInfo.loggedIn ? `已登录：${authInfo.name}` : '还没登录', authInfo.loggedIn ? 'info' : 'warn');
+              render(state);
+            } catch (error) {
+              ctx.toast(`检查失败：${(error as Error).message}`, 'error');
+            }
+          }),
+          buildButton('运行自检', '', async () => {
+            try {
+              selftest = await api.selftest();
+              ctx.toast(selftest.ok ? '自检通过' : '自检有未通过项', selftest.ok ? 'info' : 'warn');
+              render(state);
+            } catch (error) {
+              ctx.toast(`自检失败：${(error as Error).message}`, 'error');
+            }
+          }),
+        ),
+        checks ?? el('div', {}),
+      ),
     );
   }
 
