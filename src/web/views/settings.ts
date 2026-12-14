@@ -62,7 +62,20 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
           form = { ...(form as AppSettings), [key]: select.value as never };
           // 主题这类「看得见」的选项要立刻生效：等用户点保存再变，他会以为功能坏了
           if (key === 'theme') {
-            applyTheme(select.value as 'system' | 'light' | 'dark');
+            const theme = select.value as 'system' | 'light' | 'dark';
+            applyTheme(theme);
+            // 光改屏幕不算数：切到别的浏览器页签再回来，界面会按服务端存的旧主题重画，
+            // 于是「刚选的深色又变回浅色」。所以选完顺手存下来，不用再点保存。
+            void api
+              .saveSettings({ theme })
+              .then((saved) => {
+                form = { ...(form as AppSettings), theme: saved.settings.theme };
+                // 让界面状态跟上：否则下一次进设置页读到的还是旧主题
+                void ctx.refresh();
+              })
+              .catch((error: Error) => {
+                ctx.toast(`主题没能保存（切走页签会变回去）：${error.message}`, 'warn');
+              });
           }
         });
         input = select;

@@ -249,6 +249,11 @@ before(async () => {
     if (data === undefined && /^POST \/api\/tasks\/[^/]+\/recognize$/.test(key)) data = recognizedProfile;
     if (data === undefined && /^POST \/api\/tasks\/[^/]+\/preview$/.test(key)) data = { items: [], kinds: {} };
     if (data === undefined && key === 'POST /api/tasks') data = body;
+    if (data === undefined && key === 'POST /api/settings') {
+      // 保存设置：把提交的字段合并进当前设置再返回（与真实接口一致）
+      const settings = { ...(info.settings as Record<string, unknown>), ...(body as Record<string, unknown>) };
+      data = { settings, requiresRestart: false, paths: { dataDir: 'C:/data', outputDir: 'C:/data/output' } };
+    }
 
     return {
       ok: true,
@@ -1010,6 +1015,39 @@ test('设置页：改主题立刻生效，不必先保存', async () => {
     (globalThis.document as unknown as { documentElement: { dataset: Record<string, string> } }).documentElement.dataset.theme,
     'dark',
     '选了深色应立即应用到页面，而不是等用户点保存',
+  );
+});
+
+test('设置页：改主题要顺手保存，切走页签再回来还是这个主题', async () => {
+  const view = views.settings.mountSettingsView(ctx as never);
+  view.update((store as unknown as { state: never }).state);
+  await sleep(20);
+  const root = asElement(view.root);
+
+  const themeSelect = root.querySelectorAll('select').find((select) => {
+    const options = asElement(select).querySelectorAll('option').map((option) => asElement(option).textContent);
+    return options.some((label) => label.includes('深色'));
+  });
+  assert.ok(themeSelect, '设置页应有主题下拉框');
+
+  const element = asElement(themeSelect);
+  (element as unknown as { value: string }).value = 'dark';
+  const listeners = (element as unknown as { listeners: Map<string, Array<(event: unknown) => void>> }).listeners;
+  posted.length = 0;
+  for (const handler of listeners.get('change') ?? []) handler({ type: 'change', target: element });
+  await sleep(60);
+
+  const saved = posted.filter((entry) => entry.key === 'POST /api/settings').pop();
+  assert.ok(
+    saved,
+    `改主题必须顺手保存：否则切到别的页签再回来，会按服务端旧设置重画成浅色（已发请求：${posted
+      .map((entry) => entry.key)
+      .join(' / ')}）`,
+  );
+  assert.equal(
+    (saved.body as { theme?: string }).theme,
+    'dark',
+    '保存的主题必须就是刚选的那个，否则刷新回来又变浅色',
   );
 });
 
