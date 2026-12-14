@@ -15,7 +15,6 @@ const CAPACITY = 6000;
 
 export interface LogConsoleOptions {
   onClear: () => void;
-  onDiagnostics: () => void;
   onOpenOutputDir: () => void;
   onFilterChange: (patch: Partial<LogFilter>) => void;
 }
@@ -87,7 +86,6 @@ export class LogConsole {
         follow,
         el('button', { class: 'btn xs', onclick: '' }, ''),
         buildButton('清空显示', () => this.options.onClear(), 'danger'),
-        buildButton('导出诊断', () => this.options.onDiagnostics()),
         buildButton('打开输出目录', () => this.options.onOpenOutputDir()),
       ),
     );

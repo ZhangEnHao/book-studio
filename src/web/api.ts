@@ -112,7 +112,6 @@ export const api = {
   logs: (query: Record<string, string> = {}) =>
     request<LogsPayload>('GET', `/api/logs?${new URLSearchParams(query).toString()}`),
   clearLogs: () => request<{ cleared: boolean }>('POST', '/api/logs/clear'),
-  diagnostics: () => request<{ path: string }>('POST', '/api/diagnostics'),
   openPath: (targetPath: string) => request<{ opened: boolean }>('POST', '/api/open', { targetPath }),
 };
 

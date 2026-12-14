@@ -27,14 +27,6 @@ export function mountLogsView(ctx: ViewContext): ViewInstance {
         ctx.toast((error as Error).message, 'error');
       }
     },
-    onDiagnostics: async () => {
-      try {
-        const result = await api.diagnostics();
-        ctx.toast(`诊断信息已导出：${result.path}`, 'info');
-      } catch (error) {
-        ctx.toast((error as Error).message, 'error');
-      }
-    },
     onOpenOutputDir: async () => {
       const dir = store.state.info?.outputDir;
       if (!dir) return;

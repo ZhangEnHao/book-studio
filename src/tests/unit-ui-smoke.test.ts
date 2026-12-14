@@ -770,6 +770,14 @@ test('日志视图：控制台渲染 + 过滤 + 清空', async () => {
   assert.ok(element.querySelector('.log-toolbar'), '应有工具栏');
   assert.equal(element.querySelectorAll('.log-row').length, 3);
 
+  // 日志只给用户看「发生了什么」；导出诊断是 agent 排错时自己找日志的事，
+  // 不该让用户多点一步、也不该把「日志」这个技术概念摆给他。
+  const toolbarLabels = element.querySelectorAll('.log-toolbar button').map((button) => button.textContent);
+  assert.ok(
+    !toolbarLabels.some((label) => label.includes('诊断')),
+    `日志工具栏不该有诊断导出，实际：${toolbarLabels.join(' / ')}`,
+  );
+
   // 过滤到 error：只剩 1 行（视图是被动渲染，这里手动推一次状态）
   store.setFilter({ minLevel: 'error' } as never);
   view.update((store as unknown as { state: never }).state);
@@ -843,7 +851,6 @@ test('日志控制台：追加大量日志只渲染可见窗口', () => {
     { minLevel: 'debug', source: '', text: '', followCurrent: false },
     {
       onClear: () => undefined,
-      onDiagnostics: () => undefined,
       onOpenOutputDir: () => undefined,
       onFilterChange: () => undefined,
     },
@@ -944,6 +951,40 @@ test('设置页：不向用户展示演示引擎（demo-offline 只给测试用�
   const allText = root.querySelectorAll('.card').map((card) => asElement(card).textContent).join(' ');
   assert.ok(!allText.includes('demo-offline'), `设置页不该出现 demo-offline，实际：${allText.slice(0, 240)}`);
   assert.ok(!allText.includes('离线演示'), `设置页不该出现「离线演示」，实际：${allText.slice(0, 240)}`);
+
+  // 标题里的数量必须是「用户看得到的包数」，不能把隐藏的演示包算进去
+  const packTitle = root
+    .querySelectorAll('h2')
+    .map((h2) => asElement(h2).textContent)
+    .find((text) => text.includes('引擎包'));
+  assert.ok(packTitle, '应有一张引擎包卡片');
+  const visibleCount = root
+    .querySelectorAll('.card')
+    .filter((card) => asElement(card).textContent.includes('zhihu-spyder') || asElement(card).textContent.includes('爬虫引擎'))
+    .length;
+  assert.equal(
+    packTitle,
+    `引擎包（${visibleCount}）`,
+    `标题数量应等于可见包数 ${visibleCount}，实际标题：${packTitle}`,
+  );
+});
+
+test('设置页：关于卡只留必要信息，不引导用户导出日志', async () => {
+  const view = views.settings.mountSettingsView(ctx as never);
+  view.update((store as unknown as { state: never }).state);
+  await sleep(20);
+  const root = asElement(view.root);
+
+  const aboutCard = root
+    .querySelectorAll('.card')
+    .find((card) => asElement(card).textContent.includes('关于与诊断'));
+  assert.ok(aboutCard, '应有关于卡');
+  const text = asElement(aboutCard).textContent;
+
+  // 排错时日志由 agent 自己找，不需要教用户导出
+  assert.ok(!text.includes('导出诊断'), `关于卡不该出现「导出诊断」，实际：${text.slice(0, 200)}`);
+  // 版本信息对用户有用（报问题时能说清版本），保留
+  assert.ok(text.includes('版本'), `关于卡应保留版本号，实际：${text.slice(0, 200)}`);
 });
 
 test('设置页：改主题立刻生效，不必先保存', async () => {

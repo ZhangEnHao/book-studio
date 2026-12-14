@@ -15,7 +15,9 @@
   --panel-2: #fafbfc;
   --border: #e3e6eb;
   --text: #1f2430;
-  --text-dim: #6b7280;
+  /* 辅助文字色：比原 #6b7280 再深一档。原来配 --bg 只有 4.47:1，小字发虚；
+     现在约 6.0:1，非技术用户也能一眼看清。 */
+  --text-dim: #565e6d;
   --accent: #1e6fd9;
   --accent-weak: #e8f0fd;
   --ok: #12855b;
@@ -110,7 +112,7 @@ body {
 }
 .sidebar .nav-item:hover { background: var(--panel-2); }
 .sidebar .nav-item.active { background: var(--accent-weak); border-color: color-mix(in srgb, var(--accent) 25%, transparent); color: var(--accent); font-weight: 600; }
-.sidebar .nav-hint { margin-top: auto; font-size: 11.5px; color: var(--text-dim); line-height: 1.5; padding: 8px 10px; }
+.sidebar .nav-hint { margin-top: auto; font-size: 12.5px; color: var(--text-dim); line-height: 1.5; padding: 8px 10px; }
 
 .main {
   min-height: 0;
@@ -168,7 +170,7 @@ body {
 .card-head .spacer { flex: 1; }
 .muted { color: var(--text-dim); }
 .mono { font-family: var(--mono); }
-.small { font-size: 12px; }
+.small { font-size: 12.5px; }
 .nowrap { white-space: nowrap; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -219,7 +221,7 @@ body {
 
 .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .field > label { font-size: 12.5px; color: var(--text-dim); }
-.field .hint { font-size: 11.5px; color: var(--text-dim); }
+.field .hint { font-size: 12.5px; color: var(--text-dim); line-height: 1.6; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
@@ -258,7 +260,7 @@ body {
   border-radius: 9px;
   padding: 10px 12px;
 }
-.stat .label { font-size: 11.5px; color: var(--text-dim); }
+.stat .label { font-size: 12.5px; color: var(--text-dim); }
 .stat .value { font-size: 19px; font-weight: 650; margin-top: 2px; }
 
 .progress {
@@ -567,7 +569,7 @@ table.data tbody tr.selected { background: var(--accent-weak); }
 }
 .preview-list ol { margin: 0; padding: 8px 8px 8px 30px; font-size: 12.5px; }
 .preview-list li { margin: 3px 0; }
-.preview-list .meta { color: var(--text-dim); font-size: 11.5px; margin-left: 6px; }
+.preview-list .meta { color: var(--text-dim); font-size: 12.5px; margin-left: 6px; }
 
 .body-preview {
   font-family: var(--mono);

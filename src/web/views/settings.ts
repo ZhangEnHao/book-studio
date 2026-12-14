@@ -369,7 +369,7 @@ function renderPacks(state: AppState): void {
       el(
         'div',
         { class: 'card-head' },
-        el('h2', {}, `引擎包（${packs.length}）`),
+        el('h2', {}, `引擎包（${visiblePacks.length}）`),
         el('div', { class: 'row' }, el('span', { class: 'small muted' }, '当前引擎'), packSelect),
         el('div', { class: 'spacer' }),
         el('span', { class: 'small muted' }, 'packs/ 与数据目录/packs/ 都会被发现，放一个新目录就能接入'),
@@ -389,9 +389,10 @@ function renderPacks(state: AppState): void {
         el(
           'div',
           {},
-          el('div', { class: 'small muted' }, `版本 ${info?.version ?? '-'} · Node ${info?.node ?? '-'} · ${info?.platform ?? '-'}`),
-          el('div', { class: 'small muted ellipsis' }, `数据目录：${info?.dataDir ?? '-'}`),
-          el('div', { class: 'small muted ellipsis' }, `输出目录：${info?.outputDir ?? '-'}`),
+          // 只留用户用得上的：版本号（报问题时能说清），以及「书在哪」。
+          // 路径字符串、Node 版本这类信息排错时由 agent 自己找，不摆给用户。
+          el('div', { class: 'small muted' }, `版本 ${info?.version ?? '-'}`),
+          el('div', { class: 'small muted' }, '所有书与抓取缓存都保存在本机，不会上传。'),
         ),
         el(
           'div',
@@ -399,14 +400,6 @@ function renderPacks(state: AppState): void {
           buildButton('打开数据目录', '', async () => {
             try {
               await api.openPath(info?.dataDir ?? '');
-            } catch (error) {
-              ctx.toast((error as Error).message, 'error');
-            }
-          }),
-          buildButton('导出诊断信息', '', async () => {
-            try {
-              const result = await api.diagnostics();
-              ctx.toast(`已导出：${result.path}`, 'info');
             } catch (error) {
               ctx.toast((error as Error).message, 'error');
             }
