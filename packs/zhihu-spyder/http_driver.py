@@ -142,17 +142,22 @@ class HttpDriver:
         """带退避重试的 GET，返回 (status, body_bytes)。"""
         attempts = self.retries if retries is None else retries
         last_error = None
+        sleep_total = 0.0
         for attempt in range(1, attempts + 1):
             request = urllib.request.Request(url, headers=self._headers(url, for_json=for_json), method="GET")
+            started = time.monotonic()
             try:
                 with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                    return response.status, response.read()
+                    body = response.read()
+                    self._report_stats(url, started, sleep_total, response.status, len(body))
+                    return response.status, body
             except urllib.error.HTTPError as error:
                 body = b""
                 try:
                     body = error.read()
                 except Exception:
                     body = b""
+                self._report_stats(url, started, sleep_total, error.code, len(body))
                 if error.code in (403, 401) and for_json:
                     # 大概率是签名/登录问题，交给上层降级
                     raise SignatureRequired("HTTP %s：需要签名或登录" % error.code)
@@ -166,9 +171,27 @@ class HttpDriver:
                 last_error = HttpDriverError(str(error))
             if attempt < attempts:
                 wait = self.delay * (1 + attempt) + (0.4 * attempt)
+                sleep_total += wait
                 self._log("请求失败（第 %s 次），%.1fs 后重试：%s" % (attempt, wait, last_error), level="warn")
                 time.sleep(wait)
         raise last_error or HttpDriverError("请求失败：%s" % url)
+
+    def _report_stats(self, url, started, sleep_seconds, status, size):
+        """S3：把「网络耗时 / 累计睡眠 / 状态码 / 字节」上报给宿主。
+
+        只测这一条请求本身的网络时间，睡眠单独累计——这两项混在一起，
+        「时间归因预算」就永远是一笔糊涂账。任何异常都吞掉：观测不许拖垮抓取。
+        """
+        try:
+            self.sink.stats(
+                ms=int(max(0.0, time.monotonic() - started) * 1000),
+                sleep_ms=int(max(0.0, sleep_seconds) * 1000),
+                status=int(status or 0),
+                bytes_=int(size or 0),
+                url=str(url),
+            )
+        except Exception:
+            pass
 
     def _get_json(self, url, retries=None):
         status, body = self._request(url, for_json=True, retries=retries)
@@ -396,7 +419,9 @@ class HttpDriver:
             )
             self._log("HTML 第 %s 页新增 %s 条（累计 %s）" % (page_no, len(fresh), len(collected)))
             page_no += 1
+            # 页间睡眠也计入预算：它不在 _request 内，漏了就会低估「纯等待」的占比
             time.sleep(self.delay)
+            self._report_stats("page-gap:%s" % kind, time.monotonic(), self.delay, 0, 0)
         return collected
 
     # ------------------------------------------------------------ 单篇正文

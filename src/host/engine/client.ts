@@ -43,7 +43,19 @@ export class EngineClient {
   }
 
   /** 一条请求：拿到最终 result（失败抛 EngineError）。 */
-  async call<T>(cmd: EngineCommand, args: Record<string, unknown> = {}, options: { idleTimeoutMs?: number; signal?: AbortSignal } = {}): Promise<T> {
+  async call<T>(
+    cmd: EngineCommand,
+    args: Record<string, unknown> = {},
+    options: {
+      idleTimeoutMs?: number;
+      signal?: AbortSignal;
+      /**
+       * 旁听事件（不影响返回值）。S3 的 `stats` 事件走这条路进聚合器：
+       * 细节阶段用的是 call 而不是 stream，没有这个口子就收不到。
+       */
+      onEvent?: (event: EngineEvent) => void;
+    } = {},
+  ): Promise<T> {
     let result: unknown;
     for await (const event of this.stream(cmd, args, options)) {
       if (event.t === 'result') result = event.data;

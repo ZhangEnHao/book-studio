@@ -8,6 +8,9 @@
  * - `byCmd` 只按命令名计数，不含失败与否；
  * - `failed` 单独累加，避免「成功率」被混进分布里；
  * - `p95Ms` 用最近秩：排序后取下标 ceil(0.95n)-1，n=0 时为 0。
+ * - `recordRequestStats` 是 S3 通道（包内每条 HTTP 请求的事实）：
+ *   状态码不可用的记录整条跳过；其余数值非法时按 0 计，绝不抛错——
+ *   观测代码不允许把用户的任务搞崩。
  */
 import type { EngineCommand } from '../../shared/contracts.js';
 
@@ -25,10 +28,29 @@ export interface RunStatsSnapshot {
   totalMs: number;
   maxMs: number;
   p95Ms: number;
+  /** S3：包内 HTTP 请求条数。旧包不上报时保持 0。 */
+  requests: number;
+  /** S3：包内请求耗时合计（不含睡眠）。 */
+  requestMs: number;
+  /** S3：包内主动睡眠合计——这是「时间归因预算」里最关键的一项。 */
+  sleepMs: number;
+  /** S3：响应体字节合计。 */
+  bytes: number;
+  /** S3：按 HTTP 状态码分组的请求数。 */
+  byStatus: Record<string, number>;
+}
+
+/** 包内一条 HTTP 请求的事实（何字段都可能缺：旧包、新字段、部分失败）。 */
+export interface RequestStatsFact {
+  ms?: number;
+  sleepMs?: number;
+  status?: number | string;
+  bytes?: number;
 }
 
 export interface RunStats {
   recordCall(fact: EngineCallFact): void;
+  recordRequestStats(fact?: RequestStatsFact | null): void;
   snapshot(): RunStatsSnapshot;
 }
 
@@ -39,6 +61,16 @@ export function createRunStats(): RunStats {
   let failed = 0;
   let totalMs = 0;
   let maxMs = 0;
+
+  let requests = 0;
+  let requestMs = 0;
+  let sleepMs = 0;
+  let bytes = 0;
+  const byStatus: Record<string, number> = {};
+
+  /** 非有限或负值一律按 0——观测数据的坏值不该变成任务失败。 */
+  const sanitize = (value: unknown): number =>
+    typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
 
   return {
     recordCall(fact) {
@@ -51,6 +83,19 @@ export function createRunStats(): RunStats {
       if (ms > maxMs) maxMs = ms;
     },
 
+    recordRequestStats(fact) {
+      if (!fact || typeof fact !== 'object') return;
+      const status = Number(fact.status);
+      // 没有可用状态码的记录无法归因，整条跳过（旧包、半截上报都走这里）
+      if (!Number.isFinite(status)) return;
+      requests += 1;
+      requestMs += sanitize(fact.ms);
+      sleepMs += sanitize(fact.sleepMs);
+      bytes += sanitize(fact.bytes);
+      const key = String(status);
+      byStatus[key] = (byStatus[key] ?? 0) + 1;
+    },
+
     snapshot() {
       const sorted = [...durations].sort((a, b) => a - b);
       const p95 = sorted.length ? sorted[Math.ceil(0.95 * sorted.length) - 1] : 0;
@@ -61,6 +106,11 @@ export function createRunStats(): RunStats {
         totalMs,
         maxMs,
         p95Ms: p95 ?? 0,
+        requests,
+        requestMs,
+        sleepMs,
+        bytes,
+        byStatus: { ...byStatus },
       };
     },
   };

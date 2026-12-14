@@ -456,6 +456,17 @@ export type EngineEvent =
   | { id: string; t: 'log'; level: LogLevel; msg: string; at?: number; scope?: string; extra?: Record<string, unknown> }
   | { id: string; t: 'progress'; stage: string; done: number; total: number; msg?: string }
   | { id: string; t: 'item'; item: ItemRef }
+  /**
+   * S3：包内一条 HTTP 请求的实测事实（可选事件，协议次版本 +1）。
+   *
+   * 契约：必须在 `result` 之前发出；旧宿主会把它当未知事件忽略，旧包则根本不发。
+   * `req` 允许只有部分字段——观测数据缺失不该让任务失败。
+   */
+  | {
+      id: string;
+      t: 'stats';
+      req?: { ms?: number; sleepMs?: number; status?: number | string; bytes?: number; url?: string };
+    }
   | { id: string; t: 'result'; data: unknown }
   | { id: string; t: 'error'; code: string; message: string; detail?: string; retryable?: boolean };
 
