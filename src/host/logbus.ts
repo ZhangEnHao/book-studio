@@ -41,7 +41,8 @@ export class LogBus {
   private seq = 0;
   private readonly subscribers = new Set<(entries: LogEntry[]) => void>();
   private readonly counts: Record<LogLevel, number> = { debug: 0, info: 0, warn: 0, error: 0 };
-  private fileStream?: fs.WriteStream;
+  /** 当日日志文件路径；为空表示写文件不可用（只进内存与订阅者）。 */
+  private filePath = '';
   private fileDate = '';
 
   constructor(private readonly logsDir: string, capacity = 20000) {
@@ -53,24 +54,14 @@ export class LogBus {
     const stamp = `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}${String(
       today.getDate(),
     ).padStart(2, '0')}`;
-    if (this.fileStream && this.fileDate === stamp) return;
-    try {
-      this.fileStream?.end();
-    } catch {
-      /* ignore */
-    }
+    if (this.filePath && this.fileDate === stamp) return;
     try {
       ensureDir(this.logsDir);
       this.fileDate = stamp;
-      const file = path.join(this.logsDir, `app-${stamp}.jsonl`);
-      // 先确保文件存在：write stream 是异步打开的，界面/测试立刻检查也会看到文件
-      if (!fs.existsSync(file)) fs.writeFileSync(file, '', 'utf8');
-      this.fileStream = fs.createWriteStream(file, { flags: 'a', encoding: 'utf8' });
-      this.fileStream.on('error', () => {
-        this.fileStream = undefined;
-      });
+      this.filePath = path.join(this.logsDir, `app-${stamp}.jsonl`);
+      if (!fs.existsSync(this.filePath)) fs.writeFileSync(this.filePath, '', 'utf8');
     } catch {
-      this.fileStream = undefined;
+      this.filePath = '';
     }
   }
 
@@ -100,7 +91,7 @@ export class LogBus {
       this.ring.splice(0, this.ring.length - this.capacity);
     }
     this.ensureFile();
-    if (this.fileStream) {
+    if (this.filePath) {
       const line = JSON.stringify({
         seq: entry.seq,
         at: new Date(entry.at).toISOString(),
@@ -113,7 +104,14 @@ export class LogBus {
         msg: entry.msg,
         extra: entry.extra,
       });
-      this.fileStream.write(`${line}\n`);
+      // 同步追加，而不是挂在 write stream 的缓冲里：
+      // 2026-12-14 的真实故障是「任务跑了 19 分钟，日志文件始终 0 字节」，
+      // 进程被强杀时整轮日志全丢。日志量级是每秒几条，同步写的代价可以忽略。
+      try {
+        fs.appendFileSync(this.filePath, `${line}\n`, 'utf8');
+      } catch {
+        // 写文件失败不能影响任务；下一次 append 会重试（路径保留）
+      }
     }
     for (const subscriber of this.subscribers) {
       try {
@@ -167,12 +165,7 @@ export class LogBus {
   }
 
   close(): void {
-    try {
-      this.fileStream?.end();
-    } catch {
-      /* ignore */
-    }
-    this.fileStream = undefined;
+    this.filePath = '';
     this.subscribers.clear();
   }
 }
