@@ -128,9 +128,14 @@ class HttpDriver:
             "Cookie": self.cookie,
         }
         if for_json:
-            headers["x-zse-93"] = X_ZSE_93
+            # 签名版本（x-zse-93）与签名（x-zse-96）必须成对出现。
+            # 只声明版本、不带签名，知乎会直接 403 10003「请求参数异常」——
+            # 实测（2026-12-14，账号 9-31-77-69-50）：带 93 时列表/正文/评论全 403，
+            # 同一份 Cookie 去掉 93 后全部 200。以前固定发 93，等于把好好的请求自己弄挂，
+            # 于是整轮降级到 HTML 兜底，而 HTML 列表页里并没有条目 → 「没有可归档的内容」。
             signature = self._sign(url)
             if signature:
+                headers["x-zse-93"] = X_ZSE_93
                 headers["x-zse-96"] = signature
         return headers
 

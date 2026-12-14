@@ -72,6 +72,17 @@ export async function startFakeZhihu(options: FakeZhihuOptions = {}): Promise<Fa
       res.end(html);
     };
 
+    // 真实知乎（2026-12-14 实测）：只声明签名版本 x-zse-93、却不带签名 x-zse-96 时，
+    // 列表 / 单篇正文 / 评论一律 403 10003「请求参数异常」。
+    // 资料接口宽容（带 93 也返回），所以只在下面三处照实拒绝。
+    const signatureMismatch =
+      req.headers['x-zse-93'] !== undefined && req.headers['x-zse-96'] === undefined;
+    const rejectMismatchedSignature = (): boolean => {
+      if (!signatureMismatch) return false;
+      sendJson({ error: { code: 10003, message: '请求参数异常，请升级客户端后重试。' } }, 403);
+      return true;
+    };
+
     // ---------- 用户资料
     if (path.startsWith('/api/v4/members/') && !path.includes('/answers') && !path.includes('/articles')) {
       if (options.jsonBlocked) {
@@ -94,6 +105,7 @@ export async function startFakeZhihu(options: FakeZhihuOptions = {}): Promise<Fa
     // ---------- 列表（JSON）：超过 jsonCap 就返回空，模拟知乎的深分页上限
     if (/^\/api\/v4\/members\/[^/]+\/(answers|articles)$/.test(path)) {
       counts.json += 1;
+      if (rejectMismatchedSignature()) return;
       if (options.jsonBlocked) {
         sendJson({ error: { code: 40353, message: 'need signin' } }, 403);
         return;
@@ -138,6 +150,7 @@ export async function startFakeZhihu(options: FakeZhihuOptions = {}): Promise<Fa
     // ---------- 单篇正文（JSON）
     const detail = /^\/api\/v4\/(answers|articles)\/(\d+)$/.exec(path);
     if (detail) {
+      if (rejectMismatchedSignature()) return;
       if (options.jsonBlocked) {
         sendJson({ error: { code: 40353, message: 'need signin' } }, 403);
         return;
@@ -158,6 +171,7 @@ export async function startFakeZhihu(options: FakeZhihuOptions = {}): Promise<Fa
 
     // ---------- 评论（JSON，需要签名；这里模拟 403）
     if (path.includes('/comment_v5/')) {
+      if (rejectMismatchedSignature()) return;
       sendJson({ error: { code: 40353, message: 'need signin' } }, 403);
       return;
     }
