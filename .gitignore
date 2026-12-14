@@ -1,7 +1,6 @@
 # 忽略规则
 node_modules/
 dist/
-dist-desktop/
 
 # 运行时数据（绝不能进仓库：含 Cookie、抓取内容）
 .zhihu-studio/

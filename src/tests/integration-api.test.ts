@@ -53,7 +53,6 @@ test('HTTP API 全流程：信息 → 任务 → 运行 → 数据 → 产物 �
       logs,
       events,
       tasks,
-      desktop: false,
       webDir: config.paths.webDir,
       port: 0,
     });
@@ -239,7 +238,7 @@ test('API 错误处理：未知接口与越权路径', { timeout: 60000 }, async
   const tasks = new TaskManager(config, logs, events);
   let server: ServerHandle | null = null;
   try {
-    server = await startServer({ config, logs, events, tasks, desktop: false, webDir: config.paths.webDir, port: 0 });
+    server = await startServer({ config, logs, events, tasks, webDir: config.paths.webDir, port: 0 });
     const base = server.url;
 
     const unknown = await realFetch(`${base}/api/nope`);

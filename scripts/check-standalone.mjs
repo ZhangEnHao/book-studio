@@ -29,7 +29,7 @@ if (runtimeDeps.length) problems.push(`运行期存在依赖：${runtimeDeps.joi
 else notes.push('运行期零依赖（只靠 Node 标准库）');
 
 // 2) 代码里不得引用工作区外的 zhihuhelp 目录
-const scanDirs = ['src', 'packs', 'scripts', 'desktop'];
+const scanDirs = ['src', 'packs', 'scripts'];
 const codeExt = /\.(ts|mjs|cjs|js|py|json|yml)$/;
 const suspicious = /(?:\.\.\/)+zhihuhelp|workspace[\\/]+zhihuhelp|\bzhihuhelp\/src\//;
 let scanned = 0;

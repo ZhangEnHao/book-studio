@@ -4,6 +4,7 @@
 带图形界面，抓取 / 分类 / 排序 / 成书一条流水线跑完。
 
 - **本地跑，数据在自己机器上**：产物就是一堆 `.md` / `.html` / `.epub`，没有云端账号
+- **纯 Web 界面**：本机起一个服务、浏览器打开即用，不依赖桌面客户端
 - **不用装 Chrome**：HTTP + Cookie 模式即可跑通全流程，浏览器只是可选项
 - **抓取引擎可整包替换**：知乎改版时换掉 `packs/` 里一个包即可，界面与成书流程不用动
 - **运行期零 npm 依赖**：ZIP / Markdown→XHTML / 分类 / EPUB 都是自己实现的
@@ -14,7 +15,7 @@
 
 ## 1. 快速开始
 
-### 方式 A：浏览器模式（无需打包，最省事）
+### 启动服务（浏览器访问）
 
 环境：**Node 20+**（自带 Corepack）、**pnpm 12**。
 
@@ -32,19 +33,8 @@ pnpm start              # 启动本地服务并自动打开浏览器
 2. 把知乎网页的 Cookie 粘进「知乎 Cookie」框（F12 → Network → 任意请求 → Request Headers → `cookie`，需含 `z_c0`、`d_c0`）
 3. 回到「任务管理」→ 新建任务 → 粘贴作者主页链接 → 识别链接 → 开始
 
-### 方式 B：桌面外壳（Electron，可选）
-
-`electron` 与 `electron-builder` 已在 `devDependencies`，`pnpm install` 会一起装：
-
-```bash
-pnpm install            # 会顺带下载 Electron 二进制（约 100MB）
-pnpm run icons          # 生成应用图标（已入仓，改了设计才需要重跑）
-pnpm run desktop        # 开发模式起窗口
-pnpm run pack:win       # Windows 安装包（x64）→ dist-desktop/
-pnpm run pack:mac       # macOS dmg（x64 + arm64）
-```
-
-打包前会自动跑一次前置检查（`scripts/pack-guard.mjs`），缺什么会直接告诉你补什么。
+> 界面就是一个普通网页（`src/web/`，无框架、无打包器）。服务默认只监听
+> `127.0.0.1`，即「只给本机用」；部署到自有域名时的鉴权与反向代理尚未实现。
 
 ### 数据与产物目录（都可自定义）
 
@@ -95,12 +85,10 @@ pnpm start -- --data-dir D:\zhihu-data
 pnpm run build       # 编译 TS + 拷贝前端资源到 dist/web
 pnpm start           # 启动本地服务（--port / --data-dir / --no-open）
 pnpm run dev         # 启动但不自动开浏览器
-pnpm test            # 全部单测 + 集成测试（128 项）
+pnpm test            # 全部单测 + 集成测试（126 项）
 pnpm run verify      # build + test
 pnpm run clean       # 清理构建产物
-pnpm run icons       # 重新生成应用图标
-pnpm run desktop     # Electron 开发模式
-pnpm run pack:win / pack:mac / pack:desktop
+pnpm run favicon     # 重新生成页签图标（改了设计才需要跑，需 Python + Pillow）
 ```
 
 常用参数：
@@ -120,17 +108,6 @@ pnpm 12 默认拒绝安装「发布不满 24 小时」的包，而锁文件里�
 
 ```ini
 minimum-release-age-exclude[] = <包名>
-```
-
-**`pnpm run pack:win` 报 `'electron-builder' 不是内部或外部命令`**
-依赖没装成功（`.bin` 里没有链接）。先 `pnpm install`，再跑一次；`pack-guard` 会把具体缺什么列出来。
-
-**Electron 二进制下载失败**（`node_modules/electron/dist` 里没有 `electron.exe`）
-国内网络常见，设镜像后重装：
-
-```powershell
-$env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
-pnpm rebuild electron
 ```
 
 **`ELOOP: too many symbolic links encountered`**

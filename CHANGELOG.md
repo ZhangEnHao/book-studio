@@ -25,6 +25,40 @@
 
 ## [未发布]
 
+### 2026-12-14 · refactor(build): 移除 Electron 桌面外壳与打包工具链
+
+- **改了什么**
+  - 删除整个 `desktop/`：`main.cjs`（Electron 外壳）、`dev.cjs`（开发模式）、
+    `electron-builder.yml`、`build/`（ico / icns / 多尺寸 png）。
+  - `package.json` 去掉 `electron`、`electron-builder` 依赖，以及 `desktop`、`pack:win`、
+    `pack:mac`、`pack:desktop`、`prepack:*`、`icons` 脚本。
+  - 删除 `scripts/pack-guard.mjs`、`scripts/make-icns.mjs`；`scripts/make-icons.py`
+    收窄重写为 `scripts/make-favicon.py`（只产 96px 页签图标），产物移到 `src/web/favicon.png`
+    （构建时拷进 `dist/web/`），脚本名改为 `pnpm run favicon`。
+  - 入口去掉 `--desktop` 参数与「等 stdin 关闭再退出」的逻辑；`ServerOptions` / `ApiDeps` /
+    `ServerInfo` 去掉 `desktop` 字段，`integration-api`、`unit-ui-smoke` 同步。
+  - `unit-icons` 测试改为 `unit-favicon`（只校验页签图标：源图尺寸 + 构建产物 + index.html 引用）。
+  - 文档：README 删掉「方式 B：桌面外壳」与 Electron 相关 FAQ；`docs/design-notes.md`
+    的跨平台表不再提 dmg/AppImage，未验证项改为「公网部署尚无鉴权」。
+- **为什么**
+  - 工具本身就是「Node 起 HTTP 服务 + 浏览器访问」的 Web 应用，Electron 外壳只是可选包装；
+    最终要 web 化部署到自有域名，继续维护桌面打包链只会增加约 100MB 的 Electron 下载、
+    asar / 图标 / 安装器等与目标无关的负担。
+  - 图标在原方案里服务 exe 与 dmg（ico / icns），Web 只需要页签图标一张 PNG；
+    保留整套打包图标会让 `desktop/build` 成为唯一还依赖 Electron 概念的目录。
+- **影响面**
+  - **移除命令**：`pnpm run desktop`、`pnpm run pack:win` / `pack:mac` / `pack:desktop`；
+    `pnpm run icons` 改名为 `pnpm run favicon`（需要 Python + Pillow，已入仓的 PNG 不受影响）。
+  - **移除参数**：`--desktop`；服务不再通过关闭 stdin 通知退出（`SIGINT` / `SIGTERM` 照旧）。
+  - **API**：`GET /api/info` 不再返回 `desktop` 字段（界面本来就没用到）。
+  - 数据目录、任务与产物格式、抓取流水线均不变；`pnpm-lock.yaml` 无需改动
+    （它本来就只有 `typescript` / `@types/node` 两个开发依赖）。
+- **验证**
+  - `node scripts/build.mjs` 通过，`dist/web/favicon.png` 存在；
+  - `node --test` 126 项全绿（原 128 项，图标测试从 4 项并为 2 项）；
+  - 手动：`pnpm start` 打开页面，页签图标正常、五个页面可切换。
+  - commit: 见 git log --grep 'refactor(build): 移除 Electron'
+
 ### 2026-12-11 · fix(build): 解掉 pnpm 12 的最小发布时长策略导致的安装/打包失败
 
 - **改了什么**

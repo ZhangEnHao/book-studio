@@ -16,7 +16,6 @@ export interface ServerOptions {
   logs: LogBus;
   events: EventBus;
   tasks: TaskManager;
-  desktop: boolean;
   webDir: string;
   port?: number;
   host?: string;
@@ -34,7 +33,6 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
     logs: options.logs,
     events: options.events,
     tasks: options.tasks,
-    desktop: options.desktop,
     webDir: options.webDir,
   });
 

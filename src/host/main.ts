@@ -5,9 +5,8 @@
  *   node dist/host/main.js                # 启动本地服务并打开浏览器
  *   node dist/host/main.js --port 8790    # 指定端口
  *   node dist/host/main.js --data-dir D:  # 指定数据目录
- *   node dist/host/main.js --no-open      # 不自动开浏览器（Electron 外壳用）
+ *   node dist/host/main.js --no-open      # 不自动开浏览器（服务器/脚本拉起用）
  */
-import path from 'node:path';
 import { spawn } from 'node:child_process';
 
 import { ConfigStore, readAppVersion } from './config.js';
@@ -20,11 +19,10 @@ interface CliOptions {
   port?: number;
   dataDir?: string;
   open: boolean;
-  desktop: boolean;
 }
 
 function parseArgs(argv: string[]): CliOptions {
-  const options: CliOptions = { open: true, desktop: false };
+  const options: CliOptions = { open: true };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index] as string;
     if (arg === '--port') {
@@ -38,9 +36,6 @@ function parseArgs(argv: string[]): CliOptions {
     } else if (arg.startsWith('--data-dir=')) {
       options.dataDir = arg.slice('--data-dir='.length);
     } else if (arg === '--no-open') {
-      options.open = false;
-    } else if (arg === '--desktop') {
-      options.desktop = true;
       options.open = false;
     } else if (arg === '--dev') {
       options.open = false;
@@ -62,7 +57,6 @@ function printHelp(): void {
   --port <n>         服务端口（默认取设置里的 8790，被占用会顺延）
   --data-dir <dir>   数据目录（默认 %LOCALAPPDATA%\\zhihu-studio 或 ~/Library/Application Support/zhihu-studio）
   --no-open          不自动打开浏览器
-  --desktop          以桌面外壳模式启动（不自动开浏览器）
   --help             显示本帮助
 `);
 }
@@ -88,7 +82,6 @@ async function main(): Promise<void> {
     logs,
     events,
     tasks,
-    desktop: options.desktop,
     webDir: paths.webDir,
     port: options.port,
   });
@@ -112,12 +105,6 @@ async function main(): Promise<void> {
   };
   process.on('SIGINT', () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
-  // 桌面外壳（Electron / 脚本拉起）通过关掉 stdin 通知退出；普通命令行模式不要监听，
-  // 否则在 CI / 后台任务里（stdin 立刻 EOF）服务会被误杀。
-  if (options.desktop) {
-    process.stdin.on('end', () => void shutdown('stdin end'));
-    process.stdin.resume();
-  }
 }
 
 function openBrowser(url: string): void {
@@ -131,8 +118,6 @@ function openBrowser(url: string): void {
     /* 打不开浏览器时用户自己复制地址即可 */
   }
 }
-
-void path;
 
 main().catch((error) => {
   console.error('启动失败：', error);

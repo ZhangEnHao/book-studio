@@ -80,7 +80,6 @@ const info = {
   },
   platform: 'win32 x64',
   node: 'v24.0.0',
-  desktop: false,
 };
 
 const taskSnapshot = {

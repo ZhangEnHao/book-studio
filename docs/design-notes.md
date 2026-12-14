@@ -105,9 +105,8 @@ html, body        height:100% + overflow:hidden      ← 整页永不滚动
 | 平台 | 状态 |
 |---|---|
 | Windows 10/11 x64 | ✅ 主开发环境，全流程与测试均在此验证 |
-| macOS Intel (x64) | ✅ 无原生依赖（Node + 纯 JS/Python 标准库），打包配置输出 x64 dmg |
-| macOS Apple Silicon | ✅ 同上，打包配置输出 arm64 dmg |
-| Linux | ✅ 提供 AppImage 配置 |
+| macOS Intel / Apple Silicon | ✅ 无原生依赖（Node + 纯 JS/Python 标准库），浏览器访问即可 |
+| Linux | ✅ 无原生依赖，浏览器访问即可 |
 
 运行期**零 npm 依赖**（自己实现的 ZIP、Markdown→XHTML、分类、EPUB），
 所以不存在原生模块重编译/架构不匹配的问题。
@@ -116,7 +115,7 @@ html, body        height:100% + overflow:hidden      ← 整页永不滚动
 
 **已验证**：
 
-- 128 项测试全绿：文本/命名、Markdown→XHTML、ZIP/EPUB 结构与自检、分类/排序/除重、
+- 126 项测试全绿：文本/命名、Markdown→XHTML、ZIP/EPUB 结构与自检、分类/排序/除重、
   日志总线、引擎协议客户端、流水线端到端（演示引擎）、HTTP API + SSE、界面视图挂载（DOM 桩）、
   1200 条分页回归；
 - 真实 Python 引擎包握手、`hello`、`selftest`（含 HTML→Markdown 与图片识别）；
@@ -124,7 +123,8 @@ html, body        height:100% + overflow:hidden      ← 整页永不滚动
 - 界面布局：用无头 Chrome 通过 CDP 实测过 `scrollWidth/clientWidth` 与
   `getBoundingClientRect`（数据浏览无横向滚动、正文与表格底边齐平、输出历史两栏等高）。
 
-**未验证**：
+**未验证 / 未支持**：
 
 - **真实知乎抓取**：开发环境无可用 Cookie，未对 zhihu.com 发起请求；
-- **Electron 打包产物**：配置已就绪（含入口文件与前置检查），但尚未在本仓库实际出过安装包。
+- **公网部署**：服务只监听 `127.0.0.1`，且没有登录鉴权——部署到自己域名前
+  必须补鉴权与反向代理配置，不能直接暴露到公网。

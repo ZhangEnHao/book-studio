@@ -519,7 +519,6 @@ export interface ServerInfo {
   settings: AppSettings;
   platform: string;
   node: string;
-  desktop: boolean;
 }
 
 export interface DataOverview {

@@ -36,7 +36,6 @@ export interface ApiDeps {
   logs: LogBus;
   events: EventBus;
   tasks: TaskManager;
-  desktop: boolean;
   webDir: string;
 }
 
@@ -56,7 +55,6 @@ export function buildRouter(deps: ApiDeps): Router {
       settings,
       platform: `${process.platform} ${process.arch}`,
       node: process.version,
-      desktop: deps.desktop,
     };
     return ok(info);
   });

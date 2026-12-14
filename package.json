@@ -14,26 +14,17 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "icons": "python scripts/make-icons.py && node scripts/make-icns.mjs",
+    "favicon": "python scripts/make-favicon.py",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/host/main.js",
     "dev": "node dist/host/main.js --dev",
     "test": "node --test --test-isolation=none --test-concurrency=1 \"dist/tests/*.test.js\"",
     "test:isolated": "node --test \"dist/tests/*.test.js\"",
     "verify": "pnpm run build && pnpm run test",
-    "clean": "node scripts/clean.mjs",
-    "desktop": "node desktop/dev.cjs",
-    "prepack:desktop": "node scripts/pack-guard.mjs",
-    "pack:desktop": "electron-builder --config desktop/electron-builder.yml --dir",
-    "prepack:win": "node scripts/pack-guard.mjs",
-    "pack:win": "electron-builder --config desktop/electron-builder.yml --win --x64",
-    "prepack:mac": "node scripts/pack-guard.mjs",
-    "pack:mac": "electron-builder --config desktop/electron-builder.yml --mac --x64 --arm64"
+    "clean": "node scripts/clean.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
-    "electron": "^45.7.0",
-    "electron-builder": "^26.18.0",
     "typescript": "^5.7.2"
   }
 }

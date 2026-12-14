@@ -1,17 +1,14 @@
-"""生成应用图标（Windows .ico / macOS .icns 所需的各个 PNG 尺寸）。
+"""生成 Web 页签图标（`src/web/favicon.png`）。
 
 设计取向：
 - 蓝色圆角方块（呼应知乎的品牌蓝），白色「知」字作主体，底部一条「书脊」暗示「文集/成书」；
-- 画面只用大块面 + 一个汉字，16px 缩下去还认得出（任务栏、快捷方式、页签都能用）；
+- 画面只用大块面 + 一个汉字，16px 缩下去还认得出（页签也能用）；
 - 不用知乎官方 Logo 原图：那是它的商标，这里画一个自家的标识（同色系、不同图形）。
 
 用法：
-    python scripts/make-icons.py            # 生成 desktop/build/icon.png 等全套
+    python scripts/make-favicon.py         # 生成 src/web/favicon.png（96×96）
 产物：
-    desktop/build/icon.png         1024×1024（electron-builder 的默认入口）
-    desktop/build/icon-<n>.png     512/256/128/64/48/32/16
-    desktop/build/icon.ico         Windows 多尺寸图标（exe / 快捷方式用它）
-    desktop/build/favicon.png      Web 页签用（96×96）
+    src/web/favicon.png                    构建时拷到 dist/web/，由 index.html 引用
 """
 import os
 import sys
@@ -19,10 +16,10 @@ import sys
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT_DIR = os.path.join(ROOT, "desktop", "build")
+OUT_FILE = os.path.join(ROOT, "src", "web", "favicon.png")
 
-BASE = 1024          # 主尺寸
-SUPERSAMPLE = 2      # 超采样倍数：先画 2048 再缩到 1024，边缘更干净
+BASE = 96            # 页签图标尺寸：够用，太大反而浪费
+SUPERSAMPLE = 8      # 超采样倍数：先画 768 再缩到 96，边缘更干净
 
 # 知乎蓝
 BLUE = (0, 132, 255)
@@ -57,7 +54,7 @@ def rounded_rect_mask(size, radius):
 
 
 def draw_icon(size):
-    """画一张 size×size 的图标（带圆角与内阴影感的渐变蓝底 + 白色「知」+ 书脊）。"""
+    """画一张 size×size 的图标（圆角渐变蓝底 + 白色「知」+ 书脊）。"""
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
 
     # 1. 竖向渐变蓝底（上浅下深，模拟一点体积感）
@@ -68,7 +65,7 @@ def draw_icon(size):
         gdraw.point((0, y), fill=tuple(int(BLUE[i] * (1 - t) + BLUE_DARK[i] * t) for i in range(3)))
     canvas.paste(gradient.resize((size, size)), (0, 0))
 
-    # 2. 圆角裁切（macOS/Windows 都按圆角图标显示更统一）
+    # 2. 圆角裁切（方形与圆角图标都按圆角显示更统一）
     radius = int(size * 0.22)
     base = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     base.paste(canvas, (0, 0), rounded_rect_mask(size, radius))
@@ -87,7 +84,7 @@ def draw_icon(size):
     draw.text((x, y), glyph, font=font, fill=WHITE)
 
     # 4. 底部「书脊」：两条圆角短横，暗示这是一本文集/一本书
-    bar_h = max(2, int(size * 0.042))
+    bar_h = max(1, int(size * 0.042))
     bar_w = int(size * 0.40)
     bar_x = (size - bar_w) // 2
     bar_y = int(size * 0.78)
@@ -97,7 +94,7 @@ def draw_icon(size):
         fill=(255, 255, 255, 235),
     )
     # 书脊上再压一条更细的线，读起来像「叠起来的册页」
-    thin_h = max(2, int(size * 0.020))
+    thin_h = max(1, int(size * 0.020))
     thin_w = int(size * 0.26)
     thin_x = (size - thin_w) // 2
     thin_y = bar_y + bar_h + int(size * 0.040)
@@ -111,31 +108,11 @@ def draw_icon(size):
 
 
 def main():
-    os.makedirs(OUT_DIR, exist_ok=True)
-
+    os.makedirs(os.path.dirname(OUT_FILE), exist_ok=True)
     big = draw_icon(BASE * SUPERSAMPLE)
-    master = big.resize((BASE, BASE), Image.LANCZOS)
-    master.save(os.path.join(OUT_DIR, "icon.png"), "PNG")
-    print("icon.png", master.size)
-
-    sizes = [512, 256, 128, 64, 48, 32, 16]
-    for size in sizes:
-        icon = master.resize((size, size), Image.LANCZOS)
-        icon.save(os.path.join(OUT_DIR, f"icon-{size}.png"), "PNG")
-    print("子尺寸：", ", ".join(str(size) for size in sizes))
-
-    # ICO：Windows 用，内含多尺寸（exe 图标与桌面快捷方式都读它）
-    ico_sizes = [(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)]
-    master.save(
-        os.path.join(OUT_DIR, "icon.ico"),
-        format="ICO",
-        sizes=ico_sizes,
-    )
-    print("icon.ico →", ", ".join(f"{w}x{h}" for w, h in ico_sizes))
-
-    # Web 页签：96px 够用，太大反而浪费
-    master.resize((96, 96), Image.LANCZOS).save(os.path.join(OUT_DIR, "favicon.png"), "PNG")
-    print("favicon.png 96")
+    icon = big.resize((BASE, BASE), Image.LANCZOS)
+    icon.save(OUT_FILE, "PNG")
+    print(f"favicon.png {BASE} → {os.path.relpath(OUT_FILE, ROOT)}")
 
 
 if __name__ == "__main__":
