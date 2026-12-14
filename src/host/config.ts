@@ -132,6 +132,13 @@ export class ConfigStore {
       this.settings.defaultImageMode = DEFAULT_SETTINGS.defaultImageMode;
       this.persist();
     }
+    // 同理：主题的旧默认值是「浅色」，「跟随系统」是 2026-12-14 才加的。
+    // 文件里躺着 light 且用户从没亲手选过（没有 themeExplicit 标记）→ 那是当年的默认值，
+    // 不迁移的话界面上永远显示「浅色」，用户会以为「默认跟随系统」这个改动没生效。
+    if (!stored.themeExplicit && stored.theme === 'light') {
+      this.settings.theme = DEFAULT_SETTINGS.theme;
+      this.persist();
+    }
     if (!fs.existsSync(this.paths.settingsFile)) this.persist();
   }
 
@@ -148,6 +155,8 @@ export class ConfigStore {
    */
   update(patch: Partial<AppSettings>): UpdateResult {
     const next: AppSettings = { ...this.settings, ...patch };
+    // 用户亲手改过主题（界面选一下就会保存）之后，就再也不该被「旧默认值迁移」改回去。
+    if (typeof patch.theme === 'string') next.themeExplicit = true;
     if (typeof next.requestDelay === 'number') {
       next.requestDelay = Math.min(30, Math.max(0.2, next.requestDelay));
     }

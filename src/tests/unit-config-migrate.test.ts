@@ -50,3 +50,47 @@ test('已经是「原图」时保持不变', () => {
   const config = new ConfigStore(dir);
   assert.equal(config.get().defaultImageMode, 'original');
 });
+
+/**
+ * 主题的旧默认值是「浅色」（「跟随系统」是 2026-12-14 才加的）。
+ * 用户设置文件里如果躺着 light，那是当年写进去的默认值，不是他选的——
+ * 界面上就会一直显示「浅色」，而他以为默认是「跟随系统」。
+ */
+test('旧设置里的「浅色」（没被亲手选过）迁移为「跟随系统」，并写回文件', () => {
+  const dir = tempDir();
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ theme: 'light' }), 'utf8');
+
+  const config = new ConfigStore(dir);
+  assert.equal(config.get().theme, 'system', '旧默认值应迁移为跟随系统');
+
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')) as { theme?: string };
+  assert.equal(saved.theme, 'system', '迁移结果要落盘');
+
+  // 重启一次不能再变（否则每次启动都要迁移一遍）
+  assert.equal(new ConfigStore(dir).get().theme, 'system');
+});
+
+test('用户亲手选过的「浅色」不会被迁移', () => {
+  const dir = tempDir();
+  fs.writeFileSync(
+    path.join(dir, 'settings.json'),
+    JSON.stringify({ theme: 'light', themeExplicit: true }),
+    'utf8',
+  );
+
+  assert.equal(new ConfigStore(dir).get().theme, 'light', '亲手选的浅色必须被尊重');
+});
+
+test('亲手选过主题之后，重启不会把浅色改回跟随系统', () => {
+  const dir = tempDir();
+  const config = new ConfigStore(dir);
+  config.update({ theme: 'light' });
+  assert.equal(config.get().theme, 'light');
+  assert.equal(new ConfigStore(dir).get().theme, 'light', '存过选择就要一直算数');
+});
+
+test('「深色」不是旧默认值，不会被迁移', () => {
+  const dir = tempDir();
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ theme: 'dark' }), 'utf8');
+  assert.equal(new ConfigStore(dir).get().theme, 'dark');
+});
