@@ -9,26 +9,13 @@ import { api } from '../api.js';
 import { el } from '../dom.js';
 import { store, type AppState, type LogFilter } from '../store.js';
 import { LogConsole } from '../components/logconsole.js';
+import { createStageStrip } from '../components/stagestrip.js';
 import type { ViewContext, ViewInstance } from '../main.js';
-
-const STAGE_LABEL: Record<string, string> = {
-  config: '配置',
-  resolve: '识别',
-  list: '清单',
-  detail: '正文',
-  comments: '评论',
-  dedupe: '除重',
-  classify: '分类',
-  order: '排序',
-  cover: '封面',
-  render: '排版',
-  epub: 'EPUB',
-  report: '收尾',
-};
 
 export function mountLogsView(ctx: ViewContext): ViewInstance {
   const root = el('section', { class: 'view view-logs' });
   const summary = el('div', { class: 'card tight' });
+  const stageStrip = createStageStrip();
   const console = new LogConsole(store.state.filter, {
     onClear: async () => {
       try {
@@ -105,19 +92,9 @@ export function mountLogsView(ctx: ViewContext): ViewInstance {
       if (key === lastSummaryKey) return;
       lastSummaryKey = key;
 
-      const chips: HTMLElement[] = [];
-      const order = ['config', 'resolve', 'list', 'detail', 'comments', 'dedupe', 'classify', 'order', 'cover', 'render', 'epub', 'report'];
-      for (const stage of order) {
-        const isCurrent = progress?.stage === stage;
-        const status = isCurrent ? progress?.status ?? 'waiting' : 'waiting';
-        chips.push(
-          el(
-            'span',
-            { class: `stage-chip ${stageClass(status)}` },
-            STAGE_LABEL[stage] ?? stage,
-          ),
-        );
-      }
+      // 阶段标签带每个节点的实际耗时（跑动中显示实时值），跑完也不消失
+      const stages = active ? state.stages.get(active.taskId) ?? activeEntry?.runtime?.stages : undefined;
+      stageStrip.update(stages?.length ? stages : progress ? [progress] : []);
 
       const percent = progress && progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0;
       summary.replaceChildren(
@@ -131,7 +108,7 @@ export function mountLogsView(ctx: ViewContext): ViewInstance {
           el('span', { class: 'chip warn' }, `WARN ${state.logCounts.warn ?? 0}`),
           el('span', { class: 'chip error' }, `ERROR ${state.logCounts.error ?? 0}`),
         ),
-        el('div', { class: 'stage-strip' }, ...chips),
+        stageStrip.root,
         el('div', { class: 'small muted', style: 'margin-top:6px' }, progress?.message ?? ''),
         el('div', { class: 'progress', style: 'margin-top:8px' }, el('i', { style: `width:${percent}%` })),
       );
@@ -140,14 +117,6 @@ export function mountLogsView(ctx: ViewContext): ViewInstance {
       unsubscribeLog();
     },
   };
-}
-
-function stageClass(status: string): string {
-  if (status === 'start' || status === 'progress') return 'running';
-  if (status === 'success') return 'success';
-  if (status === 'partial') return 'partial';
-  if (status === 'failure') return 'failure';
-  return '';
 }
 
 export type { LogLevel };

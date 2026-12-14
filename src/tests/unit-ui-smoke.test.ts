@@ -16,7 +16,15 @@ import { asElement, installDomStub, StubElement, type InstalledStub } from './he
 let stub: InstalledStub;
 let root: StubElement;
 let sleep: (ms: number) => Promise<void>;
-let store: { state: never; setInfo: (value: unknown) => void; setTasks: (value: unknown) => void; appendLogs: (value: unknown) => void; setFilter: (value: unknown) => void };
+let store: {
+  state: never;
+  setInfo: (value: unknown) => void;
+  setTasks: (value: unknown) => void;
+  upsertTask: (value: unknown) => void;
+  setProgress: (taskId: string, progress: unknown, stages?: unknown) => void;
+  appendLogs: (value: unknown) => void;
+  setFilter: (value: unknown) => void;
+};
 let ctx: { toast: (message: string) => void; navigate: () => void; refresh: () => Promise<void> };
 let views: {
   tasks: typeof import('../web/views/tasks/index.js');
@@ -359,6 +367,12 @@ test('任务视图：新建任务里填的链接会被保存（回归：识别�
     rowsAfter.some((row) => /Solana的知乎文集/.test(row.querySelector('.task-title-text')?.textContent ?? '')),
     '列表应显示保存后的书名',
   );
+  // 新保存的任务就地排在最前：不用每次拉滚动条去找刚建的那一条
+  assert.match(
+    rowsAfter[0]?.querySelector('.task-title-text')?.textContent ?? '',
+    /Solana的知乎文集/,
+    '新建的任务应出现在列表第一行',
+  );
 });
 
 test('任务视图：识别链接后书名按「昵称的知乎文集」自动填充', async () => {
@@ -453,6 +467,92 @@ test('任务视图：列表键控复用，状态刷新不重建行 DOM', async (
   const rowAfter = element.querySelectorAll('.task-row')[0];
   assert.equal(rowAfter, rowFirst, '同一任务的行应是同一个 DOM 节点（键控复用，不重建）');
   assert.equal(rowAfter.querySelector('.task-title-text')?.textContent, '改过的书名', '文本应被 patch');
+
+  store.setTasks(taskSnapshot as never);
+});
+
+test('任务列表：新任务在前、旧任务在后', () => {
+  const older = { ...taskSnapshot.tasks[0]!.config, id: 'task-old', name: '旧任务', createdAt: 1000 };
+  const newer = { ...taskSnapshot.tasks[0]!.config, id: 'task-new', name: '新任务', createdAt: 2000 };
+  store.setTasks({
+    tasks: [{ config: older, runtime: { taskId: 'task-old', status: 'idle' } }],
+    activeRun: null,
+  } as never);
+
+  const view = views.tasks.mountTasksView(ctx as never);
+  const element = asElement(view.root);
+  view.update((store as unknown as { state: never }).state);
+  assert.deepEqual(
+    element.querySelectorAll('.task-row').map((row) => row.getAttribute('data-task')),
+    ['task-old'],
+  );
+
+  // 新建的任务就地插到最前（不等下一次 /api/tasks 拉取）
+  store.upsertTask(newer as never);
+  view.update((store as unknown as { state: never }).state);
+  const order = element.querySelectorAll('.task-row').map((row) => row.getAttribute('data-task'));
+  assert.deepEqual(order, ['task-new', 'task-old'], `新任务应排在最前，实际：${order.join(' / ')}`);
+
+  store.setTasks(taskSnapshot as never);
+});
+
+test('任务行：每个阶段标签都显示耗时，收尾不再只显示「0 秒」', () => {
+  const stage = (
+    id: string,
+    title: string,
+    elapsedMs: number,
+  ): Record<string, unknown> => ({
+    runId: 'r1',
+    taskId: 'task-1',
+    stage: id,
+    stageTitle: title,
+    status: 'success',
+    done: 1,
+    total: 1,
+    message: '',
+    updatedAt: Date.now(),
+    elapsedMs,
+  });
+  const stages = [
+    stage('config', '配置', 40),
+    stage('list', '清单', 83400),
+    stage('detail', '正文', 1520),
+    stage('report', '收尾', 4),
+  ];
+  store.setTasks({
+    tasks: [
+      {
+        config: taskSnapshot.tasks[0]!.config,
+        runtime: {
+          taskId: 'task-1',
+          status: 'success',
+          startedAt: 1000,
+          finishedAt: 96000,
+          message: '完成：11 篇 / 1 卷',
+          progress: stages[stages.length - 1],
+          stages,
+        },
+      },
+    ],
+    activeRun: null,
+  } as never);
+
+  const view = views.tasks.mountTasksView(ctx as never);
+  const element = asElement(view.root);
+  view.update((store as unknown as { state: never }).state);
+
+  const row = element.querySelectorAll('.task-row')[0];
+  assert.ok(row, '应有任务行');
+  const chipTexts = row.querySelectorAll('.stage-chip').map((chip) => chip.textContent);
+  const joined = chipTexts.join(' | ');
+  assert.match(joined, /配置\s*40ms/, `配置阶段应显示毫秒级耗时，实际：${joined}`);
+  assert.match(joined, /清单\s*1m23s/, `清单阶段应显示耗时，实际：${joined}`);
+  assert.match(joined, /正文\s*1\.5s/, `正文阶段应显示耗时，实际：${joined}`);
+  assert.match(joined, /收尾\s*4ms/, `收尾阶段应显示毫秒而不是 0 秒，实际：${joined}`);
+
+  assert.match(row.textContent ?? '', /总用时\s*1m35s/, '应显示本轮总用时');
+  assert.match(row.textContent ?? '', /完成：11 篇/, '跑完后消息应显示运行摘要');
+  assert.doesNotMatch(row.textContent ?? '', /耗时 0/, '不应再只显示「收尾耗时 0 秒」');
 
   store.setTasks(taskSnapshot as never);
 });
@@ -672,6 +772,57 @@ test('日志视图：控制台渲染 + 过滤 + 清空', async () => {
   assert.ok(clearButton);
   clearButton?.fire('click');
   await sleep(10);
+
+  // 运行中：阶段标签要带每个节点的耗时（数据来自 store.stages，不是只有当前那一条）
+  store.setTasks({ tasks: taskSnapshot.tasks, activeRun: { taskId: 'task-1', runId: 'r1' } } as never);
+  store.setProgress(
+    'task-1',
+    {
+      runId: 'r1',
+      taskId: 'task-1',
+      stage: 'detail',
+      stageTitle: '正文',
+      status: 'success',
+      done: 1,
+      total: 1,
+      message: '',
+      updatedAt: Date.now(),
+      elapsedMs: 1520,
+    } as never,
+    [
+      {
+        runId: 'r1',
+        taskId: 'task-1',
+        stage: 'list',
+        stageTitle: '清单',
+        status: 'success',
+        done: 1,
+        total: 1,
+        message: '',
+        updatedAt: Date.now(),
+        elapsedMs: 83400,
+      },
+      {
+        runId: 'r1',
+        taskId: 'task-1',
+        stage: 'detail',
+        stageTitle: '正文',
+        status: 'success',
+        done: 1,
+        total: 1,
+        message: '',
+        updatedAt: Date.now(),
+        elapsedMs: 1520,
+      },
+    ] as never,
+  );
+  view.update((store as unknown as { state: never }).state);
+  await sleep(5);
+  const stageTexts = element.querySelectorAll('.stage-chip').map((chip) => chip.textContent).join(' | ');
+  assert.match(stageTexts, /清单\s*1m23s/, `日志页阶段标签应显示耗时，实际：${stageTexts}`);
+  assert.match(stageTexts, /正文\s*1\.5s/, `日志页阶段标签应显示耗时，实际：${stageTexts}`);
+
+  store.setTasks(taskSnapshot as never);
   void toasts;
 });
 

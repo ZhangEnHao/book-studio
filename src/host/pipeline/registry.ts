@@ -17,6 +17,7 @@ import type { WorkspaceStore } from '../workspace/store.js';
 import type { TopicDraft } from '../book/classify.js';
 import type { BookMeta, BuildResultSummary } from '../../shared/contracts.js';
 import type { EngineClient } from '../engine/client.js';
+import { formatDuration } from '../util/text.js';
 import type { EmitContext } from './emit.js';
 
 export interface VolumeImage {
@@ -49,7 +50,10 @@ export interface BuildState {
 
 export interface StageHooks {
   /** 上报阶段状态变化（界面进度条 + 阶段标签）。 */
-  report(status: StageStatus, options?: { done?: number; total?: number; message?: string }): void;
+  report(
+    status: StageStatus,
+    options?: { done?: number; total?: number; message?: string; elapsedMs?: number },
+  ): void;
   /** 取消信号（用户点「取消」）。 */
   isCancelled(): boolean;
   throwIfCancelled(): void;
@@ -135,21 +139,24 @@ export class StageRegistry {
       const startedAt = Date.now();
       try {
         await stage.run(state, hooks);
-        const elapsed = Math.round((Date.now() - startedAt) / 100) / 10;
-        hooks.report('success', { message: `耗时 ${elapsed}s` });
+        const elapsedMs = Date.now() - startedAt;
+        // 耗时同时进 message（日志里能读到）与 elapsedMs（界面阶段标签用它，
+        // 否则每个阶段的用时都被下一个阶段的 message 覆盖，只剩收尾那一条）
+        hooks.report('success', { message: `耗时 ${formatDuration(elapsedMs)}`, elapsedMs });
       } catch (error) {
         if (error instanceof CancelledError) {
-          hooks.report('failure', { message: '已取消' });
+          hooks.report('failure', { message: '已取消', elapsedMs: Date.now() - startedAt });
           throw error;
         }
         const message = error instanceof Error ? error.message : String(error);
+        const elapsedMs = Date.now() - startedAt;
         if (stage.optional) {
           state.warnings.push(`${stage.title ?? STAGE_TITLE[stage.id]}：${message}`);
           state.logger.warn(`阶段「${stage.title ?? STAGE_TITLE[stage.id]}」失败但继续：${message}`);
-          hooks.report('partial', { message });
+          hooks.report('partial', { message, elapsedMs });
           continue;
         }
-        hooks.report('failure', { message });
+        hooks.report('failure', { message, elapsedMs });
         throw error;
       }
     }

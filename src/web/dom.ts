@@ -85,8 +85,15 @@ export function fmtBytes(bytes?: number | null): string {
   return `${value >= 100 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
 }
 
+/**
+ * 耗时格式化（阶段标签、总用时都用它）。
+ *
+ * 一秒钟以内显示毫秒：之前一律按秒取一位小数，收尾这种几十毫秒的阶段
+ * 就被显示成「0s」，看着像没跑。
+ */
 export function fmtDuration(ms?: number | null): string {
-  if (!ms || ms < 0) return '—';
+  if (ms === undefined || ms === null || !Number.isFinite(ms) || ms < 0) return '—';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
   const seconds = ms / 1000;
   if (seconds < 60) return `${seconds.toFixed(1)}s`;
   const minutes = Math.floor(seconds / 60);

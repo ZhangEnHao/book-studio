@@ -405,6 +405,9 @@ body {
   background: var(--panel-2);
   color: var(--text-dim);
 }
+.stage-chip .stage-time { font-variant-numeric: tabular-nums; opacity: 0.85; }
+.stage-chip .stage-time:empty { display: none; }
+.stage-chip.skip { opacity: 0.55; }
 .stage-chip.running { color: var(--accent); border-color: var(--accent); background: var(--accent-weak); }
 .stage-chip.success { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, var(--border)); }
 .stage-chip.partial { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, var(--border)); }
@@ -504,18 +507,28 @@ table.data tbody tr.selected { background: var(--accent-weak); }
 
 /* ---------------------------------------------------------------- 其它 */
 /*
- * 提示条必须在抽屉之上：抽屉 z-index 是 60，提示条原先 50，
- * 于是「识别成功」这类提示被抽屉盖住看不见（用户以为没反应）。
+ * 提示条位置：**顶部居中**，且不吃鼠标事件。
+ *
+ * 踩过的坑：
+ * 1. 原先放右下角，正好压在抽屉底部的「识别 / 保存 / 取消」上——
+ *    识别成功后弹出的提示把用户接下来要点的按钮挡住了；
+ * 2. 抽屉固定在右侧、宽度 720px，所以右下/右上都会遮住抽屉里的东西；
+ *    顶部居中在视觉上落在主内容区，不会压住抽屉底栏；
+ * 3. `pointer-events: none` 兜底：即使窄窗口下和抽屉有重叠，也绝不挡点击。
+ * 另外提示条必须在抽屉之上（z-index 80 > 抽屉 60），否则会被遮罩盖住看不见。
  */
 .toast-wrap {
   position: fixed;
-  right: 16px;
-  bottom: 16px;
+  top: 60px;
+  left: 50%;
+  transform: translateX(-50%);
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 8px;
   z-index: 80;
-  max-width: 380px;
+  max-width: min(460px, calc(100vw - 32px));
+  pointer-events: none;
 }
 .toast {
   background: var(--panel);
@@ -530,8 +543,11 @@ table.data tbody tr.selected { background: var(--accent-weak); }
 .toast.error { border-left-color: var(--err); }
 .toast.warn { border-left-color: var(--warn); }
 @keyframes toast-in {
-  from { opacity: 0; transform: translateY(6px); }
+  from { opacity: 0; transform: translateY(-6px); }
   to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast { animation: none; }
 }
 
 .empty {

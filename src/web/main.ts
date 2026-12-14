@@ -129,7 +129,7 @@ class App {
         onLog: (entries) => store.appendLogs(entries),
         onState: (snapshot) => store.setTasks(snapshot),
         onProgress: (payload) => {
-          if (payload?.progress) store.setProgress(payload.taskId, payload.progress);
+          if (payload?.progress) store.setProgress(payload.taskId, payload.progress, payload.stages);
         },
         onToast: (payload) => this.toast(payload.message, payload.level as 'info' | 'warn' | 'error'),
       },

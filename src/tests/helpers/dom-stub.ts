@@ -111,6 +111,10 @@ export class StubElement extends StubNode {
   append(...nodes: Array<StubElement | StubTextNode | string>): void {
     for (const node of nodes) {
       const child = typeof node === 'string' ? new StubTextNode(node) : node;
+      // 与真实 DOM 一致：append 已挂着的节点是「移动」而不是复制一份
+      const holder = child.parent;
+      if (holder && holder !== this) holder.children = holder.children.filter((candidate) => candidate !== child);
+      else if (holder === this) this.children = this.children.filter((candidate) => candidate !== child);
       child.parent = this;
       this.children.push(child);
     }

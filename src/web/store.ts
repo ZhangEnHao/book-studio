@@ -13,6 +13,8 @@ export interface AppState {
   info?: ServerInfo;
   tasks: TaskSnapshot;
   progress: Map<string, RunProgress>;
+  /** 每个任务本轮各阶段的最后一条进度（含耗时）。 */
+  stages: Map<string, RunProgress[]>;
   logs: LogEntry[];
   logCounts: Record<string, number>;
   connected: boolean;
@@ -28,6 +30,7 @@ export class Store {
   state: AppState = {
     tasks: { tasks: [], activeRun: null },
     progress: new Map(),
+    stages: new Map(),
     logs: [],
     logCounts: { debug: 0, info: 0, warn: 0, error: 0 },
     connected: false,
@@ -64,11 +67,14 @@ export class Store {
 
   setTasks(snapshot: TaskSnapshot): void {
     const progress = new Map(this.state.progress);
+    const stages = new Map(this.state.stages);
     for (const entry of snapshot.tasks) {
       if (entry.runtime?.progress) progress.set(entry.config.id, entry.runtime.progress);
+      // 服务端在快照里带了本轮全部阶段：刷新页面/重连后阶段耗时不会凭空消失
+      if (entry.runtime?.stages?.length) stages.set(entry.config.id, entry.runtime.stages);
     }
     const selected = this.state.selectedTaskId ?? snapshot.tasks[0]?.config.id;
-    this.set({ tasks: snapshot, progress, selectedTaskId: selected });
+    this.set({ tasks: snapshot, progress, stages, selectedTaskId: selected });
   }
 
   /**
@@ -82,7 +88,9 @@ export class Store {
     const index = tasks.findIndex((entry) => entry.config.id === config.id);
     const nextTasks =
       index === -1
-        ? [...tasks, { config, runtime: { taskId: config.id, status: 'idle' as const } }]
+        ? // 新任务排最前：和服务端 `list()` 的「新任务在前」保持一致，
+          // 否则保存完这一瞬间它还在列表末尾，用户要拉滚动条才看得到
+          [{ config, runtime: { taskId: config.id, status: 'idle' as const } }, ...tasks]
         : tasks.map((entry, position) => (position === index ? { ...entry, config } : entry));
     this.set({
       tasks: { tasks: nextTasks, activeRun: this.state.tasks.activeRun },
@@ -90,10 +98,21 @@ export class Store {
     });
   }
 
-  setProgress(taskId: string, progress: RunProgress): void {
+  setProgress(taskId: string, progress: RunProgress, stages?: RunProgress[]): void {
     const next = new Map(this.state.progress);
     next.set(taskId, progress);
-    this.set({ progress: next });
+    if (!stages?.length) {
+      this.set({ progress: next });
+      return;
+    }
+    const nextStages = new Map(this.state.stages);
+    nextStages.set(taskId, stages);
+    this.set({ progress: next, stages: nextStages });
+  }
+
+  /** 某个任务本轮各阶段进度（没有跑过时为空数组）。 */
+  stagesOf(taskId: string): RunProgress[] {
+    return this.state.stages.get(taskId) ?? [];
   }
 
   setConnected(connected: boolean): void {

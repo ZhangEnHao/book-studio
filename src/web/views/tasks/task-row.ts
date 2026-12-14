@@ -4,28 +4,28 @@
  * 为什么不用「每次状态变化就整块 replaceChildren」：
  * 运行中的任务每秒会推好几次进度事件，整块重建会让按钮闪、滚动位置跳、点击落空。
  * 这里改成：第一次建行，之后只 patch 变化的文本/类名/进度条宽度。
+ *
+ * 行里展示的耗时（踩过的坑）：
+ * - 每个阶段的用时钉在阶段标签上（`components/stagestrip.ts`），不是只写在 message 里——
+ *   只写在 message 里的话，下一个阶段一开始就被覆盖，跑完只剩「收尾 0s」；
+ * - 收尾这种几十毫秒的阶段显示成毫秒，不再四舍五入成「0s」；
+ * - 跑完之后 message 换成运行摘要（完成：xx 篇 / xx 卷），不再显示某一个阶段的耗时。
  */
 import type { RunProgress, TaskConfig, TaskRuntime } from '../../../shared/contracts.js';
 import { contentTypeLabel, normalizeBookName } from '../../../shared/naming.js';
-import { el } from '../../dom.js';
+import { el, fmtDuration } from '../../dom.js';
+import { createStageStrip } from '../../components/stagestrip.js';
 
 export interface TaskRowModel {
   config: TaskConfig;
   runtime?: TaskRuntime;
   progress?: RunProgress;
+  /** 本轮全部阶段的进度（含耗时）；没有就跑动中的那一条。 */
+  stages?: RunProgress[];
   running: boolean;
   /** 当前正在编辑的任务（右侧抽屉里那一个）。 */
   editing?: boolean;
 }
-
-const STAGE_ORDER = [
-  'config', 'resolve', 'list', 'detail', 'comments', 'dedupe',
-  'classify', 'order', 'cover', 'render', 'epub', 'report',
-];
-const STAGE_TITLE: Record<string, string> = {
-  config: '配置', resolve: '识别', list: '清单', detail: '正文', comments: '评论', dedupe: '除重',
-  classify: '分类', order: '排序', cover: '封面', render: '排版', epub: 'EPUB', report: '收尾',
-};
 
 export function statusLabel(status: string): string {
   return (
@@ -48,16 +48,13 @@ export function statusClass(status: string): string {
   return '';
 }
 
-function stageClass(status: string): string {
-  if (status === 'start' || status === 'progress') return 'running';
-  return status;
-}
-
 /** 单行的 DOM 与 patch 能力（行内节点引用一次拿好，之后不再查询）。 */
 export interface TaskRowView {
   readonly id: string;
   root: HTMLElement;
   patch(model: TaskRowModel): void;
+  /** 只刷新随进度变化的部分（耗时/进度条/阶段标签），不碰结构。 */
+  patchProgress(model: TaskRowModel): void;
 }
 
 export interface TaskRowHandlers {
@@ -77,6 +74,7 @@ export function createTaskRow(model: TaskRowModel, handlers: TaskRowHandlers): T
 
   const titleText = el('span', { class: 'task-title-text' });
   const statusChip = el('span', { class: 'chip' });
+  const durationChip = el('span', { class: 'chip' });
   const kindChip = el('span', { class: 'chip' }, contentTypeLabel(config.kinds));
   const commentChip = el('span', { class: 'chip accent' }, '含评论');
   const flatChip = el('span', { class: 'chip' }, '平铺');
@@ -85,14 +83,7 @@ export function createTaskRow(model: TaskRowModel, handlers: TaskRowHandlers): T
   const messageLine = el('div', { class: 'sub' });
   const bar = el('i', { 'data-bar': id, style: 'width:0%' });
   const barWrap = el('div', { class: 'progress', style: 'margin-top:8px' }, bar);
-
-  const stageChips = new Map<string, HTMLElement>();
-  const stageStrip = el('div', { class: 'stage-strip' });
-  for (const stage of STAGE_ORDER) {
-    const chip = el('span', { class: 'stage-chip' }, STAGE_TITLE[stage] ?? stage);
-    stageChips.set(stage, chip);
-    stageStrip.append(chip);
-  }
+  const stageStrip = createStageStrip();
 
   const button = (label: string, variant: string, handler: () => void): HTMLButtonElement => {
     const node = el('button', { class: `btn sm ${variant}`.trim(), type: 'button' });
@@ -122,28 +113,43 @@ export function createTaskRow(model: TaskRowModel, handlers: TaskRowHandlers): T
   const root = el(
     'div',
     { class: 'task-row', 'data-task': id },
-    el('div', {}, el('div', { class: 'title' }, titleText, statusChip, kindChip, commentChip, flatChip, offlineChip), targetLine, messageLine, barWrap, stageStrip),
+    el(
+      'div',
+      {},
+      el('div', { class: 'title' }, titleText, statusChip, durationChip, kindChip, commentChip, flatChip, offlineChip),
+      targetLine,
+      messageLine,
+      barWrap,
+      stageStrip.root,
+    ),
     actions,
   );
 
-  // 只有第一个和第三个动作按钮会随运行状态互换，其余按钮保持引用不变（避免闪烁与误点）
+  // 只有「开始」和「取消」两个按钮会随运行状态互换，其余按钮保持引用不变（避免闪烁与误点）
   let currentRunButton: HTMLElement = model.running ? cancelButton : runButton;
 
   function patch(next: TaskRowModel): void {
-    const status = next.running ? 'running' : (next.runtime?.status ?? 'idle');
     titleText.textContent = normalizeBookName(next.config.name) || `未命名（${contentTypeLabel(next.config.kinds)}）`;
-
-    statusChip.className = `chip ${statusClass(status)}`.trim();
-    statusChip.textContent = statusLabel(status);
     kindChip.textContent = contentTypeLabel(next.config.kinds);
     commentChip.style.display = next.config.withComments ? '' : 'none';
     flatChip.style.display = next.config.flat ? '' : 'none';
     offlineChip.style.display = next.config.offline ? '' : 'none';
-
     targetLine.textContent = next.config.target || '（还没填链接）';
-    const message = next.progress?.message ?? next.runtime?.message ?? '';
-    const stageTitle = next.progress?.stageTitle ?? '';
-    messageLine.textContent = message ? (stageTitle ? `${stageTitle}：${message}` : message) : '';
+    root.classList.toggle('selected', Boolean(next.editing));
+    patchLive(next);
+  }
+
+  /** 随进度变化的那些部分：状态、耗时、进度条、阶段标签。每次状态推送都会走到这里。 */
+  function patchLive(next: TaskRowModel): void {
+    const status = next.running ? 'running' : (next.runtime?.status ?? 'idle');
+    statusChip.className = `chip ${statusClass(status)}`.trim();
+    statusChip.textContent = statusLabel(status);
+
+    durationChip.textContent = totalDurationText(next);
+    durationChip.style.display = durationChip.textContent ? '' : 'none';
+
+    const message = rowMessage(next);
+    messageLine.textContent = message;
     messageLine.style.display = message ? '' : 'none';
 
     const percent = next.progress && next.progress.total > 0
@@ -151,12 +157,7 @@ export function createTaskRow(model: TaskRowModel, handlers: TaskRowHandlers): T
       : 0;
     bar.style.width = `${percent}%`;
 
-    const current = next.progress?.stage ?? '';
-    for (const [stage, chip] of stageChips) {
-      const isCurrent = stage === current;
-      const stageStatus = isCurrent ? next.progress?.status ?? 'waiting' : 'waiting';
-      chip.className = `stage-chip ${stageClass(stageStatus)}`.trim();
-    }
+    stageStrip.update(stagesFor(next));
 
     const wanted = next.running ? cancelButton : runButton;
     if (wanted !== currentRunButton) {
@@ -169,9 +170,43 @@ export function createTaskRow(model: TaskRowModel, handlers: TaskRowHandlers): T
       }
       currentRunButton = wanted;
     }
-    root.classList.toggle('selected', Boolean(next.editing));
   }
 
   patch(model);
-  return { id, root, patch };
+  return { id, root, patch, patchProgress: patchLive };
+}
+
+/** 本轮各阶段的进度：优先用完整列表，只有当前阶段时退化成一条。 */
+function stagesFor(model: TaskRowModel): RunProgress[] {
+  if (model.stages?.length) return model.stages;
+  return model.progress ? [model.progress] : [];
+}
+
+/**
+ * 一行文字说明。
+ *
+ * 跑动中显示「阶段：细节」；跑完显示运行摘要（`runtime.message`）——
+ * 结束之后还挂着最后一个阶段的「耗时 3ms」既没用，也正是用户看到的「收尾 0 秒」。
+ */
+function rowMessage(model: TaskRowModel): string {
+  if (model.running) {
+    const message = model.progress?.message ?? model.runtime?.message ?? '';
+    const stageTitle = model.progress?.stageTitle ?? '';
+    return message ? (stageTitle ? `${stageTitle}：${message}` : message) : '';
+  }
+  const status = model.runtime?.status ?? 'idle';
+  if (status === 'success' || status === 'partial' || status === 'failure' || status === 'cancelled') {
+    return model.runtime?.message ?? '';
+  }
+  return model.progress?.message ?? model.runtime?.message ?? '';
+}
+
+/** 总用时：跑完用服务端记的时长，跑动中按开始时间实时算。 */
+function totalDurationText(model: TaskRowModel): string {
+  const runtime = model.runtime;
+  const total = runtime?.result?.durationMs
+    ?? (runtime?.startedAt && runtime?.finishedAt ? runtime.finishedAt - runtime.startedAt : 0);
+  if (total > 0) return `总用时 ${fmtDuration(total)}`;
+  if (model.running && runtime?.startedAt) return `已运行 ${fmtDuration(Date.now() - runtime.startedAt)}`;
+  return '';
 }

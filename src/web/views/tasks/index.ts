@@ -319,6 +319,7 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
       config: entry.config,
       runtime: entry.runtime,
       progress: state.progress.get(entry.config.id) ?? entry.runtime?.progress,
+      stages: state.stages.get(entry.config.id) ?? entry.runtime?.stages,
       running: state.tasks.activeRun?.taskId === entry.config.id,
       editing: editingId === entry.config.id,
     }));
@@ -378,9 +379,13 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
     for (const model of models) {
       const progress = model.progress;
       const bar = listCard.querySelector<HTMLElement>(`[data-bar="${model.config.id}"]`);
-      if (!bar || !progress) continue;
-      const percent = progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0;
-      bar.style.width = `${percent}%`;
+      if (bar && progress) {
+        const percent = progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0;
+        bar.style.width = `${percent}%`;
+      }
+      // 运行中的行要跟着进度更新阶段标签上的实时耗时；
+      // 其它行只会在状态签名变化时才 patch（避免每来一条进度就全表重写）。
+      if (model.running) rows.get(model.config.id)?.patchProgress(model);
     }
   }
 

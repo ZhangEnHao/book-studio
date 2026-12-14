@@ -41,6 +41,8 @@ export function createTask(partial: Partial<TaskConfig> = {}, settings?: AppSett
   return {
     id: partial.id ?? newId('task'),
     target: partial.target ?? '',
+    // 读取旧任务清单时这里是 undefined：不补时间戳，否则「旧任务」会被当成刚建的
+    createdAt: partial.createdAt,
     fetchDriver: partial.fetchDriver,
     name: partial.name,
     authorName: partial.authorName,
@@ -89,7 +91,13 @@ export class TaskManager {
 
   // ---------------------------------------------------------------- 任务 CRUD
   list(): TaskView[] {
-    return this.tasks.map((task) => ({ config: task, runtime: this.runtimes.get(task.id) ?? { taskId: task.id, status: 'idle' } }));
+    // 新任务在前：任务一多，排在末尾的新任务就得每次拉滚动条去找
+    return [...this.tasks]
+      .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
+      .map((task) => ({
+        config: task,
+        runtime: this.runtimes.get(task.id) ?? { taskId: task.id, status: 'idle' },
+      }));
   }
 
   get(taskId: string): TaskConfig | undefined {
@@ -104,8 +112,13 @@ export class TaskManager {
     const existing = partial.id ? this.get(partial.id) : undefined;
     const next = createTask({ ...existing, ...partial, id: existing?.id ?? partial.id }, this.config.get());
     const index = this.tasks.findIndex((task) => task.id === next.id);
-    if (index === -1) this.tasks.push(next);
-    else this.tasks[index] = next;
+    if (index === -1) {
+      // 新建任务才写创建时间；编辑旧任务保持原值（否则改一次参数就跳到列表最前）
+      if (!next.createdAt) next.createdAt = Date.now();
+      this.tasks.push(next);
+    } else {
+      this.tasks[index] = next;
+    }
     if (!this.runtimes.has(next.id)) this.runtimes.set(next.id, { taskId: next.id, status: 'idle' });
     await this.persist();
     this.emitState();
@@ -314,8 +327,10 @@ export class TaskManager {
       const progress = progressByStage.get(currentStage);
       if (!progress) return;
       const runtime = this.runtimeOf(task.id);
-      this.runtimes.set(task.id, { ...runtime, progress });
-      this.events.progress({ taskId: task.id, runId, progress, stages: [...progressByStage.values()] });
+      // 同时带上本轮全部阶段：运行中刷新页面也能看到已经跑完的节点用了多久
+      const stages = [...progressByStage.values()];
+      this.runtimes.set(task.id, { ...runtime, progress, stages });
+      this.events.progress({ taskId: task.id, runId, progress, stages });
     };
 
     const hooks: StageHooks = {
@@ -333,6 +348,9 @@ export class TaskManager {
           total: options.total ?? previous?.total ?? 0,
           message,
           updatedAt: Date.now(),
+          // 「开始」时记起点（界面据此显示实时耗时），结束时把真实耗时钉住
+          startedAt: status === 'start' ? Date.now() : previous?.startedAt,
+          elapsedMs: options.elapsedMs ?? (status === 'start' ? undefined : previous?.elapsedMs),
         } as RunProgress);
         publishProgress();
         if (status === 'success' || status === 'failure' || status === 'partial') {
@@ -411,6 +429,7 @@ export class TaskManager {
         message: `完成：${summary.itemCount} 篇 / ${summary.volumes} 卷`,
         result: summary,
         progress: progressByStage.get('report') ?? progressByStage.get(currentStage as never),
+        stages: [...progressByStage.values()],
       });
       logger.info(
         `✅ 完成：${summary.itemCount} 篇 · ${summary.topicCount} 个主题 · ${summary.volumes} 卷 · ${Math.round(
@@ -435,6 +454,7 @@ export class TaskManager {
         finishedAt: Date.now(),
         message: cancelled ? '已取消' : message,
         progress: progressByStage.get(currentStage as never),
+        stages: [...progressByStage.values()],
       });
       if (cancelled) logger.warn('任务已取消（缓存保留，下次接着跑）');
       else logger.error(`❌ 任务失败：${message}`);

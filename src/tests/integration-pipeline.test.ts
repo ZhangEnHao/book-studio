@@ -71,6 +71,20 @@ test('完整流水线：抓取 → 分类 → 排序 → 三种产物', { timeou
     const status = await waitForTerminal(harness.tasks, task.id);
     assert.equal(status, 'success', harness.logs.query({ minLevel: 'warn' }).map((e) => e.msg).join('\n'));
 
+    // 每个阶段的耗时都要留在运行态里（界面「节点耗时」靠它），不能只有最后一条
+    const runtime = harness.tasks.runtimeOf(task.id);
+    const stages = runtime.stages ?? [];
+    assert.ok(stages.length >= 6, `应记录多个阶段，实际只记了 ${stages.length} 个`);
+    assert.ok(
+      stages.every((stage) => stage.elapsedMs !== undefined),
+      `每个跑完的阶段都应有耗时，实际：${stages.map((stage) => `${stage.stage}=${stage.elapsedMs}`).join(', ')}`,
+    );
+    assert.ok(
+      stages.some((stage) => (stage.elapsedMs ?? 0) > 0),
+      '至少有一个阶段耗时大于 0（否则界面又会显示成「0 秒」）',
+    );
+    assert.equal(stages.find((stage) => stage.stage === 'report')?.status, 'success', '收尾阶段也应有进度记录');
+
     const store = await harness.tasks.workspaceFor(task.id);
     assert.ok(store, '应该能找到工作区');
     const workspace = store as WorkspaceStore;
