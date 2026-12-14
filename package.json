@@ -21,7 +21,8 @@
     "test": "node scripts/build.mjs && node --test --test-isolation=none --test-concurrency=1 \"dist/tests/*.test.js\"",
     "test:only": "node --test --test-isolation=none --test-concurrency=1 \"dist/tests/*.test.js\"",
     "test:isolated": "node scripts/build.mjs && node --test \"dist/tests/*.test.js\"",
-    "verify": "pnpm run clean && pnpm run build && pnpm run test:only",
+    "check:pacing": "node scripts/check-pacing.mjs",
+    "verify": "pnpm run clean && pnpm run build && pnpm run check:pacing && pnpm run test:only",
     "clean": "node scripts/clean.mjs"
   },
   "devDependencies": {

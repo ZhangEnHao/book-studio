@@ -187,7 +187,7 @@ class ZhihuSession:
             return
         self._launch_chrome()
         for _ in range(20):
-            time.sleep(0.6)
+            time.sleep(0.6)  # pacing-ok: 等待 Chrome 调试端口就绪
             if self._try_connect():
                 return
         raise CrawlerError(
@@ -341,13 +341,13 @@ class ZhihuSession:
                 if "closed" in message or "Target page" in message or "crash" in message:
                     self._warmed = False
                     self.ensure_alive()
-                time.sleep(1.5 * attempt)
+                time.sleep(1.5 * attempt)  # pacing-ok: 页面内请求异常的退避重试
                 continue
 
             status = result.get("status") or 0
             if result.get("error"):
                 last = CrawlerError(f"fetch 异常: {result['error']}")
-                time.sleep(1.5 * attempt)
+                time.sleep(1.5 * attempt)  # pacing-ok: 浏览器断线重连的退避
                 continue
 
             data = result.get("data")
@@ -386,7 +386,7 @@ class ZhihuSession:
                     self.pacer.on_throttle(403)
                 wait = 4 * attempt + random.uniform(0, 2)
                 logger.warning("被风控（第 %s 次），%.1fs 后重试", attempt, wait)
-                time.sleep(wait)
+                time.sleep(wait)  # pacing-ok: 风控 403 退避（节奏器已同时拉长间隔）
                 continue
             if status == 429 or "频繁" in str(data):
                 last = RateLimitError(f"HTTP {status}：被限流")
@@ -394,12 +394,12 @@ class ZhihuSession:
                     self.pacer.on_throttle(429)
                 wait = 3 * attempt + random.uniform(0, 2)
                 logger.warning("被限流（第 %s 次），%.1fs 后重试", attempt, wait)
-                time.sleep(wait)
+                time.sleep(wait)  # pacing-ok: 限流 429 退避（节奏器已同时拉长间隔）
                 continue
 
             last = CrawlerError(
                 f"HTTP {status} {result.get('contentType', '')} {result.get('head', '')[:120]}")
-            time.sleep(1.5 * attempt)
+            time.sleep(1.5 * attempt)  # pacing-ok: 未知状态码的退避重试
         raise last or CrawlerError(f"请求失败: {path}")
 
     def open_page(self, url, wait_ms=1500, wait_selector=None, retries=2):
@@ -430,7 +430,7 @@ class ZhihuSession:
                 except Exception:
                     pass
                 logger.debug("打开页面失败（第 %s 次）%s: %s", attempt, url, exc)
-                time.sleep(2 * attempt)
+                time.sleep(2 * attempt)  # pacing-ok: 打开页面重试的退避
         raise CrawlerError(f"打开页面失败: {url} ({last})")
 
     def show_page(self, url, wait_ms=1500):
@@ -515,7 +515,7 @@ class ZhihuSession:
             ok, name = self.login_state()
             if ok:
                 return True, name
-            time.sleep(3)
+            time.sleep(3)  # pacing-ok: 关闭浏览器连接的等待
         return False, ""
 
     # ------------------------------------------------------------ 杂项
@@ -534,7 +534,7 @@ class ZhihuSession:
     def _raw_sleep(self, seconds):
         """真正睡下去的那一处（测试注入点）。"""
         if seconds > 0:
-            time.sleep(seconds)
+            time.sleep(seconds)  # pacing-ok: 睡眠注入点 _raw_sleep 本体
 
     def close(self):
         """只断开连接，不关闭浏览器（登录态要留着，反复续跑更友好）。"""

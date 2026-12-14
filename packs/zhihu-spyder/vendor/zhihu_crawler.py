@@ -556,7 +556,7 @@ class ZhihuCrawler:
                 last_error = exc
                 logger.debug("详情失败 %s：%s", item.get("id"), exc)
             if attempt < retries:
-                time.sleep(2 * attempt)
+                time.sleep(2 * attempt)  # pacing-ok: 接口失败后的退避重试
         logger.warning("没能补全内容：%s %s（%s）", item.get("type"), item.get("id"), last_error)
         return item, ""
 

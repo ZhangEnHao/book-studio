@@ -203,7 +203,7 @@ class HttpDriver:
                 wait = self.pacer.current_seconds() * (1 + attempt) + (0.4 * attempt)
                 sleep_total += wait
                 self._log("请求失败（第 %s 次），%.1fs 后重试：%s" % (attempt, wait, last_error), level="warn")
-                time.sleep(wait)
+                time.sleep(wait)  # pacing-ok: 失败重试退避（已按节奏器 current_seconds 计算）
         raise last_error or HttpDriverError("请求失败：%s" % url)
 
     def _report_stats(self, url, started, sleep_seconds, status, size):
@@ -319,6 +319,8 @@ class HttpDriver:
             max_pages=max_pages,
             sleep_seconds=self.delay,
             jitter_seconds=self.jitter,
+            # 页间等待也听节奏器的：否则翻页仍按固定 2 秒走，节奏器只管正文请求
+            interval_seconds=self.pacer.current_seconds,
             on_log=lambda msg, level="info": self._log(msg, level=level),
             on_progress=lambda done, total, msg: self._progress(label, done, total, msg),
         )
@@ -452,7 +454,7 @@ class HttpDriver:
             # 页间等待由同一个节拍器给：与请求后间隔共享一个节奏，
             # 否则两处各自 sleep 会叠加成「隐形加倍等待」
             gap = self.pacer.current_seconds()
-            time.sleep(gap)
+            time.sleep(gap)  # pacing-ok: 翻页间隔（已由 PaginationPolicy 走节奏器）
             self._report_stats("page-gap:%s" % kind, time.monotonic(), gap, 0, 0)
         return collected
 

@@ -41,6 +41,7 @@ class PaginationPolicy:
         jitter_seconds=0.5,
         repeat_limit=1,
         backoff_seconds=4.0,
+        interval_seconds=None,
         on_log=None,
         on_progress=None,
     ):
@@ -51,16 +52,20 @@ class PaginationPolicy:
         self.jitter_seconds = float(jitter_seconds)
         self.repeat_limit = int(repeat_limit)
         self.backoff_seconds = float(backoff_seconds)
+        # 由节奏器提供当前间隔；缺省时退回固定的 sleep_seconds
+        self.interval_seconds = interval_seconds
         self.on_log = on_log or (lambda *a, **k: None)
         self.on_progress = on_progress or (lambda *a, **k: None)
 
     def _sleep(self, attempt=0):
         import random
 
-        base = self.sleep_seconds * (1 + 0.25 * attempt)
+        # 请求之间的等待：优先问节奏器（服务器反馈），没有才用固定值
+        current = self.interval_seconds() if self.interval_seconds else self.sleep_seconds
+        base = float(current) * (1 + 0.25 * attempt)
         delay = base + random.uniform(0, max(0.0, self.jitter_seconds))
         if delay > 0:
-            time.sleep(delay)
+            time.sleep(delay)  # pacing-ok: 翻页间隔执行点（间隔取自节奏器或固定值）
 
     def run(self, fetch_page, normalize, first_url_or_fetcher=None, seen=None, label="list"):
         """

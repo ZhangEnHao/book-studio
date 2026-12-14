@@ -749,7 +749,7 @@ class Adapter:
     def _sleep(self, seconds):
         import time
 
-        time.sleep(seconds)
+        time.sleep(seconds)  # pacing-ok: 等待登录轮询，不是请求节流
 
 
 def _module_version(name):

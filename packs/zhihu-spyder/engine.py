@@ -190,7 +190,7 @@ def handle_connection(conn, work_queue, expected_token):
         work_queue.put(request)
         # 等这条请求跑完（或对端断开）再关连接
         while not request.done.is_set() and not STOP.is_set():
-            time.sleep(0.05)
+            time.sleep(0.05)  # pacing-ok: 主循环空转轮询，不是 HTTP 请求
     except Exception as error:  # noqa: BLE001
         print("connection error: %s" % error, file=sys.stderr, flush=True)
     finally:
