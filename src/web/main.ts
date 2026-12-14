@@ -12,6 +12,7 @@ import { mountLogsView } from './views/logs.js';
 import { mountDataView } from './views/data.js';
 import { mountOutputsView } from './views/outputs.js';
 import { mountSettingsView } from './views/settings.js';
+import { applyTheme } from './theme.js';
 
 export interface ViewInstance {
   root: HTMLElement;
@@ -46,6 +47,8 @@ const FACTORIES: Record<RouteId, (ctx: ViewContext) => ViewInstance> = {
 class App {
   private current?: { id: RouteId; instance: ViewInstance };
   private main: HTMLElement;
+  /** 「跟随系统」时的系统主题订阅；切换成显式主题要取消，避免被系统事件覆盖。 */
+  private unsubscribeTheme?: () => void;
   private navItems = new Map<RouteId, HTMLElement>();
   private connectionDot: HTMLElement;
   private activeLabel: HTMLElement;
@@ -113,7 +116,9 @@ class App {
       const [info, tasks] = await Promise.all([api.info(), api.tasks()]);
       store.setInfo(info);
       store.setTasks(tasks);
-      document.documentElement.dataset.theme = info.settings.theme ?? 'light';
+      // 跟随系统时要订阅系统变化，否则用户切到深色系统后界面不变
+      this.unsubscribeTheme?.();
+      this.unsubscribeTheme = applyTheme(info.settings.theme ?? 'system');
     } catch (error) {
       this.toast(`初始化失败：${(error as Error).message}`, 'error');
     }

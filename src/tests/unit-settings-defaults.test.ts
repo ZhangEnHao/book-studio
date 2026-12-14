@@ -14,6 +14,8 @@ test('默认图片档位是原图', () => {
   assert.equal(DEFAULT_SETTINGS.defaultImageMode, 'original');
 });
 
-test('默认主题是浅色，且是合法值', () => {
-  assert.ok(['light', 'dark'].includes(DEFAULT_SETTINGS.theme));
+// 2026-12-14 用户要求：主题默认「跟随系统」，所以默认值不再是固定的浅色。
+// 合法性由 unit-theme 的 resolveTheme 覆盖，这里只锁「默认是跟随系统」。
+test('默认主题跟随系统', () => {
+  assert.equal(DEFAULT_SETTINGS.theme, 'system');
 });

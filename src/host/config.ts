@@ -79,7 +79,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultImageMode: 'original',
   enabledPacks: [],
   activePackId: '',
-  theme: 'light',
+  /** 默认跟随系统：用户不用管，白天黑夜自动适配。 */
+  theme: 'system',
 };
 
 export interface UpdateResult {

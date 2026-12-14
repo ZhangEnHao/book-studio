@@ -556,7 +556,8 @@ export interface AppSettings {
   packEnv?: Record<string, string>;
   /** 当前使用的引擎包 id；空则自动挑选（演示包永远排最后）。 */
   activePackId?: string;
-  theme: 'light' | 'dark';
+  /** 主题：跟随系统（默认）/ 浅色 / 深色。 */
+  theme: 'system' | 'light' | 'dark';
 }
 
 // ---------------------------------------------------------------- HTTP API 载荷

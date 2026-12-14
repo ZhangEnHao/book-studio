@@ -3,6 +3,7 @@ import type { AppSettings, PackInfo } from '../../shared/contracts.js';
 import { api } from '../api.js';
 import { el, on } from '../dom.js';
 import { buildButton } from '../components/button.js';
+import { applyTheme } from '../theme.js';
 import type { AppState } from '../store.js';
 import type { ViewContext, ViewInstance } from '../main.js';
 
@@ -61,7 +62,7 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
           form = { ...(form as AppSettings), [key]: select.value as never };
           // 主题这类「看得见」的选项要立刻生效：等用户点保存再变，他会以为功能坏了
           if (key === 'theme') {
-            document.documentElement.dataset.theme = select.value;
+            applyTheme(select.value as 'system' | 'light' | 'dark');
           }
         });
         input = select;
@@ -208,6 +209,7 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
           ? `当前是「${IMAGE_MODE_LABEL[form.defaultImageMode] ?? form.defaultImageMode}」，推荐用「原图」；这是早期版本留下的设置`
           : undefined),
         field('界面主题', 'theme', 'select', [
+          { value: 'system', label: '跟随系统（推荐）' },
           { value: 'light', label: '浅色' },
           { value: 'dark', label: '深色' },
         ]),
