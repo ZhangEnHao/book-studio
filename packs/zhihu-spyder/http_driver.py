@@ -299,7 +299,9 @@ class HttpDriver:
             "description": record.get("description") or "",
             "avatarUrl": record.get("avatar_url") or "",
             "profileUrl": "%s/people/%s" % (ZHIHU_HOME, record.get("url_token") or token),
-            "answersCount": int(record.get("answer_count") or 0),
+            # 字段名是全项目的 answers_count（复数）；写成单数会永远取到 0，
+            # 进而让「主页显示 187 回答」的账号被判成「没有可归档的内容」。
+            "answersCount": int(record.get("answers_count") or record.get("answer_count") or 0),
             "articlesCount": int(record.get("articles_count") or 0),
             "pinsCount": int(record.get("pins_count") or 0),
             "followersCount": int(record.get("follower_count") or 0),

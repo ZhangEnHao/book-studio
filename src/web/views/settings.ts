@@ -209,7 +209,7 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
           ? `当前是「${IMAGE_MODE_LABEL[form.defaultImageMode] ?? form.defaultImageMode}」，推荐用「原图」；这是早期版本留下的设置`
           : undefined),
         field('界面主题', 'theme', 'select', [
-          { value: 'system', label: '跟随系统（推荐）' },
+          { value: 'system', label: '跟随系统' },
           { value: 'light', label: '浅色' },
           { value: 'dark', label: '深色' },
         ]),

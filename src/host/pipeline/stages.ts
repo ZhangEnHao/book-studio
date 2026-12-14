@@ -279,7 +279,7 @@ const listStage: StageDef = {
           `离线重排：缓存里没有任何可用的清单（缺 ${skippedKinds.join('、')}），先用联网模式跑一次`,
         );
       }
-      throw new Error('没有可归档的内容（检查时间/数量过滤条件，或确认作者是否真有内容）');
+      throw new Error(emptyListMessage(state.profile, state.offline));
     }
     if (state.offline && skippedKinds.length) {
       state.logger.info(`离线重排已跳过：${skippedKinds.join('、')}（这些类型还没抓过）`);
@@ -938,6 +938,28 @@ export const DEFAULT_STAGES: StageDef[] = [
 
 export function stageTitleOf(id: keyof typeof STAGE_TITLE): string {
   return STAGE_TITLE[id];
+}
+
+/**
+ * 「一条都没抓到」时给用户看的话。
+ *
+ * 2026-12-14：作者主页显示「回答 187」，但解析把字段名写成了单数（answer_count），
+ * 取到 0，于是任务报「检查过滤条件」——用户以为是自己设置错了。
+ * 错误信息必须能区分「这个人真没有内容」与「有内容但被过滤掉了」。
+ */
+export function emptyListMessage(
+  profile: { screenName?: string; answersCount?: number; articlesCount?: number } | undefined,
+  offline: boolean,
+): string {
+  const name = profile?.screenName?.trim() || '这个作者';
+  const total = Number(profile?.answersCount ?? 0) + Number(profile?.articlesCount ?? 0);
+  if (offline) {
+    return `离线重排：本地缓存里没有可用的清单，先用联网模式跑一次（${name}）`;
+  }
+  if (profile && total === 0) {
+    return `${name} 没有公开内容（主页显示 回答 0 / 文章 0），换一个作者或确认主页链接是否正确`;
+  }
+  return `${name} 有内容，但都被过滤掉了：检查「只抓前 N 篇」「时间范围」「数量上限」这些条件`;
 }
 
 function normalizeRef(raw: ItemRef | undefined, kind: string): ItemRef {
