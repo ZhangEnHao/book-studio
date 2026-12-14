@@ -24,6 +24,14 @@ export interface FakeZhihuOptions {
   flakyHtmlPages?: number[];
   /** 每条正文里塞多少字，用于验证正文抓取。 */
   bodyRepeat?: number;
+  /**
+   * 第 N 页「整页都是前面出现过的条目」（每页前 5 条换成上一页的尾巴）。
+   *
+   * 复刻真实知乎的分页游标近似性：2026-12-14 实测 offset=20 回吐 38 条、
+   * offset=40 回吐 36 条（19 条与前页重复），第 5 页整页重复但后面还有内容。
+   * 旧实现见一页重复就停 → 一个 188 条回答的账号只抓到 95 条。
+   */
+  repeatedPages?: number[];
 }
 
 export interface FakeZhihuServer {
@@ -43,6 +51,7 @@ export async function startFakeZhihu(options: FakeZhihuOptions = {}): Promise<Fa
   const counts = { json: 0, html: 0 };
   const flakyJson = new Set(options.flakyJsonPages ?? []);
   const flakyHtml = new Set(options.flakyHtmlPages ?? []);
+  const repeatedJson = new Set(options.repeatedPages ?? []);
   const bodyRepeat = options.bodyRepeat ?? 3;
 
   const items = Array.from({ length: total }, (_, index) => {
@@ -57,6 +66,15 @@ export async function startFakeZhihu(options: FakeZhihuOptions = {}): Promise<Fa
       body: `这是第 ${index + 1} 篇的正文。${'职场 副业 现金流。'.repeat(bodyRepeat)}`,
     };
   });
+
+  /**
+   * 服务端自己的「已发出到哪里」游标。
+   *
+   * 真实知乎的分页游标是近似的：客户端按 offset 请求，服务端却按自己的索引回吐，
+   * 于是 offset=80 可能给的还是前面那 20 条，offset=100 才把中间缺的补上。
+   * 这里用同一个模型：只有「不重复」的页才推进游标，重复页把上一段原样再发一次。
+   */
+  let servedOffset = 0;
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -118,15 +136,40 @@ export async function startFakeZhihu(options: FakeZhihuOptions = {}): Promise<Fa
         sendJson({ error: { code: 500, message: 'boom' } }, 500);
         return;
       }
-      if (offset >= jsonCap) {
-        // 真实知乎在深 offset 处的表现：空列表 + is_end 不明说
+      if (servedOffset >= jsonCap && servedOffset < total) {
+        // 深分页上限：空列表 + 不给 next，也不说 is_end（真实知乎的隐式上限就长这样）。
+        // 这种表现要能被 HTML 兜底救回来；而 is_end=true 是「接口确实到底了」，
+        // 差额属于知乎不回吐，不该再翻 HTML。
         sendJson({ data: [], paging: { is_end: false, totals: total, next: '' } });
         return;
       }
-      const slice = items.slice(offset, Math.min(offset + limit, total));
+      const pageNo = Math.floor(offset / limit) + 1;
+      if (repeatedJson.has(pageNo) && servedOffset >= limit) {
+        // 这一页整页都是上一段出现过的条目（真实游标的回吐行为），游标不推进
+        repeatedJson.delete(pageNo);
+        sendJson({
+          data: items.slice(servedOffset - limit, servedOffset).map((item) => ({
+            id: item.id,
+            type: 'answer',
+            created_time: item.created,
+            voteup_count: item.voteup,
+            comment_count: item.comments,
+            question: { id: '10000', title: item.title },
+            author: { name: '压力测试作者', url_token: 'fake-author' },
+            url: `https://api.zhihu.com/answers/${item.id}`,
+            content: `<p>${item.body}</p>`,
+          })),
+          paging: { is_end: false, totals: total, next: `${serverUrl()}/api/v4/members/fake-author/answers?offset=${offset + limit}&limit=${limit}&sort_by=created` },
+        });
+        return;
+      }
+      const slice = items.slice(servedOffset, Math.min(servedOffset + limit, total));
+      servedOffset = Math.min(servedOffset + limit, total);
       const nextOffset = offset + limit;
+      // 是否到底看服务端自己的游标（客户端 offset 可能落后于实际发出的位置）
+      const exhausted = servedOffset >= total;
       const nextUrl =
-        nextOffset < Math.min(jsonCap, total)
+        !exhausted
           ? `${serverUrl()}/api/v4/members/fake-author/answers?offset=${nextOffset}&limit=${limit}&sort_by=created`
           : '';
       sendJson({
@@ -142,7 +185,7 @@ export async function startFakeZhihu(options: FakeZhihuOptions = {}): Promise<Fa
           content: `<p>${item.body}</p>`,
           _index: offset + index,
         })),
-        paging: { is_end: nextOffset >= Math.min(jsonCap, total), totals: total, next: nextUrl },
+        paging: { is_end: exhausted, totals: total, next: nextUrl },
       });
       return;
     }

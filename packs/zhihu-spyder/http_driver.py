@@ -33,6 +33,12 @@ X_ZSE_93 = "101_3_3.0"
 KIND_API = {"answer": "answers", "article": "articles", "pin": "pins"}
 KIND_LIST_PAGE = {"answer": "answers", "article": "posts", "pin": "pins"}
 
+# 非增量翻页时，连续多少页「整页都是已抓过的内容」才认为真的到底了。
+# 知乎的分页游标是近似的：2026-12-14 实测同一账号 offset=20 回吐 38 条、
+# offset=40 回吐 36 条（其中 19 条是前页出现过的），第 5 页整页重复，
+# 而第 6 页之后还有 93 条没拿到。见一页重复就停 = 丢内容。
+REPEAT_PAGE_LIMIT = 6
+
 
 class SignatureRequired(Exception):
     """接口需要签名/登录，当前配置做不到。
@@ -322,10 +328,15 @@ class HttpDriver:
         不再按 offset 硬翻）。整条路被签名拦住时退到 HTML 分页。
         """
         label = "http.%s" % kind
+        # 增量续爬时 seen 里带着「已经归档过」的 id：翻到一整页都是旧内容就该停。
+        # 非增量（全新一轮）时 seen 一开始是空的，页面之间的重复只是知乎分页游标的
+        # 近似性造成的——那时「整页重复」不代表到底了（真机第 5 页整页重复，后面还有 93 条）。
+        incremental = bool(seen)
         policy = PaginationPolicy(
             max_pages=max_pages,
             sleep_seconds=self.delay,
             jitter_seconds=self.jitter,
+            repeat_limit=1 if incremental else REPEAT_PAGE_LIMIT,
             # 页间等待也听节奏器的：否则翻页仍按固定 2 秒走，节奏器只管正文请求
             interval_seconds=self.pacer.current_seconds,
             on_log=lambda msg, level="info": self._log(msg, level=level),
@@ -365,6 +376,10 @@ class HttpDriver:
             rows = data.get("data") or []
             paging = data.get("paging") or {}
             total_known["value"] = int(paging.get("totals") or total_known["value"] or 0)
+            # 页数硬上限：总数已知后按「总数 / 每页」估三倍，挡住「一直给 next 却不再有新内容」
+            # 的病态响应——观测不该把用户的任务卡死。
+            if total_known["value"] and not policy.max_pages:
+                policy.max_pages = max(20, (total_known["value"] // max(1, page_size) + 1) * 3)
             return PageOutcome(
                 rows=rows,
                 is_end=bool(paging.get("is_end")),
@@ -372,19 +387,40 @@ class HttpDriver:
                 total=total_known["value"],
             )
 
+        stop_reason = ""
         try:
-            for item in policy.run(fetch_page, lambda raw: self._normalize(kind, raw), first_url, seen=seen, label=label):
-                collected.append(item)
-                if on_item:
-                    on_item(item)
+            pages = policy.run(fetch_page, lambda raw: self._normalize(kind, raw), first_url, seen=seen, label=label)
+            try:
+                while True:
+                    item = next(pages)
+                    collected.append(item)
+                    if on_item:
+                        on_item(item)
+            except StopIteration as finished:
+                # 生成器的返回值就是停下原因（pagination.run 的约定）
+                stop_reason = str(finished.value or "")
         except SignatureRequired:
             self._json_api_blocked = True
             self._log("JSON 接口需要签名（403/401），转为 HTML 分页抓取（不需要签名）", level="warn")
             return self._list_via_html(token, kind, max_pages, seen, on_item, policy, collected=collected, on_item_cb=on_item)
 
-        # 关键：JSON 接口在深 offset 处停住（知乎的隐式上限）时，用 HTML 分页把剩下的继续捞
         total = total_known["value"]
-        if total and len(collected) < total:
+        # 「接口已经到底」与「被深分页拦住」必须分开：
+        # - is_end / 没有下一页：接口自己说结束了。此时 len < 主页总数 是知乎侧不回吐
+        #   （删除、审核中、仅特定人可见），再翻 HTML 也不会多，不该误报「深分页上限」。
+        # - 其他停法（空页、连续重复页）且还有 next：这才是要兜底的场景。
+        # - 到了用户设的页数上限：那是本来就要停，不是抓不全。
+        api_exhausted = ("is_end" in stop_reason) or ("没有下一页" in stop_reason)
+        reached_page_cap = "页数上限" in stop_reason
+        if api_exhausted:
+            if total and len(collected) < total:
+                self._log(
+                    "接口已到底：取到 %s / 主页显示 %s 条（差额是删除/审核中/仅特定人可见，知乎不回吐）"
+                    % (len(collected), total),
+                    level="info",
+                )
+            return collected
+        if total and len(collected) < total and not reached_page_cap:
             self._log(
                 "JSON 接口只给到 %s / %s 条（深分页上限），改用 HTML 分页续抓剩余部分"
                 % (len(collected), total),
@@ -400,6 +436,11 @@ class HttpDriver:
                 collected=collected,
                 on_item_cb=on_item,
                 start_page=max(1, len(collected) // page_size + 1),
+            )
+        if reached_page_cap and total and len(collected) < total:
+            self._log(
+                "按页数上限停在 %s / %s 条（不是被拦，本次没往下翻）" % (len(collected), total),
+                level="info",
             )
         return collected
 

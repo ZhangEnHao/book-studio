@@ -122,3 +122,39 @@ test('没有签名器时不要声明签名版本：列表/正文走 JSON，不�
     await server.close();
   }
 });
+
+test('分页回吐（某页整页都是前面出现过的条目）不能当成「到底了」', { timeout: 300000 }, async () => {
+  // 真实知乎的游标是近似的：一台 188 条回答的账号，第 5 页整页重复，后面还有 93 条。
+  // 旧实现 repeat_limit=1，一页重复就停 → 只抓 95 条。
+  const server = await startFakeZhihu({
+    total: 120,
+    jsonCap: 1000,
+    htmlPageSize: 20,
+    repeatedPages: [3, 5],
+  });
+  try {
+    await withHttpPack(server, async (supervisor) => {
+      const client = await supervisor.ensureReady();
+      const items: ItemRow[] = [];
+      const engineLogs: string[] = [];
+      for await (const event of client.stream('source.list', {
+        target: 'fake-author',
+        kind: 'answer',
+        driver: 'http',
+      })) {
+        if (event.t === 'item') items.push(event.item as unknown as ItemRow);
+        if (event.t === 'log') engineLogs.push(event.msg);
+      }
+
+      assert.equal(
+        items.length,
+        120,
+        `回吐页不该让翻页提前结束：应取回 120 条，实际 ${items.length}（日志：${engineLogs.join(' | ')}）`,
+      );
+      assert.equal(new Set(items.map((item) => item.id)).size, 120, '不应有重复条目');
+      assert.equal(server.counts.html, 0, '接口自己给了 next，就不该降级 HTML');
+    });
+  } finally {
+    await server.close();
+  }
+});
