@@ -125,6 +125,12 @@ export class ConfigStore {
       dataDir: this.paths.dataDir,
       outputDir: this.paths.outputDir,
     };
+    // 早期版本默认「高清」，默认值后来改成「原图」，但已写入文件的旧值不会被覆盖。
+    // 一次性迁移旧默认值；用户之后手动选高清仍会被尊重（迁移后值已不是 hd）。
+    if (stored.defaultImageMode === 'hd') {
+      this.settings.defaultImageMode = DEFAULT_SETTINGS.defaultImageMode;
+      this.persist();
+    }
     if (!fs.existsSync(this.paths.settingsFile)) this.persist();
   }
 
