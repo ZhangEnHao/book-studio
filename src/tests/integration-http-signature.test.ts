@@ -158,3 +158,24 @@ test('分页回吐（某页整页都是前面出现过的条目）不能当成�
     await server.close();
   }
 });
+
+test('资料计数：接口返回的单数字段 answer_count 必须读出来（主页 187 ≠ 0）', { timeout: 120000 }, async () => {
+  const server = await startFakeZhihu({ total: 187, jsonCap: 1000, htmlPageSize: 20 });
+  try {
+    await withHttpPack(server, async (supervisor) => {
+      const client = await supervisor.ensureReady();
+      const resolved = await client.call<{ profile: { answersCount: number; screenName: string } }>(
+        'profile.resolve',
+        { target: 'https://www.zhihu.com/people/fake-author', driver: 'http' },
+      );
+      assert.equal(
+        resolved.profile.answersCount,
+        187,
+        '资料接口用 answer_count（单数）：主页显示 187 就必须解析成 187，不能是 0',
+      );
+      assert.equal(resolved.profile.screenName, '压力测试作者');
+    });
+  } finally {
+    await server.close();
+  }
+});

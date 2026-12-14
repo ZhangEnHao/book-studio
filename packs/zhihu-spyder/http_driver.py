@@ -261,7 +261,7 @@ class HttpDriver:
     def profile(self, target):
         token = self._resolve_token(target)
         url = "%s/api/v4/members/%s?include=name,url_token,avatar_url,headline,description," \
-              "articles_count,answers_count,pins_count,follower_count" % (ZHIHU_HOME, token)
+              "articles_count,answer_count,answers_count,pins_count,follower_count" % (ZHIHU_HOME, token)
         try:
             data = self._get_json(url)
             return {
@@ -271,7 +271,10 @@ class HttpDriver:
                 "description": data.get("description") or "",
                 "avatarUrl": data.get("avatar_url") or "",
                 "profileUrl": "%s/people/%s" % (ZHIHU_HOME, data.get("url_token") or token),
-                "answersCount": int(data.get("answers_count") or 0),
+                # 资料接口里回答数的字段名是单数 answer_count（2026-12-14 实测：
+                # include=answer_count 返回 187，include=answers_count 什么也不返回）。
+                # 复数写法保留兜底：SSR 与部分部署确实用 answers_count。
+                "answersCount": int(data.get("answer_count") or data.get("answers_count") or 0),
                 "articlesCount": int(data.get("articles_count") or 0),
                 "pinsCount": int(data.get("pins_count") or 0),
                 "followersCount": int(data.get("follower_count") or 0),

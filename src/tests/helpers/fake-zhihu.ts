@@ -112,7 +112,9 @@ export async function startFakeZhihu(options: FakeZhihuOptions = {}): Promise<Fa
         name: '压力测试作者',
         headline: '1200 篇回答',
         avatar_url: 'https://pic1.zhimg.com/v2-avatar.jpg',
-        answers_count: total,
+        // 真实知乎（2026-12-14 实测）：回答数是**单数** answer_count；
+        // include=answers_count 什么也不返回。旧夹具用复数，掩盖了这个字段名错误。
+        answer_count: total,
         articles_count: 0,
         pins_count: 0,
         follower_count: 123,
