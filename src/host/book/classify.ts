@@ -17,8 +17,8 @@ import { countOccurrences, plainText } from '../util/text.js';
 
 export const OTHER_TOPIC = '其他';
 export const SERIES_TOPIC = '系列专题';
-/** 分类算法版本：系列识别支持「之第N部 / 第N部」时升到 2。 */
-export const CLASSIFIER_VERSION = 2;
+/** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀。 */
+export const CLASSIFIER_VERSION = 3;
 /** 归入具体主题所需的最低分（规则文件里的 `minScore` 才是权威值，这里只作默认）。 */
 export const MIN_SCORE = 3;
 
