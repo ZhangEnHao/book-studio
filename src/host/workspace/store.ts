@@ -10,6 +10,7 @@
  * ├── _store/source.json                # 作者资料与更新时间
  * ├── _assets/                          # 头像 + 正文图片
  * ├── _topics.json / _taxonomy.json     # 分类结果 / 用户分类表（都可手改）
+ * ├── _discovered_topics.json            # 新词发现的单词主题（可手改）
  * ├── _meta.json / _state.json
  * └── 00_目录.md + 主题目录/*.md + html/ + <书名>.epub
  * ```

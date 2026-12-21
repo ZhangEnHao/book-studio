@@ -33,6 +33,7 @@ import {
   type TopicDraft,
 } from '../book/classify.js';
 import { dedupeItems } from '../book/dedupe.js';
+import { discoverySignature } from '../book/discover.js';
 import { applyTopLimit, DEFAULT_SORT, describeSort, flatTopic, makeComparator, sortTopics } from '../book/order.js';
 import { emitEpub, emitText } from './emit.js';
 import { CancelledError, type BuildState, type StageDef, type StageHooks } from './registry.js';
@@ -531,7 +532,11 @@ const classifyStage: StageDef = {
     // 当前生效规则 + 算法版本；旧缓存只有对得上才复用
     const overridePath = path.join(store.root, RULES_OVERRIDE_FILE);
     const rules = loadClassifyRules(fs.existsSync(overridePath) ? overridePath : undefined);
-    const signature = classifySignature(rules);
+    // 用户手改过的发现表：下次分类时优先保留，未命中的 id 会被 buildTopics 忽略
+    const discoveredPath = path.join(store.root, '_discovered_topics.json');
+    const existingDiscovered = await readJson<Record<string, string[]>>(discoveredPath, {});
+    // 发现表内容也进签名：手改后重排版要让它生效，而不是复用旧缓存
+    const signature = `${classifySignature(rules)}|${discoverySignature()}|${JSON.stringify(existingDiscovered)}`;
 
     // 2. 复用已有 _topics.json（用户手改过的分类不该被覆盖）
     const existing = await store.readTopics();
@@ -573,9 +578,13 @@ const classifyStage: StageDef = {
     if (fs.existsSync(overridePath)) {
       state.logger.info(`分类规则：使用本书目录里的覆盖规则（${RULES_OVERRIDE_FILE}）`);
     }
-    const result = buildTopics(state.items, undefined, rules);
+    const result = buildTopics(state.items, undefined, rules, {
+      autoDiscover: true,
+      discoveredTopics: existingDiscovered,
+    });
     state.topics = result.topics;
     await store.writeTopics(result.topics);
+    await writeJsonAtomic(discoveredPath, result.discovered ?? {}, 2);
     await store.writeTopicsMeta({
       source: 'auto',
       signature,

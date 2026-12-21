@@ -49,7 +49,7 @@ test('关键词分类：命中主题', () => {
     '前端工程化解决了什么问题',
     '前端 组件 算法 开源 数据库 服务器 编译器 架构 都是工程化要处理的东西',
   );
-  assert.equal(topic, '科技与互联网');
+  assert.equal(topic, '编程');
   assert.ok(score >= 6, `分数 ${score} 应该达到门槛`);
 });
 
@@ -61,13 +61,13 @@ test('关键词分类：不够门槛归「其他」', () => {
 test('压缩「其他」：情感/口语类提问不再掉进兜底分类', () => {
   // 这些都是真实知乎标题，过去因为词表只收书面词而整批归「其他」
   const cases: Array<[string, string]> = [
-    ['为什么现在的女生都不太想结婚了？', '生活与情感'],
-    ['女生为什么最喜欢那种伤害她的渣男？', '生活与情感'],
-    ['对已婚男人有点上头怎么办?', '生活与情感'],
-    ['什么样的身材才是好身材？', '健康与心理'],
-    ['知乎上发布的回答会遭到限流吗？', '科技与互联网'],
-    ['2026 年央视春晚中有哪些亮点？', '影视与娱乐'],
-    ['各位都是怎么度过人生的至暗时刻的？', '生活与情感'],
+    ['为什么现在的女生都不太想结婚了？', '情感'],
+    ['女生为什么最喜欢那种伤害她的渣男？', '情感'],
+    ['对已婚男人有点上头怎么办?', '情感'],
+    ['什么样的身材才是好身材？', '健康'],
+    ['知乎上发布的回答会遭到限流吗？', '科技'],
+    ['2026 年央视春晚中有哪些亮点？', '影视'],
+    ['各位都是怎么度过人生的至暗时刻的？', '情感'],
   ];
   for (const [title, expected] of cases) {
     const [topic] = classifyText(title, '');
@@ -84,14 +84,14 @@ test('压缩「其他」：泛词噪声仍然进「其他」，不被硬塞', ()
 test('强信号词在标题里能压过泛词', () => {
   // 「中年」是泛词，「情劫」是强信号：应当归情感而不是职场
   const [topic] = classifyText('人到中年，怎么度情劫？', '');
-  assert.equal(topic, '生活与情感');
+  assert.equal(topic, '情感');
 });
 
 test('分类规则是本项目的数据文件：能加载、能覆盖、缺文件不炸', () => {
   resetClassifyRules();
   const rules = loadClassifyRules();
   assert.ok(rules.topics.length >= 10, `规则里应有足够多的主题，实际 ${rules.topics.length}`);
-  assert.ok(rules.topics.some((topic) => topic.name === '生活与情感'));
+  assert.ok(rules.topics.some((topic) => topic.name === '情感'));
   assert.ok(rules.strongKeywords.length > 0, '应有强信号词表');
   assert.ok(rules.minScore >= 0, '应有 minScore');
 
@@ -104,8 +104,8 @@ test('分类规则是本项目的数据文件：能加载、能覆盖、缺文�
       JSON.stringify({
         ...rules,
         topics: [
-          ...rules.topics.filter((topic) => topic.name !== '科技与互联网'),
-          { name: '平台机制', keywords: ['限流', '账号'] },
+          ...rules.topics.filter((topic) => topic.name !== '科技'),
+          { name: '平台机制', keywords: ['限流', '账号', '知乎', '回答'] },
         ],
       }),
       'utf8',
@@ -119,6 +119,28 @@ test('分类规则是本项目的数据文件：能加载、能覆盖、缺文�
     resetClassifyRules();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('单词主题：主题名是一个词语，内容词不跨主题重复', () => {
+  const rules = loadClassifyRules();
+  for (const topic of rules.topics) {
+    assert.match(topic.name, /^[\u4e00-\u9fa5a-z0-9]{2,6}$/, `主题名「${topic.name}」应是一个词语`);
+  }
+  const seen = new Map<string, string>();
+  for (const topic of rules.topics) {
+    for (const word of topic.keywords) {
+      const key = word.toLowerCase();
+      const owner = seen.get(key);
+      assert.equal(owner, undefined, `「${word}」同时属于 ${owner} 与 ${topic.name}`);
+      seen.set(key, topic.name);
+    }
+  }
+});
+
+test('单词主题：黑社会命中法律，不会进其他或社会', () => {
+  const [topic, score] = classifyText('黑社会性质组织犯罪怎么认定', '涉黑 判刑 法院 罪名');
+  assert.equal(topic, '法律');
+  assert.ok(score > 0);
 });
 
 test('分类签名随规则变化，规则升级会让旧缓存失效', () => {

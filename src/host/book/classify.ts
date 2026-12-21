@@ -14,11 +14,12 @@ import path from 'node:path';
 import type { ItemRecord } from '../../shared/contracts.js';
 import { PROJECT_ROOT } from '../config.js';
 import { countOccurrences, plainText } from '../util/text.js';
+import { discoverWords, type DiscoverOptions } from './discover.js';
 
 export const OTHER_TOPIC = '其他';
 export const SERIES_TOPIC = '系列专题';
-/** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀。 */
-export const CLASSIFIER_VERSION = 3;
+/** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀；4=单词主题 + 新词发现兜底。 */
+export const CLASSIFIER_VERSION = 4;
 /** 归入具体主题所需的最低分（规则文件里的 `minScore` 才是权威值，这里只作默认）。 */
 export const MIN_SCORE = 3;
 
@@ -260,6 +261,18 @@ export interface ClassifyResult {
   topics: TopicDraft[];
   /** 每条内容的分主题理由，供界面展示。 */
   assignments: Map<string, { topic: string; score: number; series?: string }>;
+  /** 新词发现层产出的主题（词 → 条目 id），供工作区落盘与人工修改。 */
+  discovered?: Record<string, string[]>;
+}
+
+/** buildTopics 的可选「新词发现」接入参数。 */
+export interface ClassifyDiscoverOptions {
+  /** 自动从「其他」里发现反复出现的词。 */
+  autoDiscover?: boolean;
+  /** 用户手改过的发现表（词 → 条目 id）：优先于自动发现，且不受最少三篇限制。 */
+  discoveredTopics?: Record<string, string[]>;
+  /** 传给发现层的参数（最少篇数、最多主题数等）。 */
+  discoverOptions?: DiscoverOptions;
 }
 
 /**
@@ -272,11 +285,13 @@ export function buildTopics(
   items: ItemRecord[],
   minScore?: number,
   rules: ClassifyRules = loadClassifyRules(),
+  discovery: ClassifyDiscoverOptions = {},
 ): ClassifyResult {
   const seriesNames = detectSeries(items);
   const byTopic = new Map<string, string[]>();
   const seriesBucket = new Map<string, Array<[number | null, string]>>();
   const assignments = new Map<string, { topic: string; score: number; series?: string }>();
+  const itemById = new Map(items.map((item) => [String(item.id), item]));
 
   for (const item of items) {
     const [name, number] = seriesMarker(item.title ?? '');
@@ -299,6 +314,41 @@ export function buildTopics(
     byTopic.set(topic, bucket);
   }
 
+  // 新词发现：只处理规则分类后进「其他」的文章；系列文章不参与，避免拆散连载。
+  const discovered: Record<string, string[]> = {};
+  const manualAssignments = new Set<string>();
+  const knownWords = [
+    ...rules.topics.flatMap((topic) => topic.keywords ?? []),
+    ...(rules.strongKeywords ?? []),
+  ];
+  if (discovery.autoDiscover) {
+    const otherItems = items.filter((item) => item.topic === OTHER_TOPIC);
+    for (const found of discoverWords(otherItems, { ...discovery.discoverOptions, knownWords })) {
+      discovered[found.name] = found.items;
+    }
+  }
+  for (const [name, ids] of Object.entries(discovery.discoveredTopics ?? {})) {
+    discovered[name] = ids.map(String);
+    for (const id of ids) manualAssignments.add(`${name}\u0000${String(id)}`);
+  }
+
+  for (const [name, ids] of Object.entries(discovered)) {
+    const bucket = byTopic.get(name) ?? [];
+    for (const id of ids) {
+      const item = itemById.get(String(id));
+      if (!item || item.series) continue;
+      const manual = manualAssignments.has(`${name}\u0000${String(id)}`);
+      if (!manual && item.topic !== OTHER_TOPIC) continue;
+      for (const [oldName, oldIds] of byTopic) {
+        if (oldIds.includes(String(id))) byTopic.set(oldName, oldIds.filter((entry) => entry !== String(id)));
+      }
+      item.topic = name;
+      assignments.set(String(id), { topic: name, score: 0 });
+      bucket.push(String(id));
+    }
+    if (bucket.length) byTopic.set(name, bucket);
+  }
+
   const topics: TopicDraft[] = [];
   for (const [name, rows] of seriesBucket) {
     rows.sort((a, b) => {
@@ -315,6 +365,7 @@ export function buildTopics(
     });
   }
   for (const [name, ids] of byTopic) {
+    if (!ids.length) continue;
     topics.push({ name, dir: name, items: ids, kind: 'topic' });
   }
 
@@ -324,7 +375,7 @@ export function buildTopics(
     return a.name.localeCompare(b.name);
   });
   numberTopics(topics);
-  return { topics, assignments };
+  return { topics, assignments, discovered };
 }
 
 export function numberTopics(topics: TopicDraft[]): void {
