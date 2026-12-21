@@ -1,4 +1,4 @@
-/** 设置页：目录、引擎包、Python/浏览器、抓取参数、登录与自检。 */
+/** 设置页：只放用户真正要用的东西——登录、常用设置、抓取引擎与关于信息。 */
 import type { AppSettings, PackInfo } from '../../shared/contracts.js';
 import { api } from '../api.js';
 import { el, on } from '../dom.js';
@@ -99,24 +99,6 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
       return wrapper;
     };
 
-    // 登录一次即自动接入凭据，用户不需要再做任何额外操作。
-    const loginHint = el(
-      'span',
-      { class: 'hint' },
-      form?.cookie ? '已登录（凭据已自动保存）' : '还没登录：点上面「登录」，扫码一次即可',
-    );
-
-    const signerInput = el('input', {
-      class: 'input sm',
-      type: 'text',
-      style: 'width:420px',
-      placeholder: '例如：node ./signer.mjs 或 python ./sign.py',
-      value: form?.signerCmd ?? '',
-    });
-    on(signerInput, 'change', () => {
-      form = { ...(form as AppSettings), signerCmd: signerInput.value.trim() };
-    });
-
     // ---------- 目录（数据 / 产物，都可自定义）
     const pathRow = (
       label: string,
@@ -170,9 +152,9 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
       el(
         'div',
         { class: 'card-head' },
-        el('h2', {}, '基础设置'),
+        el('h2', {}, '常用设置'),
         el('div', { class: 'spacer' }),
-        el('span', { class: 'chip' }, `数据目录 ${state.info?.dataDir ?? ''}`),
+        el('span', { class: 'chip' }, `作品目录 ${state.info?.outputDir ?? ''}`),
         buildButton('保存设置', 'primary', async () => {
           if (!form) return;
           try {
@@ -191,28 +173,13 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
           }
         }),
       ),
-      el(
-        'div',
-        { class: 'grid-2', style: 'margin-bottom:12px' },
-        pathRow(
-          '应用数据目录（设置 / 任务 / 日志 / 登录态）',
-          'dataDir',
-          '改这里需要重启工作台；保存时会把设置与任务清单预先写到新目录，重启后照旧可用',
-          form?.dataDir ?? state.info?.dataDir ?? '',
-        ),
-        pathRow(
-          '作品目录（书库 + 抓取缓存）',
-          'outputDir',
-          '立即生效。所有书、正文图片与抓取缓存都落在这里；留空则用「数据目录/output」',
-          form?.outputDir ?? state.info?.outputDir ?? '',
-        ),
+      pathRow(
+        '作品目录（书与抓取缓存）',
+        'outputDir',
+        '所有书、正文图片与抓取缓存都保存在这里；留空则用「数据目录/output」。',
+        form?.outputDir ?? state.info?.outputDir ?? '',
       ),
-      el('div', { class: 'grid-3' },
-        field('抓取方式', 'fetchDriver', 'select', [
-          { value: 'auto', label: '自动（推荐）' },
-          { value: 'http', label: '快速模式（不启动浏览器）' },
-          { value: 'browser', label: '浏览器模式（较慢）' },
-        ]),
+      el('div', { class: 'grid-2' },
         field('默认图片档位', 'defaultImageMode', 'select', [
           { value: 'original', label: '原图（默认）' },
           { value: 'hd', label: '高清' },
@@ -226,31 +193,6 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
           { value: 'light', label: '浅色' },
           { value: 'dark', label: '深色' },
         ]),
-        field('完成后自动提示', 'openOutputOnFinish', 'checkbox'),
-      ),
-      el(
-        'details',
-        { class: 'field', style: 'margin-top:8px' },
-        el('summary', { class: 'hint' }, '进阶设置（一般不用改）'),
-        el('div', { class: 'grid-3', style: 'margin-top:8px' },
-          field('Python 路径', 'pythonPath', 'text', undefined, '留空即自动查找'),
-          field('浏览器路径', 'chromePath', 'text', undefined, '留空即自动查找'),
-          field('浏览器端口', 'chromeDebugPort', 'number', undefined, '留空即默认'),
-          field('请求间隔（秒）', 'requestDelay', 'number', undefined, '仅作为起点，实际快慢由服务器反馈自动调整'),
-          field('正文并发', 'detailConcurrency', 'number', undefined, '1 最稳'),
-          field('图片并发', 'imageConcurrency', 'number', undefined, '下载图片的并发数'),
-        ),
-      ),
-      el('div', { class: 'field', style: 'margin-top:12px' }, el('label', {}, '登录状态'), loginHint),
-      el(
-        'details',
-        { class: 'field', style: 'margin-top:12px' },
-        el('summary', { class: 'hint' }, '高级选项（一般不用改）'),
-        el('div', { class: 'field', style: 'margin-top:8px' },
-          el('label', {}, '签名器命令'),
-          signerInput,
-          el('span', { class: 'hint' }, '遇到深分页或评论抓不全时才会用到；不确定就留空'),
-        ),
       ),
     );
   }
@@ -303,33 +245,28 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
         '登录一次就够了，之后会一直记得。换电脑或清理过浏览器数据时，回来再点一次「登录知乎」。',
       ),
       el(
-        'details',
-        { class: 'field', style: 'margin-top:10px' },
-        el('summary', { class: 'hint' }, '遇到问题时（检查登录、自检）'),
-        el(
-          'div',
-          { class: 'row', style: 'margin-top:8px' },
-          buildButton('检查登录状态', '', async () => {
-            try {
-              authInfo = await api.authStatus();
-              ctx.toast(authInfo.loggedIn ? `已登录：${authInfo.name}` : '还没登录', authInfo.loggedIn ? 'info' : 'warn');
-              render(state);
-            } catch (error) {
-              ctx.toast(`检查失败：${(error as Error).message}`, 'error');
-            }
-          }),
-          buildButton('运行自检', '', async () => {
-            try {
-              selftest = await api.selftest();
-              ctx.toast(selftest.ok ? '自检通过' : '自检有未通过项', selftest.ok ? 'info' : 'warn');
-              render(state);
-            } catch (error) {
-              ctx.toast(`自检失败：${(error as Error).message}`, 'error');
-            }
-          }),
-        ),
-        checks ?? el('div', {}),
+        'div',
+        { class: 'row', style: 'margin-top:10px' },
+        buildButton('检查登录状态', '', async () => {
+          try {
+            authInfo = await api.authStatus();
+            ctx.toast(authInfo.loggedIn ? `已登录：${authInfo.name}` : '还没登录', authInfo.loggedIn ? 'info' : 'warn');
+            render(state);
+          } catch (error) {
+            ctx.toast(`检查失败：${(error as Error).message}`, 'error');
+          }
+        }),
+        buildButton('运行自检', '', async () => {
+          try {
+            selftest = await api.selftest();
+            ctx.toast(selftest.ok ? '自检通过' : '自检有未通过项', selftest.ok ? 'info' : 'warn');
+            render(state);
+          } catch (error) {
+            ctx.toast(`自检失败：${(error as Error).message}`, 'error');
+          }
+        }),
       ),
+      checks ?? el('div', {}),
     );
   }
 
@@ -356,16 +293,6 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
           ),
         ),
         el('div', { class: 'small muted' }, pack.description ?? ''),
-        // 目录、运行环境这些是排错时 agent 才要看的：收进折叠区，不占首屏
-        el(
-          'details',
-          { class: 'field', style: 'margin-top:6px' },
-          el('summary', { class: 'hint' }, '进阶信息（一般不用看）'),
-          el('div', { class: 'small muted ellipsis', style: 'margin-top:6px' }, `位置：${pack.dir}`),
-          ...(pack.probe.pythonVersion
-            ? [el('div', { class: 'small muted' }, `运行环境：Python ${pack.probe.pythonVersion}`)]
-            : []),
-        ),
       ),
     );
 
@@ -408,15 +335,10 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
       ...(visiblePacks.length > 1
         ? [
             el(
-              'details',
-              { class: 'field' },
-              el('summary', { class: 'hint' }, '进阶信息（一般不用看）'),
-              el(
-                'div',
-                { class: 'row', style: 'margin-top:8px' },
-                el('span', { class: 'small muted' }, '使用哪个引擎'),
-                packSelect,
-              ),
+              'div',
+              { class: 'row', style: 'margin-top:8px' },
+              el('span', { class: 'small muted' }, '使用哪个引擎'),
+              packSelect,
             ),
           ]
         : []),

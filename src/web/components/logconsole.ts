@@ -33,6 +33,7 @@ export class LogConsole {
   private pinned = true;
   private frame = 0;
   private lastRenderCount = -1;
+  private lastSelectedSeq: number | undefined;
 
   constructor(initialFilter: LogFilter, private readonly options: LogConsoleOptions) {
     this.filter = initialFilter;
@@ -175,12 +176,18 @@ export class LogConsole {
     this.spacer.style.height = `${range.totalHeight}px`;
     const { start, end } = range;
 
-    if (this.lastRenderCount === this.visible.length && start === this.lastRenderStart && end === this.lastRenderEnd) {
+    if (
+      this.lastRenderCount === this.visible.length &&
+      start === this.lastRenderStart &&
+      end === this.lastRenderEnd &&
+      this.lastSelectedSeq === this.selected?.seq
+    ) {
       return;
     }
     this.lastRenderCount = this.visible.length;
     this.lastRenderStart = start;
     this.lastRenderEnd = end;
+    this.lastSelectedSeq = this.selected?.seq;
 
     const rows: HTMLElement[] = [];
     for (let index = start; index < end; index += 1) {
@@ -207,6 +214,14 @@ export class LogConsole {
   private lastRenderStart = -1;
   private lastRenderEnd = -1;
 
+  /** 收起详情：点「收起」或再点一次同一行都走这里。 */
+  private hideDetail(): void {
+    this.detail.classList.add('hidden');
+    this.detail.replaceChildren();
+    this.selected = undefined;
+    this.render();
+  }
+
   /** 选中一行看结构化详情（全量字段/extra）。 */
   attachSelection(): void {
     on(this.viewport, 'click', (event) => {
@@ -215,24 +230,25 @@ export class LogConsole {
       const row = target.closest('.log-row');
       if (!(row instanceof HTMLElement)) return;
       const seq = Number(row.dataset.seq ?? '0');
+      if (this.selected?.seq === seq) {
+        this.hideDetail();
+        return;
+      }
       const entry = this.entries.find((candidate) => candidate.seq === seq);
       this.selected = entry;
       if (!entry) return;
       this.detail.classList.remove('hidden');
+      const close = el('button', { class: 'btn xs', title: '收起日志详情' }, '收起');
+      on(close, 'click', () => this.hideDetail());
       this.detail.replaceChildren(
         el(
           'div',
           { class: 'log-detail-head' },
           el('strong', {}, `#${entry.seq} ${entry.level.toUpperCase()} · ${fmtClock(entry.at)}`),
-          el('button', { class: 'btn xs', onclick: '' }, ''),
+          close,
         ),
         el('pre', { class: 'log-detail-body' }, JSON.stringify(entry, null, 2)),
       );
-      (this.detail.querySelector('button') as HTMLElement | null)?.addEventListener('click', () => {
-        this.detail.classList.add('hidden');
-        this.selected = undefined;
-        this.render();
-      });
       this.render();
     });
   }

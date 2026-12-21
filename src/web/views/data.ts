@@ -24,6 +24,7 @@ export function mountDataView(ctx: ViewContext): ViewInstance {
   let query = { q: '', kind: '', topic: '', sort: 'voteup', dir: 'desc', minVote: '0' };
   let selected: ItemRecord | null = null;
   let mode: 'items' | 'topics' = 'items';
+  let lastMode: 'items' | 'topics' | '' = '';
   let topicsDraft = '';
   let loading = false;
   let listSignature = '';
@@ -155,11 +156,26 @@ export function mountDataView(ctx: ViewContext): ViewInstance {
   }
 
   function renderList(): void {
+    const pageSizeSelect = el(
+      'select',
+      { class: 'select sm', title: '每页显示条数' },
+      ...[20, 60, 120, 240].map((size) =>
+        el('option', { value: String(size), selected: pageSize === size }, `${size} 条/页`),
+      ),
+    );
+    on(pageSizeSelect, 'change', () => {
+      pageSize = Number(pageSizeSelect.value);
+      page = 1;
+      void loadPage();
+    });
+
     const head = el(
       'div',
       { class: 'card-head' },
       el('h3', {}, `内容（${total}）`),
       el('div', { class: 'spacer' }),
+      el('span', { class: 'small muted' }, '每页'),
+      pageSizeSelect,
       el('span', { class: 'chip' }, `第 ${page} 页`),
       buildButton('上一页', '', () => {
         if (page > 1) {
@@ -404,14 +420,16 @@ export function mountDataView(ctx: ViewContext): ViewInstance {
   function render(): void {
     const state = currentState();
     if (state) renderToolbar(state);
+    const modeChanged = mode !== lastMode;
+    lastMode = mode;
     if (mode === 'topics') {
       renderTopics();
       return;
     }
-    const next = `${taskId}|${rows.length}|${total}|${page}|${selected?.id ?? ''}|${JSON.stringify(query)}|${
+    const next = `${mode}|${taskId}|${rows.length}|${total}|${page}|${pageSize}|${selected?.id ?? ''}|${JSON.stringify(query)}|${
       overview?.itemCount ?? 0
     }`;
-    if (next !== signature) {
+    if (modeChanged || next !== signature) {
       signature = next;
       renderList();
       renderDetail();
@@ -435,4 +453,3 @@ export function mountDataView(ctx: ViewContext): ViewInstance {
     },
   };
 }
-

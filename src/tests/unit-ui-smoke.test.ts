@@ -40,6 +40,8 @@ const toasts: string[] = [];
 const posted: Array<{ key: string; body: unknown }> = [];
 /** 记下所有请求（含无 body 的 POST，比如「打开目录」），用来断言按钮真的调了接口。 */
 const requested: string[] = [];
+/** 记下完整 URL（含查询串），用来断言每页条数真的传给了接口。 */
+const requestedUrls: string[] = [];
 
 const recognizedProfile = {
   token: 'solana',
@@ -244,6 +246,7 @@ before(async () => {
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
     if (body !== undefined) posted.push({ key, body });
     requested.push(key);
+    requestedUrls.push(String(url));
 
     // 动态路径（任务 id 是随机的）在这里按前缀兜住
     let data = responses[key];
@@ -923,6 +926,49 @@ test('日志控制台：追加大量日志只渲染可见窗口', () => {
   assert.ok(rendered < 80, `只应渲染可见窗口，实际 ${rendered} 行`);
 });
 
+test('日志控制台：详情能收起，点同一行也能收起', () => {
+  const console = new views.logconsole.LogConsole(
+    { minLevel: 'debug', source: '', text: '', followCurrent: false },
+    {
+      onClear: () => undefined,
+      onOpenOutputDir: () => undefined,
+      onFilterChange: () => undefined,
+    },
+  );
+  console.attachSelection();
+  const element = asElement(console.root);
+  const viewport = element.querySelector('.log-viewport') as StubElement;
+  viewport.clientHeight = 440;
+  console.setEntries([
+    { seq: 1, at: Date.now(), level: 'info', source: 'pipeline', msg: '第一条' },
+    { seq: 2, at: Date.now(), level: 'warn', source: 'host', msg: '第二条' },
+  ]);
+
+  const row = element.querySelectorAll('.log-row')[0] as StubElement;
+  const clickHandlers = (viewport as unknown as { listeners: Map<string, Array<(event: unknown) => void>> })
+    .listeners.get('click') ?? [];
+  const clickRow = (): void => {
+    for (const handler of clickHandlers) handler({ target: row, type: 'click' });
+  };
+  const detail = (): StubElement => element.querySelector('.log-detail') as StubElement;
+  const currentRow = (): StubElement => element.querySelectorAll('.log-row')[0] as StubElement;
+
+  clickRow();
+  assert.equal(detail().classList.contains('hidden'), false, '点日志行应展开详情');
+  assert.ok(currentRow().classList.contains('selected'), '选中的行应高亮');
+  const close = detail().querySelector('button');
+  assert.equal(close?.textContent, '收起', '详情里应有看得见的收起按钮');
+  close?.fire('click');
+  assert.equal(detail().classList.contains('hidden'), true, '点「收起」应收起详情');
+  assert.ok(!currentRow().classList.contains('selected'), '收起后不该还留着选中高亮');
+
+  clickRow();
+  assert.equal(detail().classList.contains('hidden'), false, '再点该行应重新展开');
+  clickRow();
+  assert.equal(detail().classList.contains('hidden'), true, '点同一行应收起，不用非得找按钮');
+  assert.ok(!currentRow().classList.contains('selected'), '收起后选中态应清掉');
+});
+
 test('数据视图：概览 + 列表 + 详情', async () => {
   const view = views.data.mountDataView(ctx as never);
   const element = asElement(view.root);
@@ -934,6 +980,42 @@ test('数据视图：概览 + 列表 + 详情', async () => {
   assert.ok(row, '应有数据行');
   row.fire('click');
   await sleep(20);
+});
+
+test('数据视图：分类编辑能切回内容列表，且能选每页条数', async () => {
+  const view = views.data.mountDataView(ctx as never);
+  const element = asElement(view.root);
+  view.update((store as unknown as { state: never }).state);
+  await sleep(40);
+
+  const findButton = (label: string): StubElement | undefined =>
+    element.querySelectorAll('button').find((button) => button.textContent === label);
+
+  findButton('分类编辑')?.fire('click');
+  await sleep(20);
+  assert.ok(element.querySelector('textarea'), '分类编辑应显示分类表');
+  assert.ok(!element.querySelector('table'), '分类编辑时不该还留着内容列表');
+
+  findButton('内容列表')?.fire('click');
+  await sleep(20);
+  assert.ok(element.querySelector('table'), '切回内容列表应重新出现表格');
+  assert.ok(!element.querySelector('textarea'), '不该还留着分类编辑的输入框');
+
+  const pageSizeSelect = element
+    .querySelectorAll('select')
+    .find((select) => asElement(select).querySelectorAll('option').some((option) => option.textContent === '120 条/页'));
+  assert.ok(pageSizeSelect, '内容列表应有「每页多少条」');
+  requestedUrls.length = 0;
+  const select = asElement(pageSizeSelect);
+  (select as unknown as { value: string }).value = '120';
+  const handlers = (select as unknown as { listeners: Map<string, Array<(event: unknown) => void>> })
+    .listeners.get('change') ?? [];
+  for (const handler of handlers) handler({ type: 'change', target: pageSizeSelect });
+  await sleep(30);
+  assert.ok(
+    requestedUrls.some((url) => url.includes('pageSize=120')),
+    `改每页条数应真的传给接口，实际：${requestedUrls.join(' / ')}`,
+  );
 });
 
 test('输出视图与设置视图能挂载', async () => {
@@ -950,7 +1032,7 @@ test('输出视图与设置视图能挂载', async () => {
   assert.ok(settingsRoot.querySelectorAll('button').some((button) => button.textContent.includes('登录知乎')));
 });
 
-test('设置页：先登录再谈设置，技术细节收进折叠区', async () => {
+test('设置页：只留用户要用的设置，排错按钮直接可见', async () => {
   const view = views.settings.mountSettingsView(ctx as never);
   view.update((store as unknown as { state: never }).state);
   await sleep(20);
@@ -967,30 +1049,33 @@ test('设置页：先登录再谈设置，技术细节收进折叠区', async ()
     `第一张卡应是登录（用户唯一的必做动作），实际顺序：${cardTitles.join(' → ')}`,
   );
 
-  // 2) 首屏（折叠区之外）不出现技术词：用户是小白，看到 Cookie/F12 会劝退
-  const visibleText: string[] = [];
-  const walk = (node: unknown): void => {
-    const element = node as { tagName?: string; children?: unknown[]; textContent?: string };
-    if (element.tagName === 'DETAILS') return; // 折叠区内部不计入首屏
-    if (element.children?.length) {
-      for (const child of element.children) walk(child);
-      return;
-    }
-    if (element.textContent) visibleText.push(element.textContent);
-  };
-  walk(root);
-  const firstScreen = visibleText.join(' ');
+  // 2) 技术词和「一般不用改」的项都不该再露出来：用户不是程序员，看到只会犹豫
+  const allText = root.querySelectorAll('.card').map((card) => asElement(card).textContent).join(' ');
   for (const jargon of ['Cookie', 'F12', 'z_c0', 'd_c0']) {
-    assert.ok(!firstScreen.includes(jargon), `首屏不该出现技术词「${jargon}」，实际：${firstScreen.slice(0, 200)}`);
+    assert.ok(!allText.includes(jargon), `设置页不该出现技术词「${jargon}」，实际：${allText.slice(0, 200)}`);
   }
+  for (const advanced of [
+    'Python 路径',
+    '浏览器路径',
+    '浏览器端口',
+    '请求间隔',
+    '正文并发',
+    '图片并发',
+    '签名器命令',
+    '进阶设置',
+    '高级选项',
+    '进阶信息',
+  ]) {
+    assert.ok(!allText.includes(advanced), `不该展示「${advanced}」，实际：${allText.slice(0, 240)}`);
+  }
+  assert.equal(root.querySelectorAll('details').length, 0, '设置页不该还有折叠区');
 
-  // 3) 技术项必须存在于折叠区里（不是删掉，而是收起来）
-  const details = root.querySelectorAll('details');
-  assert.ok(details.length >= 1, '应有至少一个折叠区');
-  const detailsText = details.map((node) => asElement(node).textContent).join(' ');
-  for (const advanced of ['Python', '并发', '端口']) {
-    assert.ok(detailsText.includes(advanced), `进阶项「${advanced}」应放进折叠区，实际折叠区：${detailsText.slice(0, 200)}`);
-  }
+  // 3) 排错入口要常显，不能藏起来让用户找
+  const labels = root.querySelectorAll('button').map((button) => button.textContent);
+  assert.ok(labels.includes('检查登录状态'), '「检查登录状态」应直接可见');
+  assert.ok(labels.includes('运行自检'), '「运行自检」应直接可见');
+  assert.ok(allText.includes('作品目录'), '应保留「作品目录」这个用户真会改的设置');
+  assert.ok(allText.includes('界面主题'), '应保留「界面主题」');
 });
 
 test('设置页：不向用户展示演示引擎（demo-offline 只给测试用）', async () => {
