@@ -197,8 +197,10 @@ class HttpDriver:
                 if Pacer.is_throttle_status(error.code):
                     self.pacer.on_throttle(error.code)
                 self._report_stats(url, started, sleep_total, error.code, len(body))
-                if error.code in (403, 401) and for_json:
-                    # 大概率是签名/登录问题，交给上层降级
+                if error.code in (403, 401):
+                    # 403/401 是登录或风控信号，不是「稍后再试就会好」的网络抖动。
+                    # 真实日志里 HTML 兜底页每次 403 都要等 24s+36s，重试仍失败，
+                    # 只会把用户的时间耗在注定失败的同一页上。立刻交给上层降级。
                     raise SignatureRequired("HTTP %s：需要签名或登录" % error.code)
                 if error.code in (429, 500, 502, 503, 504):
                     last_error = HttpDriverError("HTTP %s" % error.code)

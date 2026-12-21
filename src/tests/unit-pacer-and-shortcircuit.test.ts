@@ -114,3 +114,33 @@ print(d.json_calls, d.html_calls)
   // 3 篇里只探 1 次接口（第一篇确认不可用），之后直接 SSR
   assert.equal(out, '1 3');
 });
+
+test('HTML 403：不重试，直接判定需要登录/签名（省掉 24s+36s 空等）', { skip: SKIP }, () => {
+  const out = runPython(`
+import sys, urllib.error, urllib.request
+sys.path.insert(0, '.')
+import http_driver as hd
+
+class Sink:
+    def log(self, *a, **k): pass
+    def progress(self, *a, **k): pass
+    def stats(self, **k): pass
+
+d = hd.HttpDriver(Sink(), cookie='z_c0=x', delay=0, retries=3)
+calls = []
+def fake_urlopen(req, timeout=None):
+    calls.append(req.full_url)
+    raise urllib.error.HTTPError(req.full_url, 403, 'Forbidden', {}, None)
+urllib.request.urlopen = fake_urlopen
+slept = []
+d.time.sleep = lambda seconds: slept.append(seconds)
+raised = ''
+try:
+    d._get_html('https://x/list?page=1')
+except hd.SignatureRequired as exc:
+    raised = type(exc).__name__
+print('calls', len(calls), 'sleeps', len(slept), 'raised', raised)
+`);
+  // 403 是登录/风控信号，重试同一页只会白等；当前真实日志里这一等就是 24.4s + 36.8s
+  assert.equal(out, 'calls 1 sleeps 0 raised SignatureRequired');
+});
