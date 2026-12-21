@@ -537,6 +537,9 @@ const classifyStage: StageDef = {
     const existing = await store.readTopics();
     const existingNames = Object.keys(existing).filter((name) => !name.startsWith('_'));
     const cachedMeta = await store.readTopicsMeta();
+    const cachedSeries = new Set(
+      Array.isArray(cachedMeta?.series) ? (cachedMeta.series as string[]) : [],
+    );
     const reusable = cachedMeta?.source === 'auto' && cachedMeta?.signature === signature;
     if (existingNames.length && !task.force && !reusable) {
       state.logger.info('分类规则或系列识别规则已更新，忽略旧分类缓存');
@@ -551,7 +554,7 @@ const classifyStage: StageDef = {
           name,
           dir: `${String(index + 1).padStart(2, '0')}_${name.split('/').pop() ?? name}`,
           items: existing[name] ?? [],
-          kind: name.startsWith('系列专题') ? 'series' : 'topic',
+          kind: cachedSeries.has(name) || name.startsWith('系列专题/') ? 'series' : 'topic',
         }));
         for (const item of state.items) {
           const hit = topics.find((topic) => topic.items.includes(String(item.id)));
@@ -573,7 +576,12 @@ const classifyStage: StageDef = {
     const result = buildTopics(state.items, undefined, rules);
     state.topics = result.topics;
     await store.writeTopics(result.topics);
-    await store.writeTopicsMeta({ source: 'auto', signature, rulesVersion: rules.version });
+    await store.writeTopicsMeta({
+      source: 'auto',
+      signature,
+      rulesVersion: rules.version,
+      series: result.topics.filter((topic) => topic.kind === 'series').map((topic) => topic.name),
+    });
     // 分类明细：每篇落在哪个主题、得了多少分、规则文件是哪份 —— 排查「为什么分到这里」用
     await writeJsonAtomic(
       path.join(store.root, '_topics_detail.json'),

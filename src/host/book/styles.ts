@@ -38,7 +38,7 @@ hr { border: none; border-top: 1px solid #dcdfe4; margin: 1.2em 0; }
 .cover-image { display: block; width: 100%; height: auto; max-width: 100%; margin: 0 auto; }
 
 /* 主题页（分类页）：一页只出一个标题 */
-.cat-title { font-size: 1.6em; margin: 1.4em 0 0.6em; text-align: center; font-weight: 700; }
+.cat-title, .topic-title { font-size: 1.6em; margin: 1.4em 0 0.6em; text-align: center; font-weight: 700; }
 
 /* 篇：篇名 h2，正文小节从 h3 起 */
 .art-title { font-size: 1.35em; line-height: 1.45; margin: 0.6em 0 0.4em; font-weight: 700; }

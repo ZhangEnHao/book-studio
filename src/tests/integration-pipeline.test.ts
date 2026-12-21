@@ -114,13 +114,14 @@ test('完整流水线：抓取 → 分类 → 排序 → 三种产物', { timeou
     assert.deepEqual(check.problems, []);
     const entries = readZip(epubBuffer);
     const textPages = entries.filter((entry) => entry.name.startsWith('OEBPS/text/'));
-    // 前言 + 每篇正文（分类标题写在该类第一篇页首，不再单独占页）
-    assert.equal(textPages.length, 1 + 11);
-    // 每个主题各有一篇页首带分类标题
+    const topicCount = overviewTopicCount(await workspace.readTopics());
+    // 前言 + 每个主题一页章节页 + 11 篇正文
+    assert.equal(textPages.length, 1 + topicCount + 11);
+    // 每个主题各有一页章节页，目录与章节页都完整
     const sectionHeads = textPages.filter((entry) =>
-      entry.data.toString('utf8').includes('<h1 class="cat-title">'),
+      entry.data.toString('utf8').includes('<h1 class="topic-title">'),
     );
-    assert.equal(sectionHeads.length, overviewTopicCount(await workspace.readTopics()), '每个主题一个分类标题');
+    assert.equal(sectionHeads.length, topicCount, '每个主题一个章节页');
 
     // HTML：多页 + 单文件版
     assert.ok(fs.existsSync(path.join(root, 'html', 'index.html')));

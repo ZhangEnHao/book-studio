@@ -286,8 +286,8 @@ export function buildTopics(
       seriesBucket.set(name, bucket);
       item.series = name;
       item.seriesNo = number;
-      // 系列内容也要有主题（数据浏览、索引、EPUB 章节页都靠它）
-      item.topic = `${SERIES_TOPIC}/${name}`;
+      // 系列内容也要有主题；目录里只显示系列名，不再带「系列专题」前缀
+      item.topic = name;
       assignments.set(String(item.id), { topic: item.topic, score: 0, series: name });
       continue;
     }
@@ -308,7 +308,7 @@ export function buildTopics(
       return a[1].localeCompare(b[1]);
     });
     topics.push({
-      name: `${SERIES_TOPIC}/${name}`,
+      name,
       dir: name,
       items: rows.map(([, id]) => id),
       kind: 'series',

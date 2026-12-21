@@ -15,7 +15,6 @@ import {
   resetClassifyRules,
   seriesMarker,
   topicNames,
-  SERIES_TOPIC,
 } from '../host/book/classify.js';
 import {
   applyTopLimit,
@@ -175,7 +174,7 @@ test('buildTopics：之第N部系列三篇成组', () => {
   const result = buildTopics(items);
   assert.equal(result.topics.length, 1);
   assert.equal(result.topics[0]?.kind, 'series');
-  assert.equal(result.topics[0]?.name, `${SERIES_TOPIC}/知乎三部曲`);
+  assert.equal(result.topics[0]?.name, '知乎三部曲');
   assert.deepEqual(result.topics[0]?.items, ['1', '2', '3']);
 });
 
@@ -188,7 +187,7 @@ test('buildTopics：系列主题排在最前，篇数降序', () => {
   ];
   const result = buildTopics(items);
   assert.equal(result.topics[0]?.kind, 'series');
-  assert.equal(result.topics[0]?.name, `${SERIES_TOPIC}/副业笔记`);
+  assert.equal(result.topics[0]?.name, '副业笔记');
   assert.equal(result.topics[0]?.items.length, 3);
   assert.match(result.topics[0]?.dir ?? '', /^01_/);
 });

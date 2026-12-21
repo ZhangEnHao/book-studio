@@ -18,6 +18,7 @@ import {
   opfXml,
   prefaceXhtml,
   stylesheet,
+  topicSectionXhtml,
   xhtmlDocument,
 } from './render.js';
 import type { TopicDraft } from './classify.js';
@@ -57,12 +58,20 @@ export function docHrefFactory(topics: TopicDraft[]): (topic: TopicDraft, itemId
   };
 }
 
+/** 主题章节页命名：sec-<主题序号>.xhtml（与正文 a-XX-YYY.xhtml 并列）。 */
+export function sectionHrefFactory(topics: TopicDraft[]): (topic: TopicDraft) => string {
+  const topicIndex = new Map<string, number>();
+  topics.forEach((topic, index) => topicIndex.set(topic.name, index + 1));
+  return (topic) => `sec-${String(topicIndex.get(topic.name) ?? topics.indexOf(topic) + 1).padStart(2, '0')}.xhtml`;
+}
+
 export function buildEpubBuffer(options: EpubOptions): Buffer {
   const { ctx } = options;
   const { meta } = ctx;
   const modifiedIso = `${new Date().toISOString().slice(0, 19)}Z`;
   const identifier = options.identifier ?? `urn:uuid:${cryptoRandomUuid()}`;
   const docHrefOf = docHrefFactory(ctx.topics);
+  const sectionHrefOf = sectionHrefFactory(ctx.topics);
 
   const zip = new ZipWriter();
   zip.add({ name: 'mimetype', data: 'application/epub+zip', store: true });
@@ -79,8 +88,9 @@ export function buildEpubBuffer(options: EpubOptions): Buffer {
 
   addDoc('000-preface.xhtml', prefaceXhtml(ctx));
   for (const topic of ctx.topics) {
-    // 分类标题不单独占页：它打在该分类第一篇的开头（见 articleXhtml 的 sectionName）
-    for (const [index, id] of topic.items.entries()) {
+    // 每个主题一页章节页：目录里主题名指向它；正文全部列在它下面，第一篇不再被吞掉
+    addDoc(sectionHrefOf(topic), topicSectionXhtml(ctx, topic, docHrefOf));
+    for (const id of topic.items) {
       const item = ctx.itemsById.get(id) as ItemRecord | undefined;
       if (!item) continue;
       addDoc(
@@ -88,7 +98,6 @@ export function buildEpubBuffer(options: EpubOptions): Buffer {
         articleXhtml(item, {
           keepImages: ctx.keepImages,
           imagePrefix: '../images/',
-          sectionName: index === 0 ? topic.name : undefined,
         }),
       );
     }
@@ -113,8 +122,8 @@ export function buildEpubBuffer(options: EpubOptions): Buffer {
     name: 'OEBPS/cover.xhtml',
     data: coverXhtml(ctx, { hasAvatar: options.hasAvatar, hasCoverImage: Boolean(coverImage) }),
   });
-  zip.add({ name: 'OEBPS/nav.xhtml', data: navXhtml(ctx, docHrefOf) });
-  zip.add({ name: 'OEBPS/toc.ncx', data: ncxXml(ctx, identifier, docHrefOf) });
+  zip.add({ name: 'OEBPS/nav.xhtml', data: navXhtml(ctx, docHrefOf, sectionHrefOf) });
+  zip.add({ name: 'OEBPS/toc.ncx', data: ncxXml(ctx, identifier, docHrefOf, sectionHrefOf) });
   zip.add({
     name: 'OEBPS/content.opf',
     data: opfXml(ctx, {

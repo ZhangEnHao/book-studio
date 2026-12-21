@@ -220,9 +220,8 @@ export function prefaceXhtml(ctx: RenderContext): string {
 /**
  * 篇页。
  *
- * `sectionName` 有值时，这一页是该分类的**第一篇**：分类标题（h1.cat-title）打头，
- * 紧接着是这一篇的标题（h2.art-title）。这样「主题标题在每个分类的问题前面」，
- * 而不是单独占一页杵在正文最前面。
+ * `sectionName` 是旧版兼容参数：现在主题标题放在独立的章节页（topicSectionXhtml），
+ * 篇页只从篇名（h2.art-title）开始，避免目录里第一篇被章节页吞掉。
  */
 export function articleXhtml(
   item: ItemRecord,
@@ -256,6 +255,30 @@ ${content}
 </div>
 </section>`;
   return xhtmlDocument(item.title || '无标题', body);
+}
+
+/** 主题章节页：标题 + 篇数 + 该主题下全部篇目（含第一篇），供阅读器目录完整展开。 */
+export function topicSectionXhtml(
+  ctx: RenderContext,
+  topic: TopicDraft,
+  docHrefOf: (topic: TopicDraft, itemId: string) => string,
+): string {
+  const rows = topic.items
+    .map((id) => {
+      const item = ctx.itemsById.get(id);
+      if (!item) return '';
+      return `<li><a href="${escapeAttr(docHrefOf(topic, id))}">${escapeHtml(
+        item.title || '无标题',
+      )}</a></li>`;
+    })
+    .filter(Boolean)
+    .join('\n');
+  const body = `<section epub:type="chapter" class="topic-section">
+<h1 class="topic-title">${escapeHtml(topic.name)}</h1>
+<p class="meta">共 ${topic.items.length} 篇</p>
+<ol class="topic-toc">${rows}</ol>
+</section>`;
+  return xhtmlDocument(topic.name, body);
 }
 
 /**
@@ -295,7 +318,11 @@ export function coverXhtml(ctx: RenderContext, options: { hasAvatar: boolean; ha
 
 const esc = escapeHtml;
 
-export function navXhtml(ctx: RenderContext, docHrefOf: (topic: TopicDraft, itemId: string) => string): string {
+export function navXhtml(
+  ctx: RenderContext,
+  docHrefOf: (topic: TopicDraft, itemId: string) => string,
+  sectionHrefOf: (topic: TopicDraft) => string,
+): string {
   const parts: string[] = [
     '<?xml version="1.0" encoding="utf-8"?>',
     '<!DOCTYPE html>',
@@ -307,17 +334,9 @@ export function navXhtml(ctx: RenderContext, docHrefOf: (topic: TopicDraft, item
     '<li><a href="text/000-preface.xhtml">前言</a></li>',
   ];
   ctx.topics.forEach((topic) => {
-    // 分类标题就在该分类第一篇的页首，所以主题这一级直接指到那一页；
-    // 那一篇不再作为子条目重复列一次（否则同一页在目录里出现两遍）
-    const [firstId, ...rest] = topic.items;
-    const firstItem = firstId ? ctx.itemsById.get(firstId) : undefined;
-    if (!firstItem) return;
-    if (!rest.length) {
-      parts.push(`<li><a href="text/${docHrefOf(topic, firstId as string)}">${esc(topic.name)}</a></li>`);
-      return;
-    }
-    parts.push(`<li><a href="text/${docHrefOf(topic, firstId as string)}">${esc(topic.name)}</a><ol>`);
-    for (const id of rest) {
+    // 主题名指向该主题的章节页；所有篇目（含第一篇）都作为子条目列出，目录才完整
+    parts.push(`<li><a href="text/${sectionHrefOf(topic)}">${esc(topic.name)}</a><ol>`);
+    for (const id of topic.items) {
       const item = ctx.itemsById.get(id);
       if (!item) continue;
       parts.push(`<li><a href="text/${docHrefOf(topic, id)}">${esc(item.title)}</a></li>`);
@@ -328,7 +347,12 @@ export function navXhtml(ctx: RenderContext, docHrefOf: (topic: TopicDraft, item
   return parts.join('\n');
 }
 
-export function ncxXml(ctx: RenderContext, identifier: string, docHrefOf: (topic: TopicDraft, itemId: string) => string): string {
+export function ncxXml(
+  ctx: RenderContext,
+  identifier: string,
+  docHrefOf: (topic: TopicDraft, itemId: string) => string,
+  sectionHrefOf: (topic: TopicDraft) => string,
+): string {
   const head = [
     '<?xml version="1.0" encoding="utf-8"?>',
     '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1" xml:lang="zh-CN">',
@@ -348,17 +372,14 @@ export function ncxXml(ctx: RenderContext, identifier: string, docHrefOf: (topic
     `<navPoint id="np${order}" playOrder="${order}"><navLabel><text>前言</text></navLabel><content src="text/000-preface.xhtml"/></navPoint>`,
   );
   ctx.topics.forEach((topic) => {
-    // 与 nav 一致：主题这一级指向该分类第一篇（分类标题就写在那页页首），
-    // 那一篇不再作为子条目重复列一次
-    const [firstId, ...rest] = topic.items;
-    if (!firstId || !ctx.itemsById.get(firstId)) return;
+    // 与 nav 一致：主题指向章节页，全部篇目都列为子条目
     order += 1;
     body.push(
       `<navPoint id="np${order}" playOrder="${order}"><navLabel><text>${esc(
         topic.name,
-      )}</text></navLabel><content src="text/${docHrefOf(topic, firstId)}"/>`,
+      )}</text></navLabel><content src="text/${sectionHrefOf(topic)}"/>`,
     );
-    for (const id of rest) {
+    for (const id of topic.items) {
       const item = ctx.itemsById.get(id);
       if (!item) continue;
       order += 1;

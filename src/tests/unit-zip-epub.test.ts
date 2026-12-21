@@ -171,17 +171,18 @@ test('EPUB 组装并通过结构自检', () => {
   for (const required of ['META-INF/container.xml', 'OEBPS/content.opf', 'OEBPS/nav.xhtml', 'OEBPS/toc.ncx', 'OEBPS/cover.xhtml']) {
     assert.ok(names.includes(required), `缺少 ${required}`);
   }
-  // 前言 + 2 篇正文（分类标题写在该类第一篇页首，不再单占一页）
+  // 前言 + 2 个主题章节页 + 2 篇正文
   const textPages = names.filter((name) => name.startsWith('OEBPS/text/'));
-  assert.equal(textPages.length, 3);
+  assert.equal(textPages.length, 5);
 
   const opf = entries.find((entry) => entry.name === 'OEBPS/content.opf')?.data.toString('utf8') ?? '';
   assert.match(opf, /<dc:title>测试文集<\/dc:title>/);
   assert.match(opf, /properties="nav"/);
   const nav = entries.find((entry) => entry.name === 'OEBPS/nav.xhtml')?.data.toString('utf8') ?? '';
   assert.match(nav, /科技与互联网/);
-  // 每个分类只有一篇时，分类名就是该页的目录条目（篇名不再重复列一次）
-  assert.match(nav, /<li><a href="text\/a-01-001\.xhtml">科技与互联网<\/a><\/li>/);
+  // 主题名指向章节页；每一篇（含第一篇）都作为子条目列出
+  assert.match(nav, /<li><a href="text\/sec-01\.xhtml">科技与互联网<\/a><ol>/);
+  assert.match(nav, /href="text\/a-01-001\.xhtml">第一篇<\/a>/);
 
   const body = entries.find((entry) => entry.name === 'OEBPS/text/a-01-001.xhtml')?.data.toString('utf8') ?? '';
   assert.match(body, /<img src="..\/images\/img-1-01.jpg" alt="图"\/>/);
@@ -235,7 +236,7 @@ test('有封面图时：封面图进包、清单标 cover-image、封面页是�
   assert.doesNotMatch(coverPage, /<svg/);
 });
 
-test('书籍结构：不放目录页与章节清单页，分类标题写在该类第一篇，目录两级', () => {
+test('书籍结构：主题章节页 + 全部篇目进目录，第一篇不再被吞掉', () => {
   const items = makeItems();
   const ctx = {
     meta: makeMeta(),
@@ -250,41 +251,27 @@ test('书籍结构：不放目录页与章节清单页，分类标题写在该�
   const names = entries.map((entry) => entry.name);
   const read = (name: string): string => entries.find((entry) => entry.name === name)?.data.toString('utf8') ?? '';
 
-  // 0. 不再有独立的分类页（sec-XX）
+  // 0. 每个主题一页章节页：主题名指向它，全部篇目列在它下面
   assert.equal(
     names.filter((name) => /OEBPS\/text\/sec-\d+\.xhtml$/.test(name)).length,
-    0,
-    '不该再有单独的分类页',
+    2,
+    '每个主题应有一个章节页',
   );
+  const section = read('OEBPS/text/sec-01.xhtml');
+  assert.match(section, /<h1 class="topic-title">科技与互联网<\/h1>/);
+  assert.match(section, /<ol class="topic-toc">/);
+  assert.match(section, /href="a-01-001\.xhtml">第一篇<\/a>/);
 
-  // 1. 分类标题打在该类第一篇页首，且只有那一篇有
+  // 1. 篇页不再重复分类标题，只保留篇名
   const first = read('OEBPS/text/a-01-001.xhtml');
-  assert.match(first, /<h1 class="cat-title">科技与互联网<\/h1>/);
-  const firstOrder = first.indexOf('cat-title') < first.indexOf('art-title');
-  assert.ok(firstOrder, '分类标题应在这一篇的篇名之前');
-  assert.doesNotMatch(first, /<ol/, '不应有章节清单');
-  assert.doesNotMatch(first, /<li>\s*<a /, '不应列出篇目');
-
-  // 2. 同类第二篇不再重复分类标题
-  const items2 = makeItems();
-  const ctx2 = {
-    meta: makeMeta(),
-    topics: [{ name: '科技与互联网', dir: '01_科技与互联网', items: ['1'], kind: 'topic' as const }],
-    itemsById: new Map(items2.map((item) => [item.id, item])),
-    keepImages: true,
-    volumeIndex: 1,
-    volumeCount: 1,
-  };
-  const buffer2 = buildEpubBuffer({ ctx: ctx2, images: [], hasAvatar: false, hasCover: false, identifier: 'urn:uuid:2' });
-  const entries2 = readZip(buffer2);
-  const onlyPage = entries2.find((entry) => entry.name === 'OEBPS/text/a-01-001.xhtml')?.data.toString('utf8') ?? '';
-  assert.match(onlyPage, /cat-title/, '该分类唯一一篇要带分类标题');
+  assert.doesNotMatch(first, /cat-title/, '分类标题只在章节页出现');
+  assert.match(first, /<h2 class="art-title">第一篇<\/h2>/);
 
   // 3. 篇页：篇名 h2，正文小节从 h3 起，不出现 h1 之外的层级跳跃
   const article = read('OEBPS/text/a-01-001.xhtml');
   assert.match(article, /<h2 class="art-title">第一篇<\/h2>/);
   const levels = (article.match(/<h([1-6])[^>]*>/g) ?? []).map((tag) => Number(/<h([1-6])/.exec(tag)?.[1]));
-  assert.deepEqual(levels.slice(0, 2), [1, 2], '先分类 h1，再篇名 h2');
+  assert.deepEqual(levels.slice(0, 1), [2], '篇页从篇名 h2 起');
   assert.equal(levels.filter((level) => level === 2).length, 1, '一页只出一个篇名标题');
   for (let i = 1; i < levels.length; i += 1) {
     assert.ok((levels[i] as number) - (levels[i - 1] as number) <= 1, `标题层级跳了：${levels}`);
@@ -299,15 +286,20 @@ test('书籍结构：不放目录页与章节清单页，分类标题写在该�
   assert.match(preface, /最新一篇：/, '保留最新一篇');
   assert.match(preface, /归档时间：/, '保留归档时间');
 
-  // 5. 目录两级：主题 → 篇；主题指向该类第一篇，同一页不在目录里出现两次
+  // 5. 目录两级：主题 → 篇；主题指向章节页，所有篇目都出现
   const nav = read('OEBPS/nav.xhtml');
-  // 每个主题只有一篇时，主题这一级本身就是那一篇（不再套一层空子列表）
-  assert.match(nav, /<li><a href="text\/a-01-001\.xhtml">科技与互联网<\/a><\/li>/, '主题指向该类第一篇');
-  const navTargets = [...nav.matchAll(/href="text\/(a-\d+-\d+\.xhtml)"/g)].map((match) => match[1]);
-  assert.deepEqual(navTargets, ['a-01-001.xhtml', 'a-02-001.xhtml'], '每篇在目录里只出现一次');
+  assert.match(nav, /<li><a href="text\/sec-01\.xhtml">科技与互联网<\/a><ol>/, '主题指向章节页');
+  const navTargets = [...nav.matchAll(/href="text\/(sec-\d+\.xhtml|a-\d+-\d+\.xhtml)"/g)].map(
+    (match) => match[1],
+  );
+  assert.deepEqual(
+    navTargets,
+    ['sec-01.xhtml', 'a-01-001.xhtml', 'sec-02.xhtml', 'a-02-001.xhtml'],
+    '主题页与全部篇目都在目录里',
+  );
   const ncx = read('OEBPS/toc.ncx');
-  assert.equal((ncx.match(/<navPoint /g) ?? []).length, 1 + 2, 'ncx：前言 + 2 个主题（每类只有一篇时不重复列）');
-  assert.match(ncx, /<content src="text\/a-01-001\.xhtml"\/>/, 'ncx 主题也指向该类第一篇');
+  assert.equal((ncx.match(/<navPoint /g) ?? []).length, 1 + 2 + 2, 'ncx：前言 + 2 主题 + 2 篇');
+  assert.match(ncx, /<content src="text\/sec-01\.xhtml"\/>/, 'ncx 主题指向章节页');
 });
 
 test('EPUB 自检能发现结构问题', () => {
