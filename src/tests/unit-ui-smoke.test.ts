@@ -252,6 +252,7 @@ before(async () => {
     let data = responses[key];
     if (data === undefined && /^POST \/api\/tasks\/[^/]+\/recognize$/.test(key)) data = recognizedProfile;
     if (data === undefined && /^POST \/api\/tasks\/[^/]+\/preview$/.test(key)) data = { items: [], kinds: {} };
+    if (data === undefined && /^POST \/api\/tasks\/[^/]+\/(run|rebuild)$/.test(key)) data = { runId: 'r1' };
     if (data === undefined && key === 'POST /api/tasks') data = body;
     if (data === undefined && key === 'POST /api/settings') {
       // 保存设置：把提交的字段合并进当前设置再返回（与真实接口一致）
@@ -354,6 +355,7 @@ test('任务视图：新建任务里填的链接会被保存（回归：识别�
   const view = views.tasks.mountTasksView(ctx as never);
   const element = asElement(view.root);
   view.update((store as unknown as { state: never }).state);
+  element.scrollTop = 500;
   const editor = openNewTask(element);
 
   const targetInput = editor.querySelector('[data-field="target"]');
@@ -394,6 +396,31 @@ test('任务视图：新建任务里填的链接会被保存（回归：识别�
     /Solana的知乎文集/,
     '新建的任务应出现在列表第一行',
   );
+  assert.equal(element.scrollTop, 0, '新建任务后任务面板应回到顶部');
+});
+
+test('任务视图：重跑旧任务也会回到顶部', async () => {
+  const view = views.tasks.mountTasksView(ctx as never);
+  const element = asElement(view.root);
+  view.update((store as unknown as { state: never }).state);
+
+  element.scrollTop = 500;
+  requested.length = 0;
+  const runButton = element.querySelectorAll('button').find((button) => button.textContent === '开始');
+  assert.ok(runButton, '任务行应有「开始」按钮');
+  runButton!.fire('click');
+  await sleep(20);
+  assert.ok(requested.some((key) => /\/run$/.test(key)), '应发出运行请求');
+  assert.equal(element.scrollTop, 0, '重新运行后任务面板应回到顶部');
+
+  element.scrollTop = 500;
+  requested.length = 0;
+  const rebuildButton = element.querySelectorAll('button').find((button) => button.textContent === '重新排版');
+  assert.ok(rebuildButton, '任务行应有「重新排版」按钮');
+  rebuildButton!.fire('click');
+  await sleep(20);
+  assert.ok(requested.some((key) => /\/rebuild$/.test(key)), '应发出离线重排请求');
+  assert.equal(element.scrollTop, 0, '离线重排后任务面板也应回到顶部');
 });
 
 test('任务视图：识别链接后书名按「昵称的知乎文集」自动填充', async () => {

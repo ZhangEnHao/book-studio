@@ -43,6 +43,11 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
   /** 列表签名：没变就完全不碰 DOM。 */
   let listSignature = '';
 
+  /** 新建或重跑后，把任务面板拉回顶部，让刚排到最前的任务立刻可见。 */
+  function scrollToTop(): void {
+    root.scrollTop = 0;
+  }
+
   const handlers = {
     onEdit: (task: TaskConfig) => openEditor(TaskDraft.fromSaved(task)),
     onRecognize: (task: TaskConfig) => {
@@ -162,6 +167,7 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
       ctx.toast('任务已保存', 'info');
       await ctx.refresh();
       renderRows(currentTasks());
+      scrollToTop();
       // 关闭前把 draft 清掉：此时没有「未保存修改」，不该弹确认框
       draft = null;
       editor = null;
@@ -255,6 +261,7 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
   async function runTask(id: string): Promise<void> {
     try {
       await api.runTask(id);
+      scrollToTop();
       ctx.toast('已开始，进度见「运行日志」', 'info');
     } catch (error) {
       ctx.toast((error as Error).message, 'error');
@@ -273,6 +280,7 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
   async function rebuild(id: string): Promise<void> {
     try {
       await api.rebuild(id);
+      scrollToTop();
       ctx.toast('离线重排版已开始（不联网，用本地数据）', 'info');
     } catch (error) {
       ctx.toast((error as Error).message, 'error');
