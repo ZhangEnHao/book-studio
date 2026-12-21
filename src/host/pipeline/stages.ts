@@ -280,7 +280,7 @@ const listStage: StageDef = {
           `离线重排：缓存里没有任何可用的清单（缺 ${skippedKinds.join('、')}），先用联网模式跑一次`,
         );
       }
-      throw new Error(emptyListMessage(state.profile, state.offline));
+      throw new Error(emptyListMessage(state.profile, state.offline, state.task));
     }
     if (state.offline && skippedKinds.length) {
       state.logger.info(`离线重排已跳过：${skippedKinds.join('、')}（这些类型还没抓过）`);
@@ -965,21 +965,31 @@ export function stageTitleOf(id: keyof typeof STAGE_TITLE): string {
  *
  * 2026-12-14：作者主页显示「回答 187」，但解析把字段名写成了单数（answer_count），
  * 取到 0，于是任务报「检查过滤条件」——用户以为是自己设置错了。
- * 错误信息必须能区分「这个人真没有内容」与「有内容但被过滤掉了」。
+ * 2026-12-21：又遇到「有内容但 HTTP 模式抓不到清单」被误报成过滤问题。
+ * 错误信息必须能区分：真没内容 / 被过滤掉 / 清单根本没抓到。
  */
 export function emptyListMessage(
   profile: { screenName?: string; answersCount?: number; articlesCount?: number } | undefined,
   offline: boolean,
+  task?: { top?: number | null; days?: number | null; since?: string | null; until?: string | null; limit?: number | null },
 ): string {
   const name = profile?.screenName?.trim() || '这个作者';
-  const total = Number(profile?.answersCount ?? 0) + Number(profile?.articlesCount ?? 0);
+  const answers = Number(profile?.answersCount ?? 0);
+  const articles = Number(profile?.articlesCount ?? 0);
+  const total = answers + articles;
   if (offline) {
     return `离线重排：本地缓存里没有可用的清单，先用联网模式跑一次（${name}）`;
   }
   if (profile && total === 0) {
     return `${name} 没有公开内容（主页显示 回答 0 / 文章 0），换一个作者或确认主页链接是否正确`;
   }
-  return `${name} 有内容，但都被过滤掉了：检查「只抓前 N 篇」「时间范围」「数量上限」这些条件`;
+  const hasFilters = Boolean(
+    task && (task.top || task.days || task.since || task.until || task.limit),
+  );
+  if (hasFilters) {
+    return `${name} 有内容，但都被过滤掉了：检查「只抓前 N 篇」「时间范围」「数量上限」这些条件`;
+  }
+  return `${name} 主页显示 回答 ${answers} / 文章 ${articles}，但清单没抓到：可能是登录态失效，或这个作者的列表需要浏览器执行脚本。请确认已登录，或把抓取方式改成「浏览器」后重试`;
 }
 
 function normalizeRef(raw: ItemRef | undefined, kind: string): ItemRef {

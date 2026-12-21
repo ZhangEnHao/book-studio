@@ -159,6 +159,34 @@ test('分页回吐（某页整页都是前面出现过的条目）不能当成�
   }
 });
 
+test('HTTP 清单一条都没抓到时要明确报错，不要静默返回空清单（2026-12-21，40-82-45-94）', { timeout: 120000 }, async () => {
+  // 真机事实：主页显示 67 条回答，但 JSON 接口不回吐、HTML 列表页 SSR 也没有条目，
+  // 于是 list_items 返回 0 条且不抛异常。旧代码把它当成正常结果，流水线再报
+  // 「有内容但都被过滤掉了」——既没自动回落浏览器，还把原因说反了。
+  const server = await startFakeZhihu({ total: 67, jsonCap: 0, htmlPageSize: 0 });
+  try {
+    await withHttpPack(server, async (supervisor) => {
+      const client = await supervisor.ensureReady();
+      const items: ItemRow[] = [];
+      await assert.rejects(
+        (async () => {
+          for await (const event of client.stream('source.list', {
+            target: 'fake-author',
+            kind: 'answer',
+            driver: 'http',
+          })) {
+            if (event.t === 'item') items.push(event.item as unknown as ItemRow);
+          }
+        })(),
+        /HTTP 模式没抓到清单/,
+      );
+      assert.equal(items.length, 0, '失败前不该吐出任何条目');
+    });
+  } finally {
+    await server.close();
+  }
+});
+
 test('资料计数：接口返回的单数字段 answer_count 必须读出来（主页 187 ≠ 0）', { timeout: 120000 }, async () => {
   const server = await startFakeZhihu({ total: 187, jsonCap: 1000, htmlPageSize: 20 });
   try {

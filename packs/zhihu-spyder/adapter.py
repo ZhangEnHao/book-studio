@@ -160,6 +160,12 @@ class Adapter:
         cookie = (os.environ.get("ZHIHU_STUDIO_COOKIE") or "").strip()
         return "http" if cookie else "browser"
 
+    @staticmethod
+    def _forced_http(args):
+        """用户是否明确选了 HTTP（不是 auto 自动选的）。明确选了就不该偷偷换浏览器。"""
+        raw = str((args or {}).get("driver") or os.environ.get("ZHIHU_STUDIO_DRIVER") or "").strip().lower()
+        return raw in ("http", "cookie", "nocookies", "nochrome")
+
     def _http(self):
         """懒创建 HTTP 驱动；不可用时返回 None（调用方回落浏览器）。"""
         if http_driver_module is None:
@@ -340,7 +346,7 @@ class Adapter:
                 try:
                     return {"profile": driver.profile(target)}
                 except Exception as error:  # noqa: BLE001
-                    if not self._cookie_present() or str(os.environ.get("ZHIHU_STUDIO_DRIVER", "")).lower() == "http":
+                    if not self._cookie_present() or self._forced_http(args):
                         raise
                     self.sink.log(
                         "HTTP 模式解析资料失败（%s），自动回落到浏览器模式" % error, level="warn", scope="driver"
@@ -382,6 +388,23 @@ class Adapter:
                     collected = driver.list_items(
                         token, kind, max_pages=max_pages, seen=set(known_ids) if stop_on_known else set(), on_item=emit
                     )
+                    # 关键修复（2026-12-21）：HTTP 模式「一条都没抓到」不能当成正常空清单。
+                    # 知乎有些作者的列表页 SSR 不带条目，JSON 接口又需要签名；这时 list_items
+                    # 会返回 0 条而不抛异常。旧代码直接返回 0，宿主于是报「有内容但都被过滤掉了」
+                    # ——既没自动回落浏览器，还把原因说反了。主页说有内容却一条没抓到 = 抓取失败。
+                    if not collected:
+                        try:
+                            expected = (driver.profile(target) or {}).get(
+                                "answersCount" if kind == KIND_ANSWER else "articlesCount", 0
+                            )
+                        except Exception:  # noqa: BLE001  资料再失败也按「有内容」处理，优先回落浏览器
+                            expected = 1
+                        expected = int(expected or 0)
+                        if expected > 0:
+                            raise RuntimeError(
+                                "HTTP 模式没抓到清单（主页显示 %s %s 条）：这个作者的列表要浏览器执行脚本才出现"
+                                % (label, expected)
+                            )
                     fresh = [item for item in collected if not stop_on_known or str(item.get("id")) not in known_ids]
                     self.sink.log(
                         "%s 列表完成：取到 %s 条、其中新增 %s 条（HTTP 模式）"
@@ -390,7 +413,7 @@ class Adapter:
                     )
                     return {"count": len(fresh), "totals": len(collected), "mode": "http"}
                 except Exception as error:  # noqa: BLE001
-                    if str(os.environ.get("ZHIHU_STUDIO_DRIVER", "")).lower() == "http":
+                    if self._forced_http(args):
                         raise
                     self.sink.log(
                         "HTTP 模式列表失败（%s），自动回落到浏览器模式" % error, level="warn", scope="driver"
@@ -469,7 +492,7 @@ class Adapter:
                     payload["images"] = images
                     return {"item": payload}
                 except Exception as error:  # noqa: BLE001
-                    if str(os.environ.get("ZHIHU_STUDIO_DRIVER", "")).lower() == "http":
+                    if self._forced_http(args):
                         raise
                     self.sink.log(
                         "HTTP 模式取正文失败（%s），回落到浏览器模式" % error, level="warn", scope="driver"
@@ -581,7 +604,7 @@ class Adapter:
                 try:
                     return driver.comments(kind, item_id, scan=scan, top=top, replies=replies)
                 except Exception as error:  # noqa: BLE001
-                    if str(os.environ.get("ZHIHU_STUDIO_DRIVER", "")).lower() == "http":
+                    if self._forced_http(args):
                         raise
                     self.sink.log(
                         "HTTP 模式抓评论失败（%s），回落到浏览器模式" % error, level="warn", scope="driver"
