@@ -8,6 +8,7 @@ import {
   applyTaxonomy,
   buildTopics,
   classifyText,
+  classifySignature,
   detectSeries,
   loadClassifyRules,
   parseTaxonomy,
@@ -119,6 +120,17 @@ test('分类规则是本项目的数据文件：能加载、能覆盖、缺文�
     resetClassifyRules();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('分类签名随规则变化，规则升级会让旧缓存失效', () => {
+  const rules = loadClassifyRules();
+  const signature = classifySignature(rules);
+  assert.equal(classifySignature({ ...rules }), signature, '同一份规则签名应稳定');
+  assert.notEqual(classifySignature({ ...rules, minScore: rules.minScore + 1 }), signature);
+  assert.notEqual(
+    classifySignature({ ...rules, strongKeywords: [...rules.strongKeywords, '测试词'] }),
+    signature,
+  );
 });
 
 test('默认排序：评论数降序 → 点赞降序', () => {

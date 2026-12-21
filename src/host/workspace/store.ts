@@ -118,6 +118,15 @@ export class WorkspaceStore {
     await writeJsonAtomic(path.join(this.root, '_topics.json'), payload, 2);
   }
 
+  async readTopicsMeta(): Promise<Record<string, unknown> | null> {
+    const raw = await readJson<Record<string, unknown>>(path.join(this.root, '_topics_meta.json'), {});
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+  }
+
+  async writeTopicsMeta(meta: unknown): Promise<void> {
+    await writeJsonAtomic(path.join(this.root, '_topics_meta.json'), meta, 2);
+  }
+
   async readTaxonomy(): Promise<Record<string, string[]> | null> {
     return readJson<Record<string, string[]> | null>(path.join(this.root, '_taxonomy.json'), null);
   }

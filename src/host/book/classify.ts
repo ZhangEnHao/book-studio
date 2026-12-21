@@ -17,6 +17,8 @@ import { countOccurrences, plainText } from '../util/text.js';
 
 export const OTHER_TOPIC = '其他';
 export const SERIES_TOPIC = '系列专题';
+/** 分类算法版本：系列识别支持「之第N部 / 第N部」时升到 2。 */
+export const CLASSIFIER_VERSION = 2;
 /** 归入具体主题所需的最低分（规则文件里的 `minScore` 才是权威值，这里只作默认）。 */
 export const MIN_SCORE = 3;
 
@@ -48,6 +50,15 @@ const RULES_DIRS = [
 let cachedRules: ClassifyRules | null = null;
 let cachedOverrideStamp = '';
 
+function fileStamp(file: string | undefined): string {
+  if (!file) return '';
+  try {
+    return `${file}|${fs.statSync(file).mtimeMs}`;
+  } catch {
+    return `${file}|missing`;
+  }
+}
+
 function readRulesFile(file: string): ClassifyRules | null {
   try {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as ClassifyRules;
@@ -65,7 +76,9 @@ function readRulesFile(file: string): ClassifyRules | null {
  * 某本书想用自己的分类规则，就在那本书目录里放一份，优先级高于项目自带规则。
  */
 export function loadClassifyRules(overridePath?: string): ClassifyRules {
-  const stamp = overridePath ?? '';
+  const stamp = [overridePath && fileStamp(overridePath), ...RULES_DIRS.map(fileStamp)]
+    .filter(Boolean)
+    .join(';');
   if (cachedRules && cachedOverrideStamp === stamp) return cachedRules;
 
   let rules: ClassifyRules | null = null;
@@ -84,6 +97,19 @@ export function loadClassifyRules(overridePath?: string): ClassifyRules {
   cachedRules = rules;
   cachedOverrideStamp = stamp;
   return rules;
+}
+
+/** 分类签名：算法版本 + 规则内容。用于判断旧缓存是否还能复用。 */
+export function classifySignature(rules: ClassifyRules): string {
+  return JSON.stringify({
+    classifier: CLASSIFIER_VERSION,
+    rulesVersion: rules.version,
+    minScore: rules.minScore,
+    titleWeight: rules.titleWeight,
+    bodyLimit: rules.bodyLimit,
+    strongKeywords: rules.strongKeywords,
+    topics: rules.topics.map(({ name, keywords }) => [name, keywords]),
+  });
 }
 
 let warned = false;

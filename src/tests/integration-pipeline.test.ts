@@ -300,3 +300,41 @@ test('离线重排：某个类型没缓存就跳过它，而不是整轮失败',
     await fsp.rm(harness.dir, { recursive: true, force: true }).catch(() => undefined);
   }
 });
+
+test('规则升级后普通重跑也会重新分类，不复用旧缓存', { timeout: 120000 }, async () => {
+  const harness = makeHarness();
+  try {
+    const task = await harness.tasks.save({
+      target: 'https://www.zhihu.com/people/demo-author-demo',
+      name: '规则升级缓存失效测试',
+      kinds: ['answer', 'article'],
+      imageMode: 'none',
+    });
+    await harness.tasks.start(task.id);
+    assert.equal(await waitForTerminal(harness.tasks, task.id), 'success');
+    const store = (await harness.tasks.workspaceFor(task.id)) as WorkspaceStore;
+
+    // 模拟旧版本缓存：所有文章都在「其他」，签名也是旧的
+    const index = await store.loadIndex();
+    const ids = index.map((row) => String(row.id));
+    await fsp.writeFile(
+      path.join(store.root, '_topics.json'),
+      JSON.stringify({ 其他: ids }, null, 2),
+      'utf8',
+    );
+    await store.writeTopicsMeta({ source: 'auto', signature: 'outdated' });
+
+    await harness.tasks.start(task.id, { offline: true });
+    assert.equal(await waitForTerminal(harness.tasks, task.id), 'success');
+    const topics = await store.readTopics();
+    assert.ok(
+      Object.keys(topics).some((name) => name !== '其他'),
+      '规则升级后不该复用「全部归其他」的旧缓存',
+    );
+  } finally {
+    await harness.tasks.shutdown();
+    harness.logs.close();
+    harness.events.close();
+    await fsp.rm(harness.dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+});

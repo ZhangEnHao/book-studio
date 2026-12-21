@@ -26,6 +26,7 @@ import { contentTypeLabel, defaultBookTitle, normalizeBookName } from '../../sha
 import {
   applyTaxonomy,
   buildTopics,
+  classifySignature,
   loadClassifyRules,
   parseTaxonomy,
   RULES_OVERRIDE_FILE,
@@ -503,6 +504,7 @@ const classifyStage: StageDef = {
       for (const item of state.items) item.topic = topics[0]?.name ?? '全部文章';
       state.topics = topics;
       await store.writeTopics(topics);
+      await store.writeTopicsMeta({ source: 'flat', signature: 'flat' });
       state.logger.info('不分主题：整本按排序规则平铺');
       hooks.report('success', { message: '平铺模式' });
       return;
@@ -518,6 +520,7 @@ const classifyStage: StageDef = {
         const applied = applyTaxonomy(state.items, taxonomy, true);
         state.topics = applied.topics;
         await store.writeTopics(applied.topics);
+        await store.writeTopicsMeta({ source: 'taxonomy', signature: JSON.stringify(taxonomy) });
         state.logger.info(`用分类表分了 ${applied.topics.length} 个主题`);
         hooks.report('success', { message: `${applied.topics.length} 个主题（分类表）` });
         return;
@@ -525,10 +528,20 @@ const classifyStage: StageDef = {
       state.logger.warn('任务启用了分类表，但没找到 _taxonomy.json 或指定文件，回退到自动分类');
     }
 
+    // 当前生效规则 + 算法版本；旧缓存只有对得上才复用
+    const overridePath = path.join(store.root, RULES_OVERRIDE_FILE);
+    const rules = loadClassifyRules(fs.existsSync(overridePath) ? overridePath : undefined);
+    const signature = classifySignature(rules);
+
     // 2. 复用已有 _topics.json（用户手改过的分类不该被覆盖）
     const existing = await store.readTopics();
     const existingNames = Object.keys(existing).filter((name) => !name.startsWith('_'));
-    if (existingNames.length && !task.force) {
+    const cachedMeta = await store.readTopicsMeta();
+    const reusable = cachedMeta?.source === 'auto' && cachedMeta?.signature === signature;
+    if (existingNames.length && !task.force && !reusable) {
+      state.logger.info('分类规则或系列识别规则已更新，忽略旧分类缓存');
+    }
+    if (existingNames.length && !task.force && reusable) {
       const idsInCache = new Set(existingNames.flatMap((name) => existing[name] ?? []));
       const idsNow = new Set(state.items.map((item) => String(item.id)));
       const sameSet =
@@ -554,14 +567,13 @@ const classifyStage: StageDef = {
 
     // 3. 规则分类：规则来自项目自带的 rules/classify-rules.json，
     //    某本书想用自己的规则就在书目录里放 _classify_rules.json 覆盖
-    const overridePath = path.join(store.root, RULES_OVERRIDE_FILE);
-    const rules = loadClassifyRules(fs.existsSync(overridePath) ? overridePath : undefined);
     if (fs.existsSync(overridePath)) {
       state.logger.info(`分类规则：使用本书目录里的覆盖规则（${RULES_OVERRIDE_FILE}）`);
     }
     const result = buildTopics(state.items, undefined, rules);
     state.topics = result.topics;
     await store.writeTopics(result.topics);
+    await store.writeTopicsMeta({ source: 'auto', signature, rulesVersion: rules.version });
     // 分类明细：每篇落在哪个主题、得了多少分、规则文件是哪份 —— 排查「为什么分到这里」用
     await writeJsonAtomic(
       path.join(store.root, '_topics_detail.json'),
