@@ -137,18 +137,34 @@ test('默认排序：评论数降序 → 点赞降序', () => {
   assert.deepEqual([c, d].sort(makeComparator(DEFAULT_SORT)).map((entry) => entry.id), ['d', 'c']);
 });
 
-test('系列识别：书名号重复 / 之N / （N）', () => {
+test('系列识别：书名号重复 / 之N / 之第N部 / 第N部 / （N）', () => {
   // 与技能实现一致：系列名会剥掉《》书名号
   assert.deepEqual(seriesMarker('《副业笔记》之一：从摆摊开始'), ['副业笔记', 1]);
   assert.deepEqual(seriesMarker('副业笔记之三'), ['副业笔记', 3]);
   assert.deepEqual(seriesMarker('复盘（2）'), ['复盘', 2]);
   assert.deepEqual(seriesMarker('系列之十'), ['系列', 10]);
+  assert.deepEqual(seriesMarker('知乎三部曲之第一部，2026年年底了，我为什么推荐你做知乎'), ['知乎三部曲', 1]);
+  assert.deepEqual(seriesMarker('知乎三部曲之二(1)，知乎到底怎么做。'), ['知乎三部曲', 2]);
+  assert.deepEqual(seriesMarker('知乎三部曲之二（2），知乎到底怎么做'), ['知乎三部曲', 2]);
   const series = detectSeries([
     item({ id: '1', title: '副业笔记之一' }),
     item({ id: '2', title: '副业笔记之二' }),
     item({ id: '3', title: '副业笔记之三' }),
   ]);
   assert.equal(series.has('副业笔记'), true);
+});
+
+test('buildTopics：之第N部系列三篇成组', () => {
+  const items = [
+    item({ id: '1', title: '知乎三部曲之第一部，2026年年底了，我为什么推荐你做知乎' }),
+    item({ id: '2', title: '知乎三部曲之二(1)，知乎到底怎么做。' }),
+    item({ id: '3', title: '知乎三部曲之二（2），知乎到底怎么做' }),
+  ];
+  const result = buildTopics(items);
+  assert.equal(result.topics.length, 1);
+  assert.equal(result.topics[0]?.kind, 'series');
+  assert.equal(result.topics[0]?.name, `${SERIES_TOPIC}/知乎三部曲`);
+  assert.deepEqual(result.topics[0]?.items, ['1', '2', '3']);
 });
 
 test('buildTopics：系列主题排在最前，篇数降序', () => {

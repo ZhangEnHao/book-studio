@@ -200,11 +200,11 @@ export function seriesMarker(title: string): [string | null, number | null] {
     const head = text.slice(0, tail.index).replace(SERIES_BOOK, '').replace(/^[ -—·]+|[ -—·]+$/g, '');
     return [head, cnToInt(tail[1] as string)];
   }
-  const zhi = /之\s*([一二三四五六七八九十百零\d]{1,4})/.exec(text);
+  const zhi = /之\s*第?\s*([一二三四五六七八九十百零\d]{1,4})\s*[部篇讲章回卷集]?/.exec(text);
   if (zhi) {
     return [text.slice(0, zhi.index).replace(/^[ 《》]+|[ 《》]+$/g, ''), cnToInt(zhi[1] as string)];
   }
-  const di = /第\s*([一二三四五六七八九十百零\d]{1,4})\s*[篇讲章回]/.exec(text);
+  const di = /第\s*([一二三四五六七八九十百零\d]{1,4})\s*[部篇讲章回卷集]/.exec(text);
   if (di) {
     return [text.slice(0, di.index).replace(/^[ 《》]+|[ 《》]+$/g, ''), cnToInt(di[1] as string)];
   }
