@@ -59,7 +59,7 @@ class App {
     this.connectionDot = el('span', { class: 'dot' });
     this.activeLabel = el('span', { class: 'small muted' }, '');
 
-    const sidebar = el('nav', { class: 'sidebar' });
+    const topNav = el('nav', { class: 'topnav' });
     for (const route of ROUTES) {
       const item = el(
         'a',
@@ -67,9 +67,9 @@ class App {
         el('span', {}, route.label),
       );
       this.navItems.set(route.id, item);
-      sidebar.append(item);
+      topNav.append(item);
     }
-    sidebar.append(
+    topNav.append(
       el('div', { class: 'nav-hint' }, '快捷方式：任务页填链接 → 识别 → 开始；日志页可导出诊断信息。'),
     );
 
@@ -84,7 +84,7 @@ class App {
     );
 
     this.main = el('main', { class: 'main' });
-    const app = el('div', { class: 'app' }, topbar, el('div', { class: 'app-body' }, sidebar, this.main));
+    const app = el('div', { class: 'app' }, topbar, topNav, this.main);
     const root = document.getElementById('app') as HTMLElement;
     root.replaceChildren(app);
 

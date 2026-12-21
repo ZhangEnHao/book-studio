@@ -137,14 +137,21 @@ test('样式不变量：整页高度锁死，禁止整页滚动', () => {
 
   const app = block('.app {');
   assert.match(app, /height:\s*100dvh/);
-  assert.match(app, /grid-template-rows:\s*52px minmax\(0, 1fr\)/);
+  assert.match(app, /grid-template-rows:\s*52px 44px minmax\(0, 1fr\)/);
   assert.match(app, /overflow:\s*hidden/);
 });
 
 test('样式不变量：min-height:0 链条存在（缺一环滚动条就会撑高窗口）', () => {
-  assert.match(block('.app-body {'), /min-height:\s*0/);
   assert.match(block('.main {'), /min-height:\s*0/);
   assert.match(block('.view {'), /min-height:\s*0/);
+});
+
+test('样式不变量：导航在顶部横向排列，主区占满剩余高度', () => {
+  const topnav = block('.topnav {');
+  assert.match(topnav, /flex-direction:\s*row/);
+  assert.match(topnav, /border-bottom/);
+  assert.match(topnav, /overflow-x:\s*auto/);
+  assert.equal(css.includes('.app-body'), false, '不应再留左侧两栏的 app-body 容器');
 });
 
 test('样式不变量：日志控制台三行网格 + 列表内部滚动 + 工具栏不参与滚动', () => {
