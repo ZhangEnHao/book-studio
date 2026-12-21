@@ -133,6 +133,11 @@ export interface TaskConfig {
    * 早期版本的任务没有这个字段，读取时按 0 处理（排在新建任务之后，彼此保持原顺序）。
    */
   createdAt?: number;
+  /**
+   * 最近一次开始运行的时间（毫秒）。重新运行的任务也要排到最前，
+   * 与 createdAt 分开记：重新运行不是新建任务，不该篡改创建时间。
+   */
+  lastRunAt?: number;
   /** 抓取方式覆盖（留空沿用全局设置）。 */
   fetchDriver?: FetchDriver;
   /** 书名，留空则用「（昵称）的知乎（回答合集 / 文章合集 / 文集）」（见 shared/naming.ts）。 */

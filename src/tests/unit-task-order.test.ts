@@ -4,7 +4,8 @@
  * 覆盖三件事：
  * 1. 老版本 tasks.json（没有 createdAt）读进来后保持原相对顺序，不会被补成"刚建的"；
  * 2. 新建任务写入 createdAt 并排在列表最前，编辑老任务不会改 createdAt；
- * 3. 顺序落盘后重启依然成立（不是只活在内存里）。
+ * 3. 顺序落盘后重启依然成立（不是只活在内存里）；
+ * 4. 重新运行老任务会把它带到最前，之后新建的任务又在它前面。
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -72,6 +73,50 @@ test('任务清单：新建任务排最前，老任务不会被当成刚建的',
     assert.deepEqual(reopened.list().map((view) => view.config.id), [created.id, 'old-a', 'old-b']);
     const persisted = JSON.parse(fs.readFileSync(config.paths.tasksFile, 'utf8')) as Array<{ id: string; createdAt?: number }>;
     assert.equal(persisted.find((task) => task.id === created.id)?.createdAt, created.createdAt, 'createdAt 应落盘');
+  } finally {
+    logs.close();
+    events.close();
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
+test('任务清单：重新运行的任务排最前，重启后依然成立', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zhihu-studio-rerun-'));
+  fs.writeFileSync(
+    path.join(dir, 'tasks.json'),
+    JSON.stringify([legacyTask('old-a', '旧任务 A'), legacyTask('old-b', '旧任务 B')]),
+    'utf8',
+  );
+
+  const config = new ConfigStore(dir);
+  const logs = new LogBus(config.paths.logsDir);
+  const events = new EventBus();
+  const manager = new TaskManager(config, logs, events);
+  try {
+    const created = await manager.save({ target: 'https://www.zhihu.com/people/new', name: '新任务' });
+    assert.deepEqual(manager.list().map((view) => view.config.id), [created.id, 'old-a', 'old-b']);
+
+    // 只测顺序，不真的拉起引擎：把流水线换成一个立刻结束的空实现
+    (manager as unknown as { execute: () => Promise<void> }).execute = async () => undefined;
+    await manager.start('old-a');
+
+    assert.ok(manager.get('old-a')?.lastRunAt && manager.get('old-a')!.lastRunAt! > 0, '重新运行应记下时间');
+    assert.equal(manager.get('old-a')?.createdAt, undefined, '重新运行不该把老任务伪装成新建的');
+    assert.deepEqual(
+      manager.list().map((view) => view.config.id),
+      ['old-a', created.id, 'old-b'],
+      '重新运行的任务应排最前',
+    );
+
+    // 再建一个：新任务又在最前
+    const newer = await manager.save({ target: 'https://www.zhihu.com/people/newer', name: '更新的任务' });
+    assert.deepEqual(manager.list().map((view) => view.config.id), [newer.id, 'old-a', created.id, 'old-b']);
+
+    // 重启：顺序与时间戳都落了盘
+    const reopened = new TaskManager(config, logs, events);
+    assert.deepEqual(reopened.list().map((view) => view.config.id), [newer.id, 'old-a', created.id, 'old-b']);
+    const persisted = JSON.parse(fs.readFileSync(config.paths.tasksFile, 'utf8')) as Array<{ id: string; lastRunAt?: number }>;
+    assert.equal(persisted.find((task) => task.id === 'old-a')?.lastRunAt, manager.get('old-a')?.lastRunAt, 'lastRunAt 应落盘');
   } finally {
     logs.close();
     events.close();

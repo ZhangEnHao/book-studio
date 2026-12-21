@@ -377,14 +377,9 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
 
   function applyProgress(models: TaskRowModel[]): void {
     for (const model of models) {
-      const progress = model.progress;
-      const bar = listCard.querySelector<HTMLElement>(`[data-bar="${model.config.id}"]`);
-      if (bar && progress) {
-        const percent = progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0;
-        bar.style.width = `${percent}%`;
-      }
-      // 运行中的行要跟着进度更新阶段标签上的实时耗时；
-      // 其它行只会在状态签名变化时才 patch（避免每来一条进度就全表重写）。
+      // 只有运行中的行跟着进度更新（进度条宽度/阶段标签上的实时耗时都在 patchProgress 里）；
+      // 其它行既不该显示进度条，也不该被上一轮进度写上一截蓝色，
+      // 且不会每来一条进度就全表重写。
       if (model.running) rows.get(model.config.id)?.patchProgress(model);
     }
   }

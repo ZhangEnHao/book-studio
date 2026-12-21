@@ -152,7 +152,10 @@ export function createTaskRow(model: TaskRowModel, handlers: TaskRowHandlers): T
     messageLine.textContent = message;
     messageLine.style.display = message ? '' : 'none';
 
-    const percent = next.progress && next.progress.total > 0
+    // 进度条只属于「正在跑的那一个」：其余行连灰色轨道都不留，
+    // 否则一个任务开跑时整页都像在跑（用户只能靠蓝色填充分辨谁真有进度）
+    barWrap.style.display = next.running ? '' : 'none';
+    const percent = next.running && next.progress && next.progress.total > 0
       ? Math.min(100, Math.round((next.progress.done / next.progress.total) * 100))
       : 0;
     bar.style.width = `${percent}%`;

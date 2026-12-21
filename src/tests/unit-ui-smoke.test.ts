@@ -514,6 +514,52 @@ test('任务列表：新任务在前、旧任务在后', () => {
   store.setTasks(taskSnapshot as never);
 });
 
+test('任务列表：只有运行中的任务有进度条', () => {
+  const older = { ...taskSnapshot.tasks[0]!.config, id: 'task-old', name: '旧任务', createdAt: 1000 };
+  const newer = { ...taskSnapshot.tasks[0]!.config, id: 'task-new', name: '新任务', createdAt: 2000 };
+  const tasks = [
+    { config: newer, runtime: { taskId: 'task-new', status: 'idle' } },
+    { config: older, runtime: { taskId: 'task-old', status: 'success' } },
+  ];
+  store.setTasks({ tasks, activeRun: null } as never);
+
+  const view = views.tasks.mountTasksView(ctx as never);
+  const element = asElement(view.root);
+  view.update((store as unknown as { state: never }).state);
+  const barOf = (id: string): StubElement | null => {
+    const row = element.querySelectorAll('.task-row').find((item) => item.getAttribute('data-task') === id);
+    return row?.querySelector('.progress') ?? null;
+  };
+
+  assert.equal(barOf('task-new')?.style.display, 'none', '没跑的任务不该显示进度条');
+  assert.equal(barOf('task-old')?.style.display, 'none', '跑完的任务也不该显示进度条');
+
+  // 旧任务重新运行：只有它有进度条，进度只写在它的条上
+  store.setTasks({ tasks, activeRun: { taskId: 'task-old', runId: 'r1' } } as never);
+  store.setProgress('task-old', {
+    runId: 'r1', taskId: 'task-old', stage: 'detail', stageTitle: '取正文',
+    status: 'progress', done: 3, total: 10, message: '', updatedAt: Date.now(),
+  } as never);
+  view.update((store as unknown as { state: never }).state);
+  assert.notEqual(barOf('task-old')?.style.display, 'none', '运行中的任务应显示进度条');
+  assert.equal(barOf('task-new')?.style.display, 'none', '别的任务不该跟着出进度条');
+  assert.equal(barOf('task-old')?.querySelector('[data-bar="task-old"]')?.style.width, '30%', '运行中进度应显示在这条上');
+  assert.equal(barOf('task-new')?.querySelector('[data-bar="task-new"]')?.style.width, '0%', '别的任务不该有残留进度');
+
+  // 运行结束：进度条收起来
+  store.setTasks({ tasks, activeRun: null } as never);
+  view.update((store as unknown as { state: never }).state);
+  assert.equal(barOf('task-old')?.style.display, 'none', '跑完后进度条应收起来');
+
+  // 同一个任务再跑一轮：不该先闪一下上一轮的 30%
+  store.setTasks({ tasks, activeRun: { taskId: 'task-old', runId: 'r2' } } as never);
+  view.update((store as unknown as { state: never }).state);
+  assert.notEqual(barOf('task-old')?.style.display, 'none', '新一轮应显示进度条');
+  assert.equal(barOf('task-old')?.querySelector('[data-bar="task-old"]')?.style.width, '0%', '新一轮应从 0 开始，不沿用上一轮进度');
+
+  store.setTasks(taskSnapshot as never);
+});
+
 test('任务行：每个阶段标签都显示耗时，收尾不再只显示「0 秒」', () => {
   const stage = (
     id: string,

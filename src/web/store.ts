@@ -41,6 +41,8 @@ export class Store {
 
   private listeners = new Set<(state: AppState) => void>();
   private logListeners = new Set<(entries: LogEntry[]) => void>();
+  /** 上一次见到的运行 id：换 id 就是新一轮，旧进度不能带过去。 */
+  private activeRunId = '';
 
   subscribe(fn: (state: AppState) => void): () => void {
     this.listeners.add(fn);
@@ -68,6 +70,15 @@ export class Store {
   setTasks(snapshot: TaskSnapshot): void {
     const progress = new Map(this.state.progress);
     const stages = new Map(this.state.stages);
+    const runId = snapshot.activeRun?.runId ?? '';
+    if (runId && runId !== this.activeRunId) {
+      // 同一个任务重新运行：先清掉上一轮的进度与阶段耗时，
+      // 否则新一轮开头会先闪一下上轮的 100%，阶段标签也还挂着旧耗时。
+      // 快照里若已带上本轮进度，下面的循环会立刻补回来。
+      progress.delete(snapshot.activeRun!.taskId);
+      stages.delete(snapshot.activeRun!.taskId);
+    }
+    this.activeRunId = runId;
     for (const entry of snapshot.tasks) {
       if (entry.runtime?.progress) progress.set(entry.config.id, entry.runtime.progress);
       // 服务端在快照里带了本轮全部阶段：刷新页面/重连后阶段耗时不会凭空消失

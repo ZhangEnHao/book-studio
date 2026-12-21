@@ -43,6 +43,7 @@ export function createTask(partial: Partial<TaskConfig> = {}, settings?: AppSett
     target: partial.target ?? '',
     // 读取旧任务清单时这里是 undefined：不补时间戳，否则「旧任务」会被当成刚建的
     createdAt: partial.createdAt,
+    lastRunAt: partial.lastRunAt,
     fetchDriver: partial.fetchDriver,
     name: partial.name,
     authorName: partial.authorName,
@@ -70,6 +71,10 @@ export function createTask(partial: Partial<TaskConfig> = {}, settings?: AppSett
   };
 }
 
+export function taskOrderKey(task: TaskConfig): number {
+  return Math.max(task.createdAt ?? 0, task.lastRunAt ?? 0);
+}
+
 export class TaskManager {
   private tasks: TaskConfig[] = [];
   private runtimes = new Map<string, TaskRuntime>();
@@ -91,9 +96,10 @@ export class TaskManager {
 
   // ---------------------------------------------------------------- 任务 CRUD
   list(): TaskView[] {
-    // 新任务在前：任务一多，排在末尾的新任务就得每次拉滚动条去找
+    // 新任务、刚重新运行的任务在前：任务一多，排在末尾就得每次拉滚动条去找。
+    // 老版本清单两个时间戳都没有（都是 0），稳定排序让它们保持原相对顺序。
     return [...this.tasks]
-      .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
+      .sort((a, b) => taskOrderKey(b) - taskOrderKey(a))
       .map((task) => ({
         config: task,
         runtime: this.runtimes.get(task.id) ?? { taskId: task.id, status: 'idle' },
@@ -289,10 +295,16 @@ export class TaskManager {
   async start(taskId: string, overrides: Partial<TaskConfig> = {}): Promise<{ runId: string }> {
     const base = this.get(taskId);
     if (!base) throw new Error('任务不存在');
-    const task = createTask({ ...base, ...overrides, id: base.id }, this.config.get());
     if (this.active) {
       throw new Error(`已有任务在运行（${this.active.taskId}），请等它结束或先取消`);
     }
+    // 重新运行的任务回到列表最前（和新建任务一样），并落盘：重启后顺序还在。
+    // 只记「最近运行时间」，不动 createdAt，也不把 overrides 里的临时参数写进配置。
+    const bumped: TaskConfig = { ...base, lastRunAt: Date.now() };
+    const bumpedIndex = this.tasks.findIndex((task) => task.id === taskId);
+    this.tasks[bumpedIndex] = bumped;
+    await this.persist();
+    const task = createTask({ ...bumped, ...overrides, id: base.id }, this.config.get());
     const runId = newId('run');
     const controller = new AbortController();
     this.active = { taskId, runId, controller };
