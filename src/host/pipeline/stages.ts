@@ -33,12 +33,13 @@ import {
   type TopicDraft,
 } from '../book/classify.js';
 import { dedupeItems } from '../book/dedupe.js';
+import { coverSubtitle } from '../book/cover.js';
 import { discoverySignature } from '../book/discover.js';
 import { applyTopLimit, DEFAULT_SORT, describeSort, flatTopic, makeComparator, sortTopics } from '../book/order.js';
 import { emitEpub, emitText } from './emit.js';
 import { CancelledError, type BuildState, type StageDef, type StageHooks } from './registry.js';
 import { WorkspaceStore, bookRootFor, findWorkspaceByTarget, sanitizeComments, AVATAR_FILE, COVER_FILE } from '../workspace/store.js';
-import { plainText, timeString } from '../util/text.js';
+import { nowString, plainText, timeString } from '../util/text.js';
 import { ensureDir, readJson, readJsonSync, writeJsonAtomic } from '../util/fsx.js';
 import { PROJECT_ROOT } from '../config.js';
 import { probePython } from '../engine/packs.js';
@@ -654,7 +655,7 @@ const orderStage: StageDef = {
       screenName: profile?.screenName ?? '',
       headline: profile?.headline ?? '',
       profileUrl: profile?.profileUrl ?? '',
-      archivedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      archivedAt: nowString(),
       latestAt: stamps.length ? Math.max(...stamps) : 0,
       earliestAt: stamps.length ? Math.min(...stamps) : 0,
       latestLabel: stamps.length ? timeString(Math.max(...stamps)) : '',
@@ -711,7 +712,7 @@ function renderCoverLocally(store: WorkspaceStore, state: BuildState): { width: 
     image: store.assetPath(AVATAR_FILE),
     out: store.assetPath(COVER_FILE),
     title: stripBookMarks(meta.bookTitle),
-    subtitle: meta.latestLabel || meta.archivedAt,
+    subtitle: coverSubtitle(meta),
     style: 'blur',
   };
   const script = [
@@ -791,8 +792,8 @@ const coverStage: StageDef = {
 
     // 2. 合成 48:69 封面图（默认模糊延伸）；像素活儿交给引擎包的 Pillow，宿主零依赖。
     //
-    // 封面合成**不联网**，所以离线重排版也要重画：副标题是「最新一篇的发表时间」，
-    // 重排时就该跟着当前数据更新；磁盘上有头像就画，没有才退文字封面页。
+    // 封面合成**不联网**，所以离线重排版也要重画：副标题同时写最后更新（最新一篇的
+    // 发表时间）与本次归档时间，重排时跟着元数据更新；磁盘上有头像就画，没有才退文字封面页。
     if (!(await store.assetExists(AVATAR_FILE))) {
       state.logger.debug('没有头像可做封面图，EPUB 用文字封面页');
       return;
@@ -824,8 +825,8 @@ const coverStage: StageDef = {
           outDir: store.assetsDir,
           name: COVER_FILE,
           title: stripBookMarks(state.meta.bookTitle),
-          // 副标题＝已抓到的最新一篇的发表时间；一条时间都没有就退回归档时间
-          subtitle: state.meta.latestLabel || state.meta.archivedAt,
+          // 副标题＝最后更新（已抓到的最新一篇发表时间）＋归档时间
+          subtitle: coverSubtitle(state.meta),
           style: 'blur',
         },
         { idleTimeoutMs: 60000 },

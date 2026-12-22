@@ -7,7 +7,7 @@
 - 图与下部的交界**羽化**，不出现硬接缝
 - **书名粗体居中、自动折行、字号自适应**，**不带书名号**
 - **副标题约为书名的 0.33 倍**
-- 副标题内容固定为「已抓到的最新一篇的发表时间」（由调用方决定文案）
+- 副标题文案由调用方决定（宿主传「最后更新：… · 归档时间：…」），本模块只负责排版
 
 底色三种（`style`）：
 
@@ -329,7 +329,7 @@ def main():
     parser = argparse.ArgumentParser(description="合成 48:69 电子书封面（默认模糊延伸）")
     parser.add_argument("--image", required=True, help="图片路径（通常是作者头像）")
     parser.add_argument("--title", required=True, help="书名（书名号会被剥掉）")
-    parser.add_argument("--subtitle", default="", help="副标题（最新一篇的发表时间）")
+    parser.add_argument("--subtitle", default="", help="副标题（文案由调用方决定）")
     parser.add_argument("--out", default="cover.jpg", help="输出路径")
     parser.add_argument("--style", default="blur", choices=list(STYLES))
     args = parser.parse_args()

@@ -57,7 +57,8 @@ hr { border: none; border-top: 1px solid #dcdfe4; margin: 1.2em 0; }
 }
 .cover-title { font-size: 1.9em; line-height: 1.35; margin: 0.6em 1em 0.4em; text-indent: 0; }
 .cover-author { font-size: 1.1em; color: #445; margin: 0.2em 0; text-indent: 0; }
-.cover-latest { font-size: 0.9em; color: #6a6a6a; margin: 1.6em 0 0.2em; text-indent: 0; }
+.cover-updated { font-size: 0.9em; color: #6a6a6a; margin: 1.6em 0 0.2em; text-indent: 0; }
+.cover-archived { font-size: 0.9em; color: #6a6a6a; margin: 0.2em 0; text-indent: 0; }
 .cover-count { font-size: 0.9em; color: #6a6a6a; margin: 0.2em 0; text-indent: 0; }
 .cover-sort { font-size: 0.85em; color: #8a8a8a; margin-top: 1.4em; text-indent: 0; }
 `;

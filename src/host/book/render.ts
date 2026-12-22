@@ -9,6 +9,7 @@ import { buildFilename, cleanCommentText, quoteMd, timeString, yamlValue } from 
 import { escapeAttr, escapeHtml, renderMarkdown, rewriteImageUrls, stripAllImages, stripExternalImages } from './markdown.js';
 import type { TopicDraft } from './classify.js';
 import { DEFAULT_CSS } from './styles.js';
+import { coverArchivedLine, coverUpdatedLine } from './cover.js';
 
 export interface RenderContext {
   meta: BookMeta;
@@ -285,7 +286,7 @@ export function topicSectionXhtml(
  * 封面页（放在 `OEBPS/cover.xhtml`，与 `OEBPS/text/*.xhtml` 不是同一层）。
  *
  * 有合成好的封面图时：整页就是那一张图。没有封面图时：退回文字封面页
- * （书名/作者/最新一篇），保证书照样能打开 —— 离线重排版、或引擎包不支持封面合成时走这条。
+ * （书名/作者/最后更新/归档时间），保证书照样能打开 —— 离线重排版、或引擎包不支持封面合成时走这条。
  *
  * **路径注意**：本页在 OEBPS 根下，图片引用是 `images/xxx`；
  * 文章页在 `text/` 里，才是 `../images/xxx`。写错一层就会整页破图。
@@ -308,7 +309,8 @@ export function coverXhtml(ctx: RenderContext, options: { hasAvatar: boolean; ha
   ${avatar}
   <h1 class="cover-title">${escapeHtml(meta.bookTitle)}</h1>
   <p class="cover-author">${escapeHtml(meta.screenName)}</p>
-  <p class="cover-latest">最新一篇：${escapeHtml(meta.latestLabel || '—')}</p>
+  <p class="cover-updated">${escapeHtml(coverUpdatedLine(meta))}</p>
+  <p class="cover-archived">${escapeHtml(coverArchivedLine(meta))}</p>
   <p class="cover-count">${meta.articleCount} 篇 · ${meta.topicCount} 个主题</p>
   <p class="cover-sort">${escapeHtml(meta.sortLabel)}</p>
 </div>`;
