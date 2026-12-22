@@ -65,7 +65,7 @@ test('压缩「其他」：情感/口语类提问不再掉进兜底分类', () =
     ['女生为什么最喜欢那种伤害她的渣男？', '情感'],
     ['对已婚男人有点上头怎么办?', '情感'],
     ['什么样的身材才是好身材？', '健康'],
-    ['知乎上发布的回答会遭到限流吗？', '科技'],
+    ['知乎上发布的回答会遭到限流吗？', '平台'],
     ['2026 年央视春晚中有哪些亮点？', '影视'],
     ['各位都是怎么度过人生的至暗时刻的？', '情感'],
   ];
@@ -104,7 +104,7 @@ test('分类规则是本项目的数据文件：能加载、能覆盖、缺文�
       JSON.stringify({
         ...rules,
         topics: [
-          ...rules.topics.filter((topic) => topic.name !== '科技'),
+          ...rules.topics.filter((topic) => topic.name !== '科技' && topic.name !== '平台'),
           { name: '平台机制', keywords: ['限流', '账号', '知乎', '回答'] },
         ],
       }),
@@ -141,6 +141,34 @@ test('单词主题：黑社会命中法律，不会进其他或社会', () => {
   const [topic, score] = classifyText('黑社会性质组织犯罪怎么认定', '涉黑 判刑 法院 罪名');
   assert.equal(topic, '法律');
   assert.ok(score > 0);
+});
+
+test('单词主题：平台词不再误归科技', () => {
+  const cases: Array<[string, string]> = [
+    ['你在知乎上认真写下的回答，却只有寥寥几个赞时，是什么让你还愿意继续写下去？', '写作'],
+    ['小红书的价值观是什么？', '平台'],
+    ['在中国搭讪有多难？？', '情感'],
+  ];
+  for (const [title, expected] of cases) {
+    const [topic] = classifyText(title, '');
+    assert.equal(topic, expected, `「${title}」应归 ${expected}，实际 ${topic}`);
+  }
+});
+
+test('单词主题：写作能力不再掉进其他或新词发现', () => {
+  const [topic] = classifyText('哪一个窍门永久地改变了你的写作能力?', '抄书 文笔 写作能力');
+  assert.equal(topic, '写作');
+});
+
+test('单词主题：过宽关键词不再误归类', () => {
+  const cases: Array<[string, string]> = [
+    ['不轻易说重话、没有语言暴力的习惯，怎么做到？', '其他'],
+    ['如何避免自认为思想境界高于他人而产生的优越感？', '其他'],
+  ];
+  for (const [title, expected] of cases) {
+    const [topic] = classifyText(title, '');
+    assert.equal(topic, expected, `「${title}」应归 ${expected}，实际 ${topic}`);
+  }
 });
 
 test('分类签名随规则变化，规则升级会让旧缓存失效', () => {

@@ -25,13 +25,14 @@ test('主题构建：规则未覆盖的重复词会自动生成主题，不再�
     item('1', '外星文明是否存在', '外星文明 遗迹 信号'),
     item('2', '聊聊外星文明', '外星文明 宇宙 信号'),
     item('3', '外星文明题材研究', '外星文明 星图 信号'),
+    item('4', '外星文明题材的另一面', '外星文明 星图 信号'),
   ];
   const result = buildTopics(items, undefined, loadClassifyRules(), { autoDiscover: true });
   const topic = result.topics.find((entry) => entry.name === '外星文明');
   assert.ok(topic, `应生成「外星文明」主题，实际 ${result.topics.map((t) => t.name).join(',')}`);
-  assert.deepEqual(topic?.items, ['1', '2', '3']);
+  assert.deepEqual(topic?.items, ['1', '2', '3', '4']);
   assert.equal(result.topics.some((entry) => entry.name === '其他'), false);
-  assert.deepEqual(result.discovered?.['外星文明'], ['1', '2', '3']);
+  assert.deepEqual(result.discovered?.['外星文明'], ['1', '2', '3', '4']);
 });
 
 test('主题构建：用户手改的发现表优先，不受最少三篇限制', () => {

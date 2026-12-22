@@ -52,7 +52,7 @@ test('新词发现：分类阶段写发现表，签名含发现层版本，复�
     assert.deepEqual(JSON.parse(discoveredRaw), {}, '已知领域里发现表应为空对象');
 
     const meta = await store.readTopicsMeta();
-    assert.ok(String(meta?.signature ?? '').includes('"discovery":1'), '分类签名应含发现层版本');
+    assert.ok(String(meta?.signature ?? '').includes('"discovery":2'), '分类签名应含发现层版本');
 
     // 用户手改发现表后，签名不变的重跑应复用缓存，不覆盖手改内容
     await fsp.writeFile(discoveredPath, JSON.stringify({ 外星文明: ['manual-1'] }, null, 2), 'utf8');

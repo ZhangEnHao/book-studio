@@ -8,9 +8,11 @@ import type { ItemRecord } from '../../shared/contracts.js';
 import { plainText } from '../util/text.js';
 
 export interface DiscoverOptions {
-  /** 至少多少篇出现才成主题，默认 3。 */
+  /** 至少多少篇出现才成主题，默认 4。 */
   minDocs?: number;
-  /** 最多返回多少个主题，默认 12。 */
+  /** 至少多少篇标题出现才成主题，默认 2；正文高频虚词靠这道门槛挡住。 */
+  minTitleDocs?: number;
+  /** 最多返回多少个主题，默认 6。 */
   maxTopics?: number;
   /** n-gram 最小长度，默认 2。 */
   ngramMin?: number;
@@ -37,9 +39,25 @@ const STOPWORDS = new Set([
   '以后', '之前', '之后', '一个', '一种', '一些', '很多', '非常', '特别', '真的', '其实',
   '回答', '文章', '作者', '知乎', '回答者', '提问', '题目', '评论', '点赞', '关注', '收藏',
   '是否', '有没有', '如何', '哪些', '哪个', '多少', '为什么', '怎么办', '怎样', '为啥',
+  // 实跑小乐发现的虚词/语法碎片：它们不是主题名
+  '你的', '我的', '他的', '她的', '它的', '的人', '个人', '是一', '并不', '也是',
+  '都是', '意识', '人的', '那么', '只是', '了一', '一种', '一样', '这种', '那种',
+  '是否', '而已', '并且', '以及', '但是', '的话', '觉得', '这个', '那个', '它们',
+  '谁', '啥', '吗', '呢', '吧', '啊', '哦', '嗯', '哈',
 ]);
 
 const RUN = /[\u4e00-\u9fa5a-z0-9]+/gi;
+
+/** 这些字出现在候选词里，说明多半是语法碎片而不是主题词。 */
+const FUNCTION_CHARS = new Set([
+  '的', '了', '是', '也', '都', '并', '而', '则', '却', '又', '且', '若', '使', '让',
+  '把', '被', '给', '从', '向', '对', '为', '以', '于', '之', '其', '此', '该',
+  '么', '只', '个', '或', '等', '啊', '呢', '吧', '吗', '哦', '嗯', '哈',
+]);
+
+function looksLikeFragment(word: string): boolean {
+  return word.length <= 4 && [...word].some((char) => FUNCTION_CHARS.has(char));
+}
 
 interface Gram {
   word: string;
@@ -76,8 +94,9 @@ function itemText(item: ItemRecord, bodyLimit: number): { title: string; body: s
  * 返回的主题名是一个 2–4 字词，items 是命中的条目 id（按输入顺序）。
  */
 export function discoverWords(items: ItemRecord[], options: DiscoverOptions = {}): DiscoveredTopic[] {
-  const minDocs = options.minDocs ?? 3;
-  const maxTopics = options.maxTopics ?? 12;
+  const minDocs = options.minDocs ?? 4;
+  const minTitleDocs = options.minTitleDocs ?? 2;
+  const maxTopics = options.maxTopics ?? 6;
   const ngramMin = options.ngramMin ?? 2;
   const ngramMax = options.ngramMax ?? 4;
   const bodyLimit = options.bodyLimit ?? 3000;
@@ -87,21 +106,32 @@ export function discoverWords(items: ItemRecord[], options: DiscoverOptions = {}
 
   // 每个候选词：df（出现篇数）与 tf（总次数）；标题命中额外加权。
   const docs = new Map<string, Map<string, number>>();
+  const titleDocs = new Map<string, Set<string>>();
   const totalTf = new Map<string, number>();
   const standaloneTf = new Map<string, number>();
+  const usable = (word: string): boolean =>
+    !STOPWORDS.has(word) && !known.has(word) && !looksLikeFragment(word);
   for (const item of items) {
     const { title, body } = itemText(item, bodyLimit);
     const counts = new Map<string, number>();
+    const titles = new Set<string>();
     for (const gram of ngrams(title, ngramMin, ngramMax)) {
       counts.set(gram.word, (counts.get(gram.word) ?? 0) + 2); // 标题定调，权重更高
+      titles.add(gram.word);
       if (gram.standalone) standaloneTf.set(gram.word, (standaloneTf.get(gram.word) ?? 0) + 2);
     }
     for (const gram of ngrams(body, ngramMin, ngramMax)) {
       counts.set(gram.word, (counts.get(gram.word) ?? 0) + 1);
       if (gram.standalone) standaloneTf.set(gram.word, (standaloneTf.get(gram.word) ?? 0) + 1);
     }
+    for (const word of titles) {
+      if (!usable(word)) continue;
+      const set = titleDocs.get(word) ?? new Set<string>();
+      set.add(String(item.id));
+      titleDocs.set(word, set);
+    }
     for (const [word, tf] of counts) {
-      if (STOPWORDS.has(word) || known.has(word)) continue;
+      if (!usable(word)) continue;
       const doc = docs.get(word) ?? new Map<string, number>();
       doc.set(String(item.id), tf);
       docs.set(word, doc);
@@ -118,7 +148,8 @@ export function discoverWords(items: ItemRecord[], options: DiscoverOptions = {}
       standalone: standaloneTf.get(name) ?? 0,
       score: doc.size * Math.log1p(totalTf.get(name) ?? 0),
     }))
-    .filter((entry) => entry.df >= minDocs);
+    .filter((entry) => entry.df >= minDocs)
+    .filter((entry) => (titleDocs.get(entry.name)?.size ?? 0) >= minTitleDocs);
 
   // 长短词重叠：短词已覆盖同样文章时，丢掉更长的派生词（考研 / 考研党）。
   const kept = candidates.filter((entry) => {
@@ -146,9 +177,10 @@ export function discoverWords(items: ItemRecord[], options: DiscoverOptions = {}
 /** 发现层签名：改变参数就需要重算旧缓存。 */
 export function discoverySignature(options: DiscoverOptions = {}): string {
   return JSON.stringify({
-    discovery: 1,
-    minDocs: options.minDocs ?? 3,
-    maxTopics: options.maxTopics ?? 12,
+    discovery: 2,
+    minDocs: options.minDocs ?? 4,
+    minTitleDocs: options.minTitleDocs ?? 2,
+    maxTopics: options.maxTopics ?? 6,
     ngramMin: options.ngramMin ?? 2,
     ngramMax: options.ngramMax ?? 4,
     bodyLimit: options.bodyLimit ?? 3000,
