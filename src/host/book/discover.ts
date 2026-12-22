@@ -177,7 +177,7 @@ export function discoverWords(items: ItemRecord[], options: DiscoverOptions = {}
 /** 发现层签名：改变参数就需要重算旧缓存。 */
 export function discoverySignature(options: DiscoverOptions = {}): string {
   return JSON.stringify({
-    discovery: 2,
+    discovery: 3,
     minDocs: options.minDocs ?? 4,
     minTitleDocs: options.minTitleDocs ?? 2,
     maxTopics: options.maxTopics ?? 6,

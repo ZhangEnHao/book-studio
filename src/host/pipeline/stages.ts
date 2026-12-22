@@ -532,11 +532,14 @@ const classifyStage: StageDef = {
     // 当前生效规则 + 算法版本；旧缓存只有对得上才复用
     const overridePath = path.join(store.root, RULES_OVERRIDE_FILE);
     const rules = loadClassifyRules(fs.existsSync(overridePath) ? overridePath : undefined);
-    // 用户手改过的发现表：下次分类时优先保留，未命中的 id 会被 buildTopics 忽略
+    // _discovered_topics.json 是算法输出（只读展示），绝不回读：
+    // 否则旧版本生成的虚词主题会被当成「用户手改」永远留着，还覆盖规则分类。
+    // 用户要手工指定发现主题，请写在 _discovered_topics_manual.json。
     const discoveredPath = path.join(store.root, '_discovered_topics.json');
-    const existingDiscovered = await readJson<Record<string, string[]>>(discoveredPath, {});
-    // 发现表内容也进签名：手改后重排版要让它生效，而不是复用旧缓存
-    const signature = `${classifySignature(rules)}|${discoverySignature()}|${JSON.stringify(existingDiscovered)}`;
+    const manualDiscoveredPath = path.join(store.root, '_discovered_topics_manual.json');
+    const manualDiscovered = await readJson<Record<string, string[]>>(manualDiscoveredPath, {});
+    // 只有人工表进签名：手改后重排版要让它生效，生成表变化不该影响缓存
+    const signature = `${classifySignature(rules)}|${discoverySignature()}|${JSON.stringify(manualDiscovered)}`;
 
     // 2. 复用已有 _topics.json（用户手改过的分类不该被覆盖）
     const existing = await store.readTopics();
@@ -580,7 +583,7 @@ const classifyStage: StageDef = {
     }
     const result = buildTopics(state.items, undefined, rules, {
       autoDiscover: true,
-      discoveredTopics: existingDiscovered,
+      discoveredTopics: manualDiscovered,
     });
     state.topics = result.topics;
     await store.writeTopics(result.topics);
