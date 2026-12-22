@@ -3,7 +3,7 @@ import test from 'node:test';
 import zlib from 'node:zlib';
 
 import { crc32, readZip, ZipWriter } from '../host/book/zip.js';
-import { buildEpubBuffer, checkEpubBuffer, docHrefFactory } from '../host/book/epub.js';
+import { buildEpubBuffer, checkEpubBuffer, docHrefFactory, type EpubImage } from '../host/book/epub.js';
 import type { BookMeta, ItemRecord } from '../shared/contracts.js';
 import type { TopicDraft } from '../host/book/classify.js';
 
@@ -234,6 +234,57 @@ test('有封面图时：封面图进包、清单标 cover-image、封面页是�
   assert.match(coverPage, /href="style\.css"/);
   assert.doesNotMatch(coverPage, /\.\.\//, '封面页不该出现 ../（它不在 text/ 里）');
   assert.doesNotMatch(coverPage, /<svg/);
+});
+
+test('封面页跟随压缩后的图片文件名（不再写死 cover.jpg / avatar.jpg）', () => {
+  const items = makeItems();
+  items[0]!.images = [{ url: 'https://pic1.zhimg.com/x.jpg', file: 'e-img.jpg' }];
+  const ctx = {
+    meta: makeMeta(),
+    topics: makeTopics(),
+    itemsById: new Map(items.map((item) => [item.id, item])),
+    keepImages: true,
+    volumeIndex: 1,
+    volumeCount: 1,
+  };
+  const images: EpubImage[] = [
+    { file: 'e-cover.jpg', bytes: Buffer.from([0xff, 0xd8, 0xff]), mediaType: 'image/jpeg' },
+    { file: 'e-avatar.jpg', bytes: Buffer.from([0xff, 0xd8, 0xff]), mediaType: 'image/jpeg' },
+    { file: 'e-img.jpg', bytes: Buffer.from([0xff, 0xd8, 0xff]), mediaType: 'image/jpeg' },
+  ];
+
+  const withCover = buildEpubBuffer({
+    ctx,
+    images,
+    hasAvatar: true,
+    hasCover: true,
+    avatarFile: 'e-avatar.jpg',
+    coverFile: 'e-cover.jpg',
+    identifier: 'urn:uuid:test',
+  });
+  assert.deepEqual(checkEpubBuffer(withCover).problems, []);
+  const coverEntries = readZip(withCover);
+  const read = (name: string): string =>
+    coverEntries.find((entry) => entry.name === name)?.data.toString('utf8') ?? '';
+  assert.match(read('OEBPS/cover.xhtml'), /src="images\/e-cover\.jpg"/);
+  assert.doesNotMatch(read('OEBPS/cover.xhtml'), /images\/cover\.jpg/);
+  assert.match(read('OEBPS/content.opf'), /href="images\/e-cover\.jpg"[^>]*properties="cover-image"/);
+
+  const fallback = buildEpubBuffer({
+    ctx,
+    images: images.filter((image) => image.file !== 'e-cover.jpg'),
+    hasAvatar: true,
+    hasCover: false,
+    avatarFile: 'e-avatar.jpg',
+    coverFile: 'e-cover.jpg',
+    identifier: 'urn:uuid:test',
+  });
+  assert.deepEqual(checkEpubBuffer(fallback).problems, []);
+  const fallbackCover = readZip(fallback)
+    .find((entry) => entry.name === 'OEBPS/cover.xhtml')
+    ?.data.toString('utf8');
+  assert.match(fallbackCover ?? '', /src="images\/e-avatar\.jpg"/);
+  assert.doesNotMatch(fallbackCover ?? '', /images\/avatar\.jpg/);
 });
 
 test('书籍结构：主题章节页 + 全部篇目进目录，第一篇不再被吞掉', () => {

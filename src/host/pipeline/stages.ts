@@ -890,6 +890,7 @@ const renderStage: StageDef = {
       topics: state.topics,
       itemsById,
       keepImages: state.task.imageMode !== 'none',
+      pythonPath: state.settings.pythonPath,
       logger: state.logger,
       onProgress: (done, totalWork, message) => {
         hooks.report('progress', { done, total: totalWork, message });

@@ -36,6 +36,9 @@ export interface EpubOptions {
   /** 工作区里有没有合成好的封面图（`_assets/cover.jpg`）。 */
   hasCover: boolean;
   identifier?: string;
+  /** 图片预处理后的实际文件名；没传时保持旧约定，兼容直接调用。 */
+  avatarFile?: string;
+  coverFile?: string;
 }
 
 function mediaTypeFor(file: string): string {
@@ -72,6 +75,8 @@ export function buildEpubBuffer(options: EpubOptions): Buffer {
   const identifier = options.identifier ?? `urn:uuid:${cryptoRandomUuid()}`;
   const docHrefOf = docHrefFactory(ctx.topics);
   const sectionHrefOf = sectionHrefFactory(ctx.topics);
+  const avatarFile = options.avatarFile ?? 'avatar.jpg';
+  const coverFile = options.coverFile ?? 'cover.jpg';
 
   const zip = new ZipWriter();
   zip.add({ name: 'mimetype', data: 'application/epub+zip', store: true });
@@ -109,18 +114,24 @@ export function buildEpubBuffer(options: EpubOptions): Buffer {
     for (const image of item.images ?? []) if (image.file) referenced.add(image.file);
   }
   const images = options.images.filter(
-    (image) => referenced.has(image.file) || image.file === 'avatar.jpg' || image.file === 'cover.jpg',
+    (image) => referenced.has(image.file) || image.file === avatarFile || image.file === coverFile,
   );
   for (const image of images) {
-    zip.add({ name: `OEBPS/images/${image.file}`, data: image.bytes, store: true });
+    // 图片已是压缩格式；让 ZIP 写入器试一次 deflate，只在真能变小时才压缩。
+    zip.add({ name: `OEBPS/images/${image.file}`, data: image.bytes });
   }
 
-  const coverImage = images.find((image) => image.file === 'cover.jpg');
+  const coverImage = images.find((image) => image.file === coverFile);
 
   zip.add({ name: 'OEBPS/style.css', data: stylesheet() });
   zip.add({
     name: 'OEBPS/cover.xhtml',
-    data: coverXhtml(ctx, { hasAvatar: options.hasAvatar, hasCoverImage: Boolean(coverImage) }),
+    data: coverXhtml(ctx, {
+      hasAvatar: options.hasAvatar,
+      hasCoverImage: Boolean(coverImage),
+      avatarFile,
+      coverFile,
+    }),
   });
   zip.add({ name: 'OEBPS/nav.xhtml', data: navXhtml(ctx, docHrefOf, sectionHrefOf) });
   zip.add({ name: 'OEBPS/toc.ncx', data: ncxXml(ctx, identifier, docHrefOf, sectionHrefOf) });

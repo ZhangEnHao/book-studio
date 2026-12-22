@@ -292,19 +292,31 @@ export function topicSectionXhtml(
  * **路径注意**：本页在 OEBPS 根下，图片引用是 `images/xxx`；
  * 文章页在 `text/` 里，才是 `../images/xxx`。写错一层就会整页破图。
  */
-export function coverXhtml(ctx: RenderContext, options: { hasAvatar: boolean; hasCoverImage: boolean }): string {
+export function coverXhtml(
+  ctx: RenderContext,
+  options: {
+    hasAvatar: boolean;
+    hasCoverImage: boolean;
+    avatarFile?: string;
+    coverFile?: string;
+  },
+): string {
   const { meta } = ctx;
   if (options.hasCoverImage) {
     // 封面页刻意不依赖外链 CSS：微信读书等阅读器对封面页的样式支持很弱，
     // 内联样式 + body 上的 epub:type="cover" 才是各家都认的写法
     const style = 'margin:0;padding:0;display:block;width:100%;height:auto;max-width:100%';
+    const coverFile = options.coverFile ?? 'cover.jpg';
     const body = `<div class="cover-page" style="margin:0;padding:0;text-align:center">
-  <img class="cover-image" src="images/cover.jpg" alt="${escapeAttr(meta.bookTitle)} 封面" style="${style}"/>
+  <img class="cover-image" src="images/${escapeAttr(coverFile)}" alt="${escapeAttr(meta.bookTitle)} 封面" style="${style}"/>
 </div>`;
     return xhtmlDocument('封面', body, 'style.css', ' epub:type="cover"');
   }
 
-  const avatar = options.hasAvatar ? '<img class="cover-avatar" src="images/avatar.jpg" alt="头像"/>' : '';
+  const avatarFile = options.avatarFile ?? 'avatar.jpg';
+  const avatar = options.hasAvatar
+    ? `<img class="cover-avatar" src="images/${escapeAttr(avatarFile)}" alt="头像"/>`
+    : '';
   const body = `<div class="cover">
   <div class="cover-band"></div>
   ${avatar}

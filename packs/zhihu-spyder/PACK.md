@@ -11,6 +11,7 @@ packs/zhihu-spyder/
 ├── runtime.py         # 报文、日志桥、取消
 ├── adapter.py         # 命令实现：浏览器驱动 / HTTP 驱动选择
 ├── cover.py           # 封面合成（Pillow）：48:69、模糊延伸、书名排版
+├── imageopt.py        # EPUB 图片压缩（Pillow）：去重 + 高画质 JPEG/WebP
 ├── http_driver.py     # 免 Chrome 的 HTTP 驱动（Cookie + JSON/HTML 双路 + 可选签名器）
 ├── pagination.py      # 游标分页策略（>1000 条的关键）
 ├── vendor/            # 技能代码副本（session / zhihu_crawler / liked / htmldown / comments / archive / config）
@@ -76,10 +77,10 @@ packs/zhihu-spyder/
 
 ## 封面为什么在这个包里
 
-宿主（Node）零依赖、不装图像库，所以「把图片和文字画到一张 1200×1725 的 JPEG 上」这件事
-只能落在有 Pillow 的一侧——也就是本包。分工仍然是清楚的：
+宿主（Node）零依赖、不装图像库，所以「把图片和文字画到一张 1200×1725 的 JPEG 上」以及
+「打 EPUB 前把几千张图压到更小」都落在有 Pillow 的一侧——也就是本包。分工仍然是清楚的：
 
-- **本包**：抓取 + 封面合成（唯一的像素活儿）；
+- **本包**：抓取 + 封面合成 + EPUB 图片压缩（所有像素活儿）；
 - **宿主**：分类、排序、正文排版、装书、EPUB 结构。
 
 `cover.render` 的入参是宿主的绝对路径，出参是写好的文件路径与规格信息（画布尺寸、
@@ -97,6 +98,22 @@ packs/zhihu-spyder/
 
 `hello` 里会按 Pillow 是否可用**动态**声明 `cover` 能力位：装不上 Pillow 时宿主自动退回文字封面页，
 不报错、不影响出书。
+
+## EPUB 图片压缩
+
+打 EPUB 前宿主把本书用到的图片交给 `imageopt.py` 一次处理完，协议同样是输入输出两个 JSON 文件：
+
+```json
+{"outputDir":".../runtime/epub-images-xxxx","maxEdge":1800,
+ "jpegQuality":90,"webpQuality":88,"animQuality":84,
+ "items":[{"file":"img-xxx.jpg","path":".../_assets/img-xxx.jpg"}]}
+```
+
+- 先按原始字节去重：知乎常把同一张图挂多个 URL，过去会因 URL 不同而重复进包。
+- 静态图长边封顶 1800px；无透明通道的 PNG/JPEG/BMP 转成 4:4:4、质量 90 的 JPEG（文字不糊）；
+  有透明通道的图与动图用 WebP，动图保留每帧时长与循环次数。
+- 只有结果确实变小时才替换；更大或编码失败的图原样进包。Pillow 不可用时宿主只做去重，照常出书。
+- 输出文件名取最终字节的 SHA-256，内容相同的图天然只进包一次；Markdown / HTML / 抓取缓存继续保留原图。
 
 ## 分页为什么要单独一层
 

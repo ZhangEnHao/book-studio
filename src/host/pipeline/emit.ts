@@ -14,6 +14,7 @@ import type { TopicDraft } from '../book/classify.js';
 import { buildRanking } from '../book/order.js';
 import { articleMarkdown, buildHtmlPages, buildSingleFileHtml, indexMarkdown, type HtmlPage, type RenderContext } from '../book/render.js';
 import { buildEpubBuffer, checkEpubBuffer, type EpubImage } from '../book/epub.js';
+import { prepareEpubImages, type EpubImagePlan } from '../book/epub-images.js';
 import { ensureDir, writeBufferAtomic, writeTextAtomic } from '../util/fsx.js';
 import { buildFilename, formatBytes, numberSuffix, sanitizeComponent } from '../util/text.js';
 import type { WorkspaceStore } from '../workspace/store.js';
@@ -28,6 +29,8 @@ export interface EmitRun {
   topics: TopicDraft[];
   itemsById: Map<string, ItemRecord>;
   keepImages: boolean;
+  /** 调用包里的 Pillow 压图；留空则只按字节去重。 */
+  pythonPath: string;
   logger: ScopedLogger;
   onProgress?: (done: number, total: number, message: string) => void;
 }
@@ -47,6 +50,7 @@ export interface EmitContext {
   volumes: VolumeOutput[];
   images: EpubImage[];
   imageByFile: Map<string, EpubImage>;
+  imagePlan?: EpubImagePlan;
   writtenMd: Set<string>;
   textBytes: number;
 }
@@ -102,6 +106,26 @@ async function loadImages(store: WorkspaceStore, items: ItemRecord[]): Promise<E
 function toDataUrl(image: EpubImage | undefined): string | null {
   if (!image) return null;
   return `data:${image.mediaType};base64,${Buffer.from(image.bytes).toString('base64')}`;
+}
+
+/** 只换 EPUB 里的图片引用；Markdown / HTML 仍指向缓存里的原图。 */
+function remapRenderContextImages(ctx: RenderContext, fileMap: Map<string, string>): RenderContext {
+  if (!fileMap.size) return ctx;
+  const itemsById = new Map<string, ItemRecord>();
+  for (const [id, item] of ctx.itemsById) {
+    if (!item.images?.length) {
+      itemsById.set(id, item);
+      continue;
+    }
+    itemsById.set(id, {
+      ...item,
+      images: item.images.map((image) => ({
+        ...image,
+        file: fileMap.get(image.file) ?? image.file,
+      })),
+    });
+  }
+  return { ...ctx, itemsById };
 }
 
 export async function emitText(run: EmitRun): Promise<EmitTextResult> {
@@ -229,15 +253,30 @@ export async function emitEpub(ctx: EmitContext): Promise<EmitEpubResult> {
   const warnings: string[] = [];
   const epubPaths: string[] = [];
   let bytes = 0;
-  const hasAvatar = ctx.imageByFile.has(AVATAR_FILE);
-  const hasCover = ctx.imageByFile.has(COVER_FILE);
+  const plan = prepareEpubImages({
+    images: ctx.images,
+    store: run.store,
+    pythonPath: run.pythonPath,
+    logger: run.logger,
+  });
+  const hasAvatar = plan.fileMap.has(AVATAR_FILE);
+  const hasCover = plan.fileMap.has(COVER_FILE);
+  const avatarFile = plan.fileMap.get(AVATAR_FILE) ?? AVATAR_FILE;
+  const coverFile = plan.fileMap.get(COVER_FILE) ?? COVER_FILE;
+  run.logger.info(
+    `EPUB 图片：去重 ${formatBytes(plan.stats.dedupedBytes)} · 压缩 ${formatBytes(
+      Math.max(0, plan.stats.uniqueBytes - plan.stats.outputBytes),
+    )} · ${plan.stats.optimized} 张变小 / ${plan.stats.kept} 张保持 · ${(plan.stats.elapsedMs / 1000).toFixed(1)}s`,
+  );
 
   for (const volume of ctx.volumes) {
     const buffer = buildEpubBuffer({
-      ctx: volume.renderCtx,
-      images: ctx.images,
+      ctx: remapRenderContextImages(volume.renderCtx, plan.fileMap),
+      images: plan.images,
       hasAvatar,
       hasCover,
+      avatarFile,
+      coverFile,
     });
     const check = checkEpubBuffer(buffer);
     if (!check.ok) {
