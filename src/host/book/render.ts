@@ -491,6 +491,18 @@ export interface HtmlPage {
   html: string;
 }
 
+/** 侧栏里的一个可收起主题：标题本身仍可跳转主题页，右侧箭头只负责展开/收起篇目。 */
+function tocTopicHtml(index: number, topicName: string, href: string, rows: string): string {
+  const name = escapeAttr(topicName);
+  return `<li class="toc-topic" data-topic="${name}">
+  <div class="toc-topic-head">
+    <a class="toc-topic-link" href="${escapeAttr(href)}" data-page>${escapeHtml(topicName)}</a>
+    <button type="button" class="toc-toggle" aria-expanded="true" aria-controls="toc-items-${index}" aria-label="收起主题：${name}" title="收起主题"></button>
+  </div>
+  <ul class="toc-items" id="toc-items-${index}">${rows}</ul>
+</li>`;
+}
+
 /**
  * 多页 HTML：`html/index.html` 是带侧栏目录的信息页，其余是正文页。
  * 检查抓取完整性时用它最快（浏览器打开就能点着看）。
@@ -508,8 +520,7 @@ export function buildHtmlPages(ctx: RenderContext, assetsPrefix = '../_assets/')
           )}</a><span class="meta">${Number(item.voteup ?? 0)} 赞</span></li>`;
         })
         .join('');
-      return `<li><a href="sec-${index + 1}.html" data-page>${escapeHtml(topic.name)}</a>
-        <ul>${rows}</ul></li>`;
+      return tocTopicHtml(index + 1, topic.name, `sec-${index + 1}.html`, rows);
     })
     .join('');
 
@@ -596,7 +607,7 @@ export function buildHtmlPages(ctx: RenderContext, assetsPrefix = '../_assets/')
 /** 单文件版：把目录 + 全部正文塞进一个 HTML，图片用 data URI 内嵌。 */
 export function buildSingleFileHtml(ctx: RenderContext, imagesById: Map<string, { dataUrl: string }>): string {
   const toc = ctx.topics
-    .map((topic) => {
+    .map((topic, index) => {
       const rows = topic.items
         .map((id) => {
           const item = ctx.itemsById.get(id);
@@ -604,7 +615,7 @@ export function buildSingleFileHtml(ctx: RenderContext, imagesById: Map<string, 
           return `<li><a href="#item-${escapeAttr(item.id)}">${escapeHtml(item.title)}</a></li>`;
         })
         .join('');
-      return `<li><a href="#topic-${escapeHtml(topic.name)}">${escapeHtml(topic.name)}</a><ul>${rows}</ul></li>`;
+      return tocTopicHtml(index + 1, topic.name, `#topic-${escapeHtml(topic.name)}`, rows);
     })
     .join('');
 
@@ -664,16 +675,69 @@ function stripXhtmlEnvelope(xhtml: string): string {
 
 const HTML_CSS = `:root { color-scheme: light dark; }
 * { box-sizing: border-box; }
-body { margin: 0; font-family: -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; background: #f7f8fa; color: #24292f; }
-.layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); min-height: 100vh; }
-.sidebar { position: sticky; top: 0; align-self: start; height: 100vh; overflow: auto; background: #ffffff; border-right: 1px solid #e5e7eb; padding: 16px; }
+body {
+  margin: 0;
+  font-family: -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  background: #f7f8fa;
+  color: #24292f;
+  /* 长链接、连续英文、代码串在任意位置可折行，不会把页面撑宽出横向滚动条。 */
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); min-height: 100vh; max-width: 100%; }
+.sidebar {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  height: 100vh;
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: #ffffff;
+  border-right: 1px solid #e5e7eb;
+  padding: 16px;
+}
 .sidebar h2 { font-size: 14px; color: #6b7280; margin: 0 0 12px; }
 .sidebar ul { list-style: none; padding-left: 12px; margin: 0; }
 .sidebar > ul { padding-left: 0; }
-.sidebar li { margin: 3px 0; font-size: 13px; line-height: 1.5; }
-.sidebar a { color: #1f2937; text-decoration: none; }
+.sidebar li { margin: 3px 0; font-size: 13px; line-height: 1.5; min-width: 0; }
+.sidebar a { color: #1f2937; text-decoration: none; overflow-wrap: anywhere; word-break: break-word; }
 .sidebar a:hover { color: #2563eb; }
-main { padding: 28px clamp(16px, 4vw, 56px) 80px; max-width: 980px; }
+.toc-topic-head { display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
+.toc-topic-link { flex: 1 1 auto; min-width: 0; }
+.toc-toggle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: -2px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #6b7280;
+  cursor: pointer;
+  font: inherit;
+  line-height: 1;
+}
+.toc-toggle::before {
+  content: "";
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform 0.12s ease;
+}
+.toc-toggle[aria-expanded="false"]::before { transform: rotate(-45deg); }
+.toc-toggle:hover { color: #2563eb; background: #f3f4f6; }
+.toc-toggle:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
+.toc-items[hidden] { display: none; }
+main { min-width: 0; width: 100%; max-width: 980px; padding: 28px clamp(16px, 4vw, 56px) 80px; }
+h1, h2, h3, h4, h5, h6 { overflow-wrap: anywhere; }
 h1 { font-size: 1.7em; line-height: 1.35; margin: 0.2em 0 0.6em; }
 h2 { font-size: 1.25em; margin: 1.4em 0 0.6em; }
 p { line-height: 1.8; margin: 0.6em 0; }
@@ -681,16 +745,30 @@ p { line-height: 1.8; margin: 0.6em 0; }
 .meta a, .source a { color: #2563eb; }
 blockquote { margin: 0.8em 0; padding: 0.4em 1em; border-left: 3px solid #d1d5db; background: #ffffff; color: #374151; }
 img { max-width: 100%; height: auto; display: block; margin: 0.8em auto; border-radius: 6px; }
-pre { background: #f3f4f6; padding: 12px; border-radius: 6px; overflow: auto; }
-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; }
-table { border-collapse: collapse; width: 100%; margin: 1em 0; background: #fff; }
-th, td { border: 1px solid #e5e7eb; padding: 6px 10px; text-align: left; font-size: 14px; }
+pre {
+  background: #f3f4f6;
+  padding: 12px;
+  border-radius: 6px;
+  max-width: 100%;
+  overflow: visible;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; overflow-wrap: anywhere; word-break: break-word; }
+table { border-collapse: collapse; table-layout: fixed; width: 100%; max-width: 100%; margin: 1em 0; background: #fff; }
+th, td { border: 1px solid #e5e7eb; padding: 6px 10px; text-align: left; vertical-align: top; font-size: 14px; overflow-wrap: anywhere; word-break: break-word; }
+.article, .section, .info, .content { min-width: 0; max-width: 100%; }
 .article, .section, .info { background: #ffffff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 24px clamp(16px, 3vw, 36px); margin-bottom: 20px; }
 .toc-list li { margin: 4px 0; }
-.rank td:first-child { width: 48px; color: #6b7280; }
+table.rank th:first-child, table.rank td:first-child { width: 48px; color: #6b7280; }
 @media (max-width: 900px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
-  .sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid #e5e7eb; }
+  .sidebar { position: static; height: auto; overflow: hidden; border-right: none; border-bottom: 1px solid #e5e7eb; }
+  main { max-width: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toc-toggle::before { transition: none; }
 }`;
 
 function htmlShell(options: {
@@ -729,6 +807,47 @@ document.addEventListener('click', (event) => {
   event.preventDefault();
   window.location.href = '${prefix}' + href;
 });
+// 左侧目录：每个主题可收起/展开；记住收起状态（file:// 下存储不可用时仍可正常折叠）
+(function initTocTopics() {
+  var topics = document.querySelectorAll('.toc-topic');
+  if (!topics.length) return;
+  var storageKey = 'zhihu-studio:toc-collapsed';
+  var collapsed = [];
+  try {
+    var stored = JSON.parse(window.localStorage.getItem(storageKey) || '[]');
+    if (Array.isArray(stored)) {
+      collapsed = stored.filter(function (name) { return typeof name === 'string'; });
+    }
+  } catch (error) {}
+  function saveCollapsed() {
+    try { window.localStorage.setItem(storageKey, JSON.stringify(collapsed)); } catch (error) {}
+  }
+  function apply(topic, name, toggle, items, isCollapsed) {
+    toggle.setAttribute('aria-expanded', String(!isCollapsed));
+    toggle.setAttribute('aria-label', (isCollapsed ? '展开主题：' : '收起主题：') + name);
+    toggle.title = isCollapsed ? '展开主题' : '收起主题';
+    items.hidden = isCollapsed;
+    topic.classList.toggle('collapsed', isCollapsed);
+  }
+  for (var index = 0; index < topics.length; index += 1) {
+    var topic = topics[index];
+    var name = topic.getAttribute('data-topic') || '';
+    var toggle = topic.querySelector('.toc-toggle');
+    var items = topic.querySelector('.toc-items');
+    if (!toggle || !items) continue;
+    apply(topic, name, toggle, items, collapsed.indexOf(name) !== -1);
+    toggle.addEventListener('click', (function (topic, name, toggle, items) {
+      return function () {
+        var nextCollapsed = toggle.getAttribute('aria-expanded') !== 'false';
+        apply(topic, name, toggle, items, nextCollapsed);
+        var at = collapsed.indexOf(name);
+        if (nextCollapsed && at === -1) collapsed.push(name);
+        if (!nextCollapsed && at !== -1) collapsed.splice(at, 1);
+        saveCollapsed();
+      };
+    })(topic, name, toggle, items));
+  }
+})();
 </script>
 </body>
 </html>

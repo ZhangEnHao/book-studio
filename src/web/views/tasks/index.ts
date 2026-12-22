@@ -27,9 +27,9 @@ import { createTaskEditor, type TaskEditorView } from './task-editor.js';
 import { createTaskRow, statusClass, statusLabel, type TaskRowModel, type TaskRowView } from './task-row.js';
 
 export function mountTasksView(ctx: ViewContext): ViewInstance {
-  const root = el('section', { class: 'view view-scroll' });
+  const root = el('section', { class: 'view view-tasks' });
 
-  const listCard = el('div', { class: 'card' });
+  const listCard = el('div', { class: 'card task-card' });
   root.append(listCard);
 
   let draft: TaskDraft | null = null;
@@ -43,9 +43,10 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
   /** 列表签名：没变就完全不碰 DOM。 */
   let listSignature = '';
 
-  /** 新建或重跑后，把任务面板拉回顶部，让刚排到最前的任务立刻可见。 */
+  /** 新建或重跑后，把任务列表拉回顶部，让刚排到最前的任务立刻可见（卡片头不滚动）。 */
   function scrollToTop(): void {
-    root.scrollTop = 0;
+    const list = listCard.querySelector('.task-list');
+    if (list instanceof HTMLElement) list.scrollTop = 0;
   }
 
   const handlers = {
@@ -393,6 +394,10 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
   }
 
   function renderShell(state: AppState): void {
+    // 运行状态变化也会重建卡片（按钮要换成「取消」等）。保留用户当前滚动到的位置，
+    // 不让「某个任务开始运行」把正在看的任务列表突然拉回顶部。
+    const previousList = listCard.querySelector('.task-list');
+    const previousScrollTop = previousList instanceof HTMLElement ? previousList.scrollTop : 0;
     const head = el(
       'div',
       { class: 'card-head' },
@@ -411,6 +416,8 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
     fill(listCard, head, body);
     listSignature = '';
     renderRows(currentTasks());
+    const nextList = listCard.querySelector('.task-list');
+    if (nextList instanceof HTMLElement) nextList.scrollTop = previousScrollTop;
   }
 
   let shellSignature = '';

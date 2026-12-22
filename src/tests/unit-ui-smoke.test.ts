@@ -318,6 +318,16 @@ test('任务视图：挂载并渲染任务行与「新建任务」', () => {
   assert.ok(buttons.some((button) => button.textContent.includes('新建任务')));
   // 配置改成了右侧抽屉：未打开时页面上不应有抽屉
   assert.equal(element.querySelectorAll('[data-drawer="panel"]').length, 0, '默认不显示抽屉');
+  // 新建按钮固定在卡片头，不在会滚动的任务列表里
+  assert.ok(element.classList.contains('view-tasks'), '任务页应使用固定卡片头的布局');
+  assert.equal(element.classList.contains('view-scroll'), false, '任务页不应再整页滚动');
+  const card = element.querySelector('.task-card');
+  const list = card?.querySelector('.task-list');
+  const newTaskButton = buttons.find((button) => button.textContent.includes('新建任务'));
+  assert.ok(card && list && newTaskButton, '应有任务卡片、任务列表和新建按钮');
+  let ancestor = newTaskButton!.parent;
+  while (ancestor && ancestor !== list) ancestor = ancestor.parent;
+  assert.notEqual(ancestor, list, '「新建任务」必须在滚动列表之外');
 });
 
 test('任务视图：点「编辑」从右侧滑出抽屉（不再有页面下方的编辑卡）', async () => {
@@ -355,7 +365,9 @@ test('任务视图：新建任务里填的链接会被保存（回归：识别�
   const view = views.tasks.mountTasksView(ctx as never);
   const element = asElement(view.root);
   view.update((store as unknown as { state: never }).state);
-  element.scrollTop = 500;
+  const listBefore = element.querySelector('.task-list');
+  assert.ok(listBefore, '应有任务列表');
+  listBefore!.scrollTop = 500;
   const editor = openNewTask(element);
 
   const targetInput = editor.querySelector('[data-field="target"]');
@@ -396,7 +408,9 @@ test('任务视图：新建任务里填的链接会被保存（回归：识别�
     /Solana的知乎文集/,
     '新建的任务应出现在列表第一行',
   );
-  assert.equal(element.scrollTop, 0, '新建任务后任务面板应回到顶部');
+  const listAfter = element.querySelector('.task-list');
+  assert.ok(listAfter, '保存后应仍有任务列表');
+  assert.equal(listAfter!.scrollTop, 0, '新建任务后任务列表应回到顶部，卡片头保持可见');
 });
 
 test('任务视图：重跑旧任务也会回到顶部', async () => {
@@ -404,23 +418,54 @@ test('任务视图：重跑旧任务也会回到顶部', async () => {
   const element = asElement(view.root);
   view.update((store as unknown as { state: never }).state);
 
-  element.scrollTop = 500;
+  const list = element.querySelector('.task-list');
+  assert.ok(list, '应有任务列表');
+  list!.scrollTop = 500;
   requested.length = 0;
   const runButton = element.querySelectorAll('button').find((button) => button.textContent === '开始');
   assert.ok(runButton, '任务行应有「开始」按钮');
   runButton!.fire('click');
   await sleep(20);
   assert.ok(requested.some((key) => /\/run$/.test(key)), '应发出运行请求');
-  assert.equal(element.scrollTop, 0, '重新运行后任务面板应回到顶部');
+  assert.equal(list!.scrollTop, 0, '重新运行后任务列表应回到顶部');
 
-  element.scrollTop = 500;
+  list!.scrollTop = 500;
   requested.length = 0;
   const rebuildButton = element.querySelectorAll('button').find((button) => button.textContent === '重新排版');
   assert.ok(rebuildButton, '任务行应有「重新排版」按钮');
   rebuildButton!.fire('click');
   await sleep(20);
   assert.ok(requested.some((key) => /\/rebuild$/.test(key)), '应发出离线重排请求');
-  assert.equal(element.scrollTop, 0, '离线重排后任务面板也应回到顶部');
+  assert.equal(list!.scrollTop, 0, '离线重排后任务列表也应回到顶部');
+});
+
+test('任务视图：运行状态刷新保留列表滚动位置，不把正在看的任务跳走', () => {
+  store.setTasks(taskSnapshot as never);
+  const view = views.tasks.mountTasksView(ctx as never);
+  const element = asElement(view.root);
+  view.update((store as unknown as { state: never }).state);
+
+  const listBefore = element.querySelector('.task-list');
+  assert.ok(listBefore, '应有任务列表');
+  listBefore!.scrollTop = 420;
+
+  // 其他来源触发运行（SSE 状态推送）：卡片头/按钮需要更新，但滚动位置必须保留
+  store.setTasks({
+    tasks: [
+      {
+        config: taskSnapshot.tasks[0]!.config,
+        runtime: { taskId: 'task-1', status: 'running', message: '正在抓取' },
+      },
+    ],
+    activeRun: { taskId: 'task-1', runId: 'r1' },
+  } as never);
+  view.update((store as unknown as { state: never }).state);
+
+  const listAfter = element.querySelector('.task-list');
+  assert.ok(listAfter, '状态刷新后应仍有任务列表');
+  assert.equal(listAfter!.scrollTop, 420, '运行中的状态刷新不应重置列表滚动位置');
+  assert.equal(element.scrollTop, 0, '整页仍不滚动');
+  store.setTasks(taskSnapshot as never);
 });
 
 test('任务视图：识别链接后书名按「昵称的知乎文集」自动填充', async () => {
