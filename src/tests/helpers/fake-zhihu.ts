@@ -32,6 +32,21 @@ export interface FakeZhihuOptions {
    * 旧实现见一页重复就停 → 一个 188 条回答的账号只抓到 95 条。
    */
   repeatedPages?: number[];
+  /** 「赞同」活动流里的混合内容样例（回答 + 文章）。 */
+  liked?: FakeLikedItem[];
+}
+
+export interface FakeLikedItem {
+  id: string;
+  kind: 'answer' | 'article';
+  title: string;
+  question?: string;
+  author: string;
+  authorToken: string;
+  created: number;
+  voteup: number;
+  comments: number;
+  body: string;
 }
 
 export interface FakeZhihuServer {
@@ -53,6 +68,7 @@ export async function startFakeZhihu(options: FakeZhihuOptions = {}): Promise<Fa
   const flakyHtml = new Set(options.flakyHtmlPages ?? []);
   const repeatedJson = new Set(options.repeatedPages ?? []);
   const bodyRepeat = options.bodyRepeat ?? 3;
+  const likedItems = options.liked ?? [];
 
   const items = Array.from({ length: total }, (_, index) => {
     const id = 900000 + index;
@@ -118,6 +134,79 @@ export async function startFakeZhihu(options: FakeZhihuOptions = {}): Promise<Fa
         articles_count: 0,
         pins_count: 0,
         follower_count: 123,
+      });
+      return;
+    }
+
+    // ---------- 赞同过的回答/文章：真实形状是 v3 活动流，混有其他动作、每页少量
+    const likedActivities = /^\/api\/v3\/moments\/[^/]+\/activities$/.exec(path);
+    if (likedActivities) {
+      const perPage = 2;
+      const offset = Number(url.searchParams.get('offset') ?? '0') || 0;
+      const pageNo = Math.max(0, Math.floor(offset / perPage));
+      const activityFor = (item: FakeLikedItem, index: number): Record<string, unknown> => {
+        const author = { name: item.author, url_token: item.authorToken, type: 'people' };
+        if (item.kind === 'answer') {
+          return {
+            id: `act-${pageNo}-${index}-${item.id}`,
+            type: 'feed',
+            verb: 'MEMBER_VOTEUP_ANSWER',
+            created_time: item.created + 60,
+            action_text: '赞同了回答',
+            target: {
+              id: item.id,
+              type: 'answer',
+              url: `https://api.zhihu.com/answers/${item.id}`,
+              voteup_count: item.voteup,
+              comment_count: item.comments,
+              created_time: item.created,
+              updated_time: item.created,
+              question: { id: `q-${item.id}`, title: item.question ?? item.title },
+              author,
+            },
+          };
+        }
+        return {
+          id: `act-${pageNo}-${index}-${item.id}`,
+          type: 'feed',
+          verb: 'MEMBER_VOTEUP_ARTICLE',
+          created_time: item.created + 60,
+          action_text: '赞同了文章',
+          target: {
+            id: item.id,
+            type: 'article',
+            url: `https://zhuanlan.zhihu.com/p/${item.id}`,
+            title: item.title,
+            created: item.created,
+            updated: item.created,
+            voteup_count: item.voteup,
+            comment_count: item.comments,
+            author,
+          },
+        };
+      };
+      const groups: Array<Array<Record<string, unknown>>> = [];
+      for (let i = 0; i < likedItems.length; i += perPage) {
+        groups.push(likedItems.slice(i, i + perPage).map((item, index) => activityFor(item, i + index)));
+      }
+      if (groups.length) {
+        groups[0]!.unshift({
+          id: 'act-other',
+          type: 'feed',
+          verb: 'MEMBER_FOLLOW_QUESTION',
+          action_text: '关注了问题',
+          target: { id: 'q-other', type: 'question', title: '其他动态不应进入合集' },
+        });
+      }
+      const rows = groups[pageNo] ?? [];
+      const isEnd = pageNo >= groups.length - 1;
+      sendJson({
+        data: rows,
+        paging: {
+          is_end: isEnd,
+          need_force_login: false,
+          next: isEnd ? '' : `${serverUrl()}/api/v3/moments/fake-author/activities?offset=${(pageNo + 1) * perPage}&page_num=${pageNo + 1}`,
+        },
       });
       return;
     }
@@ -202,6 +291,21 @@ export async function startFakeZhihu(options: FakeZhihuOptions = {}): Promise<Fa
       }
       const id = detail[2] as string;
       const item = items.find((row) => row.id === id);
+      const likedRow = options.liked?.find((row) => row.id === id);
+      if (likedRow) {
+        sendJson({
+          id,
+          title: likedRow.title,
+          question: { id: `q-${likedRow.id}`, title: likedRow.question ?? likedRow.title },
+          content: `<p>${likedRow.body}</p>`,
+          voteup_count: likedRow.voteup,
+          comment_count: likedRow.comments,
+          created_time: likedRow.created,
+          updated_time: likedRow.created,
+          author: { name: likedRow.author, url_token: likedRow.authorToken },
+        });
+        return;
+      }
       sendJson({
         id,
         title: item?.title ?? '',

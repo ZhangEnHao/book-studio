@@ -12,6 +12,7 @@ import time
 import urllib.parse
 
 import config
+from liked import normalize_liked_activity
 from session import AuthError, CrawlerError, ZhihuSession
 
 logger = logging.getLogger(__name__)
@@ -462,6 +463,72 @@ class ZhihuCrawler:
         finally:
             page.close()
 
+    # ------------------------------------------------------------ 赞同列表
+    def iter_liked(self, profile, max_pages=None):
+        """逐条产出该用户赞同过的回答/文章（混合活动流）。
+
+        真实入口（2026-12-22 实测）：
+        /api/v3/moments/<token>/activities?limit=10&offset=0&desktop=true&ws_qiangzhisafe=0
+
+        页面「赞同」标签实测为 404，活动流是实际承载入口；每页约 7 条并混有
+        发布/关注/赞同想法等动作。只产出 MEMBER_VOTEUP_ANSWER /
+        MEMBER_VOTEUP_ARTICLE，其他动作跳过并记数；按原内容 id 去重。
+        session.api 自身已按节奏器等待，这里不另加固定 sleep。
+        """
+        token = profile["token"]
+        limit = int(max_pages) if max_pages else 10 ** 6
+        path = (
+            "/api/v3/moments/%s/activities?limit=10&offset=0&desktop=true&ws_qiangzhisafe=0"
+            % token
+        )
+        seen_ids = set()
+        visited = set()
+        pages = 0
+        skipped = 0
+        while path:
+            if path in visited:
+                logger.info("赞同活动流：下一页地址重复，停止翻页（已取 %s 条）", len(seen_ids))
+                break
+            if pages >= limit:
+                logger.info("赞同活动流：达到页数上限（已取 %s 条）", len(seen_ids))
+                break
+            data = self.session.api(path)
+            if not isinstance(data, dict):
+                raise CrawlerError("赞同活动流返回的不是对象")
+            if isinstance(data.get("error"), dict):
+                raise CrawlerError("赞同活动流返回错误：%s" % (data.get("error") or {}).get("message"))
+            paging = data.get("paging") or {}
+            if paging.get("need_force_login"):
+                raise AuthError("赞同活动流要求重新登录：请确认浏览器里的知乎登录态仍然有效")
+            visited.add(path)
+            pages += 1
+            rows = data.get("data") or []
+            fresh = 0
+            other_here = 0
+            for raw in rows:
+                item = normalize_liked_activity(raw)
+                if item is None:
+                    skipped += 1
+                    other_here += 1
+                    continue
+                item_id = str(item.get("id") or "")
+                if not item_id or item_id in seen_ids:
+                    continue
+                seen_ids.add(item_id)
+                fresh += 1
+                yield item
+            logger.info(
+                "赞同活动流第 %s 页：新增 %s 条（跳过其他动态 %s，累计 %s）",
+                pages, fresh, other_here, len(seen_ids),
+            )
+            if paging.get("is_end"):
+                break
+            next_url = _as_https(paging.get("next"))
+            if not next_url:
+                break
+            path = next_url
+        logger.info("赞同活动流结束：共取到 %s 条（跳过其他动态 %s 条）", len(seen_ids), skipped)
+
     # ------------------------------------------------------------ 标准化
     def _normalize(self, kind, row):
         row = row or {}
@@ -481,6 +548,7 @@ class ZhihuCrawler:
                 "comment_count": row.get("comment_count") or 0,
                 "content_html": row.get("content") or "",
                 "author": (row.get("author") or {}).get("name") or "",
+                "author_token": (row.get("author") or {}).get("url_token") or "",
             }
         elif kind == KIND_ARTICLE:
             item = {
@@ -496,6 +564,7 @@ class ZhihuCrawler:
                 "comment_count": row.get("comment_count") or 0,
                 "content_html": row.get("content") or "",
                 "author": (row.get("author") or {}).get("name") or "",
+                "author_token": (row.get("author") or {}).get("url_token") or "",
             }
         else:
             item = {
@@ -656,6 +725,8 @@ class ZhihuCrawler:
             merged["title"] = entity["title"].strip() or merged["title"]
         if entity.get("author"):
             merged["author"] = entity["author"]
+        if entity.get("authorToken") or entity.get("author_token"):
+            merged["author_token"] = entity.get("authorToken") or entity.get("author_token")
         return merged
 
     # ------------------------------------------------------------ 杂项

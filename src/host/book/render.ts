@@ -112,6 +112,7 @@ export function articleMarkdown(
   const kindLabel = KIND_LABEL[item.kind] ?? '内容';
   const metaBits = [
     kindLabel,
+    ...(item.source === 'liked' ? [`原作者 ${item.author || '未知'}`] : []),
     timeString(item.createdAt),
     `赞同 ${Number(item.voteup ?? 0)}`,
     `评论 ${Number(item.commentCount ?? 0)}`,

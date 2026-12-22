@@ -453,6 +453,57 @@ test('任务视图：识别链接后书名按「昵称的知乎文集」自动�
   store.setTasks(taskSnapshot as never);
 });
 
+test('任务视图：可选「赞同」，识别后自动填赞同合集，保存为 liked 来源', async () => {
+  store.setTasks(taskSnapshot as never);
+  const view = views.tasks.mountTasksView(ctx as never);
+  const element = asElement(view.root);
+  view.update((store as unknown as { state: never }).state);
+  const drawer = openNewTask(element);
+
+  const typeSelect = drawer.querySelector('[data-field="contentType"]') as StubElement & { value?: string };
+  assert.ok(typeSelect, '应有内容类型下拉框');
+  const typeOptions = typeSelect.querySelectorAll('option');
+  assert.ok(
+    typeOptions.some((option) => option.getAttribute('value') === 'liked' && /赞同/.test(option.textContent)),
+    '内容类型里应出现「赞同」选项',
+  );
+  const hints = drawer.querySelectorAll('.hint').map((node) => node.textContent).join('\n');
+  assert.ok(!/暂未支持：[^\n]*赞同/.test(hints), '赞同不应再列为暂未支持');
+
+  typeSelect.value = 'liked';
+  typeSelect.fire('change');
+  const afterType = drawer.querySelectorAll('.hint').map((node) => node.textContent).join('\n');
+  assert.match(afterType, /书名后缀：赞同合集/, '切换后提示应显示赞同合集');
+
+  const targetInput = drawer.querySelector('[data-field="target"]');
+  assert.ok(targetInput);
+  (targetInput as unknown as { value: string }).value = 'Solana';
+  targetInput.fire('input');
+  const recognizeButton = drawer
+    .querySelectorAll('button')
+    .find((button) => button.textContent === '识别链接');
+  assert.ok(recognizeButton);
+  recognizeButton.fire('click');
+  await sleep(40);
+
+  const nameInput = drawer.querySelector('[data-field="name"]');
+  assert.equal(nameInput?.getAttribute('value'), 'Solana的知乎赞同合集', '书名默认由内容来源决定');
+
+  posted.length = 0;
+  const saveButton = drawer.querySelectorAll('button').find((button) => button.textContent === '保存');
+  assert.ok(saveButton);
+  saveButton.fire('click');
+  await sleep(80);
+  const saved = posted.filter((entry) => entry.key === 'POST /api/tasks').pop();
+  assert.ok(saved, '应保存任务');
+  const payload = saved.body as { source?: string; kinds?: string[]; name?: string };
+  assert.equal(payload.source, 'liked');
+  assert.deepEqual(payload.kinds, ['answer', 'article']);
+  assert.equal(payload.name, 'Solana的知乎赞同合集');
+
+  store.setTasks(taskSnapshot as never);
+});
+
 test('任务视图：已保存的任务识别后，列表标题跟着更新（不再一直「未命名」）', async () => {
   // 用一份「名字为空」的已保存任务，复现用户看到的现象：列表叫「未命名」、抽屉里却已识别到作者
   store.setTasks({

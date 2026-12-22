@@ -1,8 +1,8 @@
 {
   "id": "zhihu-spyder",
   "name": "知乎文集抓取",
-  "version": "1.1.0",
-  "description": "把一位知乎作者的回答和专栏文章整理成书。登录一次就会记住，之后不用再管。",
+  "version": "1.2.0",
+  "description": "把一位知乎作者的回答、专栏文章，以及该用户赞同过的内容整理成书。登录一次就会记住，之后不用再管。",
   "protocol": 1,
   "runtime": {
     "command": ["{python}", "-u", "engine.py"],
@@ -11,7 +11,7 @@
     "startupTimeoutMs": 25000
   },
   "capabilities": {
-    "sources": ["author_answers", "author_articles"],
+    "sources": ["author_answers", "author_articles", "author_liked"],
     "features": ["browser_login", "auth_status", "profile", "search", "comments", "images", "incremental", "selftest", "cover"],
     "imageModes": ["hd", "original", "none"]
   },

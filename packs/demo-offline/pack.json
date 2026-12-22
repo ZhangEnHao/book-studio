@@ -11,7 +11,7 @@
     "startupTimeoutMs": 12000
   },
   "capabilities": {
-    "sources": ["author_answers", "author_articles"],
+    "sources": ["author_answers", "author_articles", "author_liked"],
     "features": ["auth_status", "profile", "comments", "images", "incremental", "selftest"],
     "imageModes": ["hd", "original", "none"]
   }

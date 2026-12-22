@@ -6,7 +6,7 @@
  * 结构性变更（增删排序规则）才重建那一小块，其余只更新值。
  */
 import type { SortField, TaskConfig } from '../../../shared/contracts.js';
-import { CONTENT_TYPES, PENDING_CONTENT_TYPES, contentTypeId, contentTypeKinds, contentTypeSuffix, defaultBookTitle } from '../../../shared/naming.js';
+import { CONTENT_TYPES, PENDING_CONTENT_TYPES, contentTypeId, contentTypeSuffix, defaultBookTitle } from '../../../shared/naming.js';
 import { checkboxField, selectField, textField, type FieldHandle } from '../../components/field.js';
 import { createButton } from '../../components/button.js';
 import { el, fill } from '../../dom.js';
@@ -67,7 +67,7 @@ export function createTaskEditor(draft: TaskDraft, handlers: TaskEditorHandlers)
     textField({
       label: '书名',
       value: draft.config.name,
-      placeholder: defaultBookTitle(draft.profile?.screenName ?? '昵称', draft.config.kinds),
+      placeholder: defaultBookTitle(draft.profile?.screenName ?? '昵称', draft.config.kinds, draft.config.source),
       field: 'name',
       onChange: (value) => {
         draft.setName(value);
@@ -75,7 +75,7 @@ export function createTaskEditor(draft: TaskDraft, handlers: TaskEditorHandlers)
       },
     }),
   );
-  nameField.root.append(el('span', { class: 'hint' }, `识别到昵称后自动填「${defaultBookTitle('昵称', draft.config.kinds)}」，手改后不再覆盖`));
+  nameField.root.append(el('span', { class: 'hint' }, `识别到昵称后自动填「${defaultBookTitle('昵称', draft.config.kinds, draft.config.source)}」，手改后不再覆盖`));
 
   const authorField = track(
     textField({
@@ -97,22 +97,21 @@ export function createTaskEditor(draft: TaskDraft, handlers: TaskEditorHandlers)
       {
         label: '内容类型（对齐知乎助手任务类型）',
         field: 'contentType',
-        selected: contentTypeId(draft.config.kinds),
+        selected: contentTypeId(draft.config.kinds, draft.config.source),
         onChange: (value) => {
-          draft.setKinds(contentTypeKinds(value) as TaskConfig['kinds']);
+          draft.setContentType(value);
           sync();
           handlers.onChange();
         },
       },
     ),
   );
-  typeField.root.append(
-    el(
-      'span',
-      { class: 'hint' },
-      `书名后缀：${contentTypeSuffix(draft.config.kinds)}；暂未支持：${PENDING_CONTENT_TYPES.map((item) => item.label).join('、')}`,
-    ),
-  );
+  const typeHint = el('span', { class: 'hint' });
+  typeField.root.append(typeHint);
+  function syncTypeHint(): void {
+    typeHint.textContent = `书名后缀：${contentTypeSuffix(draft.config.kinds, draft.config.source)}；暂未支持：${PENDING_CONTENT_TYPES.map((item) => item.label).join('、')}`;
+  }
+  syncTypeHint();
 
   const imageField = track(
     selectField(
@@ -295,9 +294,10 @@ export function createTaskEditor(draft: TaskDraft, handlers: TaskEditorHandlers)
     targetField.setValue(draft.config.target);
     nameField.setValue(draft.config.name);
     authorField.setValue(draft.config.authorName);
-    typeField.setValue(contentTypeId(draft.config.kinds));
+    typeField.setValue(contentTypeId(draft.config.kinds, draft.config.source));
     imageField.setValue(draft.config.imageMode);
-    nameField.input.setAttribute('placeholder', defaultBookTitle(draft.profile?.screenName ?? '昵称', draft.config.kinds));
+    nameField.input.setAttribute('placeholder', defaultBookTitle(draft.profile?.screenName ?? '昵称', draft.config.kinds, draft.config.source));
+    syncTypeHint();
     // 注意：**不要**在这里遍历 fields 再按 input.value 回写一遍。
     // checkbox 的 value 恒为 "on"（真值），那样回写会把「抓取与产出」的所有开关全部勾上。
   }

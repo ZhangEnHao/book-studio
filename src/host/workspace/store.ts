@@ -22,6 +22,7 @@ import fsp from 'node:fs/promises';
 import type {
   AuthorProfile,
   CommentNode,
+  ContentSource,
   DataItemRow,
   DataOverview,
   ItemKind,
@@ -37,6 +38,8 @@ export interface SourceState {
   target: string;
   token: string;
   profile: AuthorProfile;
+  /** 文集来源；旧 source.json 没有该字段，按 authored 处理。 */
+  source?: ContentSource;
   createdAt: number;
   updatedAt: number;
   lastListAt?: number;
@@ -56,8 +59,10 @@ export const AVATAR_FILE = 'avatar.jpg';
 /** 封面图文件名（`_assets/cover.jpg`）——48:69、1200×1725，EPUB 的封面就是它。 */
 export const COVER_FILE = 'cover.jpg';
 
-export function bookRootFor(outputDir: string, screenName: string): string {
-  return path.join(outputDir, sanitizeComponent(screenName || '未命名', 60));
+export function bookRootFor(outputDir: string, screenName: string, source: ContentSource = 'authored'): string {
+  const base = sanitizeComponent(screenName || '未命名', 60);
+  // 同一作者的原创文集与赞同合集是两本书，各有各的清单/正文缓存/元数据。
+  return path.join(outputDir, source === 'liked' ? `${base}的赞同` : base);
 }
 
 export class WorkspaceStore {
@@ -385,6 +390,8 @@ export interface FindWorkspaceOptions {
    * 「打开目录」不需要——那会把别人的书打开，看着像 bug。
    */
   fallbackSingle?: boolean;
+  /** 只找该来源的文集：默认 authored；赞同任务不能误用原创文集。 */
+  source?: ContentSource;
 }
 
 /**
@@ -399,6 +406,7 @@ export async function findWorkspaceByTarget(
   options: FindWorkspaceOptions = {},
 ): Promise<WorkspaceStore | null> {
   const key = normalizeTargetKey(target);
+  const wantedSource: ContentSource = options.source === 'liked' ? 'liked' : 'authored';
   const matches: WorkspaceStore[] = [];
   const candidates: WorkspaceStore[] = [];
   let entries: string[] = [];
@@ -418,6 +426,8 @@ export async function findWorkspaceByTarget(
     const store = new WorkspaceStore(root);
     const source = await store.readSource();
     if (!source) continue;
+    // 旧 source.json 没有 source 字段：一律视为作者原创。
+    if ((source.source === 'liked' ? 'liked' : 'authored') !== wantedSource) continue;
     candidates.push(store);
     const keys = [
       normalizeTargetKey(source.target ?? ''),

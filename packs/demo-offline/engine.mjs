@@ -196,6 +196,61 @@ const ITEMS = [
     body: '一年里最重要的一件事：**把注意力从「读什么」换到「做什么」**。',
     comments: [],
   },
+  // 以下四条只出现在「赞同」清单里：模拟别人写的回答/文章被目标用户赞同。
+  {
+    id: '9501',
+    kind: 'answer',
+    liked: true,
+    author: '陈工',
+    authorToken: 'chen-gong',
+    title: '为什么不要用加班证明自己',
+    question: '为什么不要用加班证明自己？',
+    createdAt: Date.UTC(2024, 3, 10, 2, 0),
+    voteup: 321,
+    commentCount: 12,
+    body: '加班只能证明你花了时间，不能证明问题被解决了。\n\n- 把产出写清楚\n- 把边界说清楚\n- 把复盘留下来',
+    comments: [],
+  },
+  {
+    id: '9502',
+    kind: 'article',
+    liked: true,
+    author: '林溪',
+    authorToken: 'lin-xi',
+    title: '一封写给未来自己的信',
+    createdAt: Date.UTC(2023, 8, 1, 6, 30),
+    voteup: 98,
+    commentCount: 4,
+    body: '亲爱的未来的我：\n\n愿你仍然保有好奇心，也仍然愿意为一个想法多走两步。',
+    comments: [],
+  },
+  {
+    id: '9503',
+    kind: 'answer',
+    liked: true,
+    author: '周教授',
+    authorToken: 'zhou-prof',
+    title: '怎样判断一份工作值不值得留下',
+    question: '怎样判断一份工作值不值得留下？',
+    createdAt: Date.UTC(2022, 10, 15, 3, 10),
+    voteup: 876,
+    commentCount: 36,
+    body: '看三件事：**成长速度、可迁移能力、合作的人**。薪水重要，但它只是其中一项。',
+    comments: [],
+  },
+  {
+    id: '9504',
+    kind: 'article',
+    liked: true,
+    author: '顾南',
+    authorToken: 'gu-nan',
+    title: '读完《人类简史》之后的三点思考',
+    createdAt: Date.UTC(2024, 6, 20, 8, 0),
+    voteup: 156,
+    commentCount: 9,
+    body: '真正改变我的不是那些结论，而是三个提问方式：\n\n1. 这个故事是谁讲的？\n2. 它忽略了谁？\n3. 我今天能验证哪一条？',
+    comments: [],
+  },
 ];
 
 function writePortFile(port) {
@@ -222,7 +277,7 @@ async function handle(socket, request) {
           t: 'result',
           data: {
             engine: { id: 'demo-offline', version: '1.0.0', protocol: 1 },
-            capabilities: { sources: ['author_answers', 'author_articles'], features: ['auth_status', 'profile', 'comments'] },
+            capabilities: { sources: ['author_answers', 'author_articles', 'author_liked'], features: ['auth_status', 'profile', 'comments'] },
             runtime: { node: process.version, demo: true },
           },
         });
@@ -240,8 +295,8 @@ async function handle(socket, request) {
         return;
       case 'source.list': {
         const kind = String(args.kind ?? 'answer');
-        const rows = ITEMS.filter((item) => item.kind === kind);
-        log('info', `${kind} 列表：${rows.length} 条`);
+        const rows = kind === 'liked' ? ITEMS.filter((item) => item.liked) : ITEMS.filter((item) => !item.liked && item.kind === kind);
+        log('info', `${kind === 'liked' ? '赞同' : kind} 列表：${rows.length} 条`);
         rows.forEach((item, index) => {
           send(socket, {
             id,
@@ -255,6 +310,8 @@ async function handle(socket, request) {
               voteup: item.voteup,
               commentCount: item.commentCount,
               question: item.question ?? '',
+              author: item.author ?? PROFILE.screenName,
+              authorToken: item.authorToken ?? PROFILE.token,
             },
           });
           progress(`list.${kind}`, index + 1, rows.length, '列出条目');
@@ -287,8 +344,8 @@ async function handle(socket, request) {
               title: item.title,
               question: item.question ?? '',
               url: `https://www.zhihu.com/question/10000/answer/${item.id}`,
-              author: PROFILE.screenName,
-              authorToken: PROFILE.token,
+              author: item.author ?? PROFILE.screenName,
+              authorToken: item.authorToken ?? PROFILE.token,
               createdAt: item.createdAt,
               voteup: item.voteup,
               commentCount: item.commentCount,

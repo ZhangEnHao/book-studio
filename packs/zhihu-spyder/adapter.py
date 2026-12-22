@@ -49,6 +49,7 @@ except Exception:  # noqa: BLE001
     http_driver_module = None
 
 KIND_MAP = {"answer": KIND_ANSWER, "article": KIND_ARTICLE, "answers": KIND_ANSWER, "articles": KIND_ARTICLE}
+KIND_LIST_LIKED = "liked"
 
 
 class CoverUnsupported(RuntimeError):
@@ -89,7 +90,7 @@ def profile_to_contract(profile):
 
 
 def ref_to_contract(item):
-    return {
+    contract = {
         "id": str(item.get("id", "")),
         "kind": item.get("type", KIND_ANSWER),
         "url": item.get("url", ""),
@@ -99,6 +100,13 @@ def ref_to_contract(item):
         "commentCount": int(item.get("comment_count") or 0),
         "question": item.get("question", ""),
     }
+    author = item.get("author") or ""
+    author_token = item.get("author_token") or item.get("authorToken") or ""
+    if author:
+        contract["author"] = author
+    if author_token:
+        contract["authorToken"] = author_token
+    return contract
 
 
 def comment_to_contract(comment):
@@ -240,7 +248,7 @@ class Adapter:
             features.append("cover")
 
         return {
-            "engine": {"id": "zhihu-spyder", "version": "1.0.0", "protocol": 1},
+            "engine": {"id": "zhihu-spyder", "version": "1.2.0", "protocol": 1},
             "runtime": {
                 "python": sys.version.split()[0],
                 "platform": platform.platform(),
@@ -250,7 +258,7 @@ class Adapter:
                 "markdown": _module_version("markdown"),
             },
             "capabilities": {
-                "sources": ["author_answers", "author_articles"],
+                "sources": ["author_answers", "author_articles", "author_liked"],
                 "features": features,
             },
         }
@@ -355,13 +363,15 @@ class Adapter:
         return {"profile": profile_to_contract(profile)}
 
     def source_list(self, args):
-        kind = KIND_MAP.get(str(args.get("kind") or "answer"))
-        if not kind:
+        raw_kind = str(args.get("kind") or "answer")
+        liked = raw_kind == KIND_LIST_LIKED
+        kind = None if liked else KIND_MAP.get(raw_kind)
+        if not liked and not kind:
             raise ValueError("未知内容类型：%s" % args.get("kind"))
         target = str(args.get("target") or "").strip()
         max_pages = args.get("maxPages")
         mode = self._want_mode(args)
-        label = "回答" if kind == KIND_ANSWER else "文章"
+        label = "赞同" if liked else ("回答" if kind == KIND_ANSWER else "文章")
         # 增量续爬：宿主把已经归档过的 id 传下来，翻到整页都是旧内容就停
         known_ids = {str(value) for value in (args.get("knownIds") or []) if str(value).strip()}
         stop_on_known = bool(args.get("stopOnKnownPage")) and bool(known_ids)
@@ -383,8 +393,23 @@ class Adapter:
                     count += 1
                     self.sink.item(item)
 
-                self.sink.log("开始翻 %s 列表（HTTP 模式，游标分页）…" % label, scope="list")
+                self.sink.log(
+                    "开始翻 %s 列表（HTTP 模式，%s）…" % (label, "活动流分页" if liked else "游标分页"),
+                    scope="list",
+                )
                 try:
+                    if liked:
+                        collected = driver.liked_items(
+                            token,
+                            max_pages=max_pages,
+                            seen=set(known_ids) if stop_on_known else set(),
+                            on_item=emit,
+                        )
+                        self.sink.log(
+                            "赞同列表完成：取到 %s 条（HTTP 模式）" % len(collected),
+                            scope="list",
+                        )
+                        return {"count": len(collected), "totals": len(collected), "mode": "http"}
                     collected = driver.list_items(
                         token, kind, max_pages=max_pages, seen=set(known_ids) if stop_on_known else set(), on_item=emit
                     )
@@ -429,12 +454,16 @@ class Adapter:
         stale_streak = 0
         stop_reason = ""
         self.sink.log("开始翻 %s 列表…" % label, scope="list")
-        for item in crawler.iter_items(
-            profile,
-            kinds=(kind,),
-            max_pages=int(max_pages) if max_pages else None,
-            verify_counts=True,
-        ):
+        if liked:
+            listed = crawler.iter_liked(profile, max_pages=int(max_pages) if max_pages else None)
+        else:
+            listed = crawler.iter_items(
+                profile,
+                kinds=(kind,),
+                max_pages=int(max_pages) if max_pages else None,
+                verify_counts=True,
+            )
+        for item in listed:
             count += 1
             item_id = str(item.get("id") or "")
             is_known = bool(stop_on_known and item_id and item_id in known_ids)
@@ -445,18 +474,29 @@ class Adapter:
                 fresh_count += 1
                 self.sink.item(ref_to_contract(item))
             if count % 20 == 0:
-                self.sink.progress("list.%s" % kind, count, 0, "已列出 %d 条（新增 %d）" % (count, fresh_count))
+                self.sink.progress(
+                    "list.%s" % (KIND_LIST_LIKED if liked else kind),
+                    count,
+                    0,
+                    "已列出 %d 条（新增 %d）" % (count, fresh_count),
+                )
             # 浏览器模式是按页顺序下来的：连续一整页（20 条）都没新内容，说明已经翻到旧区
             if stop_on_known and stale_streak >= 20:
                 stop_reason = "连续 %d 条都是已归档内容，停止翻页（本次新增 %d 条）" % (stale_streak, fresh_count)
                 break
-        totals = int(profile.get("answers_count" if kind == KIND_ANSWER else "articles_count") or 0)
+        totals = count if liked else int(profile.get("answers_count" if kind == KIND_ANSWER else "articles_count") or 0)
         if stop_reason:
             self.sink.log("%s 列表：%s" % (label, stop_reason), scope="list")
-        self.sink.log(
-            "%s 列表完成：取到 %d 条、其中新增 %d 条（主页显示 %d 条）" % (label, count, fresh_count, totals),
-            scope="list",
-        )
+        if liked:
+            self.sink.log(
+                "%s 列表完成：取到 %d 条、其中新增 %d 条（浏览器模式）" % (label, count, fresh_count),
+                scope="list",
+            )
+        else:
+            self.sink.log(
+                "%s 列表完成：取到 %d 条、其中新增 %d 条（主页显示 %d 条）" % (label, count, fresh_count, totals),
+                scope="list",
+            )
         return {"count": fresh_count, "totals": totals, "mode": "browser"}
 
     @staticmethod
@@ -532,6 +572,7 @@ class Adapter:
                 "question": filled.get("question") or question or "",
                 "url": url,
                 "author": filled.get("author") or "",
+                "authorToken": filled.get("author_token") or "",
                 "createdAt": to_ms(filled.get("created_at")),
                 "updatedAt": to_ms(filled.get("updated_at")),
                 "voteup": int(filled.get("voteup") or 0),

@@ -50,10 +50,32 @@ test('内容类型：与 zhihuhelp 任务类型一一对应', () => {
     '回答/用户的所有回答',
     '文章/用户发布的所有文章',
     '文集/混合类型（回答 + 文章）',
+    '赞同/用户赞同过的回答 / 文章',
   ]);
   // 引擎暂未支持的类型只登记、不出现在可选列表里
   assert.ok(PENDING_CONTENT_TYPES.some((item) => item.taskType === '用户发布的所有想法'));
   assert.ok(!CONTENT_TYPES.some((option) => option.label === '想法'));
+});
+
+test('赞同：独立内容类型，实际条目仍是回答与文章，默认书名为赞同合集', () => {
+  const liked = CONTENT_TYPES.find((option) => option.id === 'liked');
+  assert.ok(liked, '赞同应当成为可选内容类型');
+  assert.equal(liked?.label, '赞同');
+  assert.equal(liked?.taskType, '用户赞同过的回答 / 文章');
+  assert.equal(liked?.source, 'liked');
+  assert.deepEqual(liked?.kinds, ['answer', 'article']);
+  assert.ok(!PENDING_CONTENT_TYPES.some((item) => item.label === '赞同'), '赞同不再属于暂未支持');
+
+  // 同样是 answer+article，来源不同内容类型就不同
+  assert.equal(contentTypeId(['answer', 'article'], 'liked'), 'liked');
+  assert.equal(contentTypeId(['answer', 'article'], 'authored'), 'mix');
+  assert.equal(contentTypeId(['answer', 'article']), 'mix');
+  assert.deepEqual(contentTypeKinds('liked'), ['answer', 'article']);
+  assert.equal(contentTypeLabel(['answer', 'article'], 'liked'), '赞同');
+  assert.equal(contentTypeSuffix(['answer', 'article'], 'liked'), '赞同合集');
+  assert.equal(defaultBookTitle('Solana', ['answer', 'article'], 'liked'), 'Solana的知乎赞同合集');
+  // 没有来源参数时沿用旧口径，不影响老任务
+  assert.equal(defaultBookTitle('Solana', ['answer', 'article']), 'Solana的知乎文集');
 });
 
 test('内容类型：kinds 与选项互转（含未知值归一化）', () => {

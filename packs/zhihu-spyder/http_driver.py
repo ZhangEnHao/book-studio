@@ -15,6 +15,7 @@
 import json
 import os
 import re
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -22,6 +23,12 @@ import urllib.request
 
 from pagination import PageOutcome, PaginationPolicy, as_https
 from pacer import Pacer
+
+try:
+    from liked import normalize_liked_activity
+except ImportError:  # 直接以包根目录运行时，纯归一化模块位于 vendor/
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor"))
+    from liked import normalize_liked_activity
 
 ZHIHU_HOME = (os.environ.get("ZHIHU_STUDIO_BASE_URL") or "https://www.zhihu.com").rstrip("/")
 UA = (
@@ -38,6 +45,22 @@ KIND_LIST_PAGE = {"answer": "answers", "article": "posts", "pin": "pins"}
 # offset=40 回吐 36 条（其中 19 条是前页出现过的），第 5 页整页重复，
 # 而第 6 页之后还有 93 条没拿到。见一页重复就停 = 丢内容。
 REPEAT_PAGE_LIMIT = 6
+
+
+def _liked_item_to_contract(item):
+    """liked.normalize_liked_activity 的结果 → 宿主 camelCase 契约（HTTP 驱动直出）。"""
+    return {
+        "id": str(item.get("id") or ""),
+        "kind": item.get("type", "answer"),
+        "url": item.get("url", ""),
+        "title": item.get("title", ""),
+        "question": item.get("question", ""),
+        "createdAt": int(item.get("created_at") or 0),
+        "voteup": int(item.get("voteup") or 0),
+        "commentCount": int(item.get("comment_count") or 0),
+        "author": item.get("author", ""),
+        "authorToken": item.get("author_token", ""),
+    }
 
 
 class SignatureRequired(Exception):
@@ -334,6 +357,121 @@ class HttpDriver:
         }
 
     # ------------------------------------------------------------ 列表
+    def liked_items(self, token, max_pages=None, page_size=10, seen=None, on_item=None):
+        """该用户赞同过的回答/文章（混合活动流，按赞同动作时间倒序）。
+
+        真实入口（2026-12-22 实测）：/api/v3/moments/<token>/activities。
+        每页只有约 7 条且混着发布/关注/赞同想法等动作；只保留
+        MEMBER_VOTEUP_ANSWER / MEMBER_VOTEUP_ARTICLE，并记下跳过数量。
+
+        seen：已知内容 id 集合（增量续爬）。整页相关动作都是旧内容时停止翻页；
+        页里只有关注/发布等无关动态不算「到底」，继续往后翻。
+        """
+        label = "http.liked"
+        seen = seen if seen is not None else set()
+        incremental = bool(seen)
+        page_limit = int(max_pages) if max_pages else 0
+        first_url = (
+            "%s/api/v3/moments/%s/activities?limit=%s&offset=0&desktop=true&ws_qiangzhisafe=0"
+            % (ZHIHU_HOME, urllib.parse.quote(str(token)), int(page_size or 10))
+        )
+        collected = []
+        by_kind = {"answer": 0, "article": 0}
+        skipped_other = 0
+        pages = 0
+        failures = 0
+        url = first_url
+        visited = set()
+
+        while url:
+            if page_limit and pages >= page_limit:
+                self._log("赞同列表：%s" % ("达到页数上限（已抓 %s 条）" % len(collected)), level="info")
+                break
+            if url in visited:
+                self._log("赞同列表：下一页地址重复，停止翻页（已抓 %s 条）" % len(collected), level="info")
+                break
+            try:
+                data = self._get_json(url)
+                if not isinstance(data, dict):
+                    raise HttpDriverError("赞同活动流返回的不是对象")
+                if isinstance(data.get("error"), dict):
+                    raise HttpDriverError("赞同活动流返回错误：%s" % (data.get("error") or {}).get("message"))
+                paging = data.get("paging") or {}
+                if paging.get("need_force_login"):
+                    raise SignatureRequired("赞同活动流要求重新登录")
+            except Exception as error:  # noqa: BLE001
+                if getattr(error, "fatal", False):
+                    raise
+                failures += 1
+                if failures >= self.retries:
+                    self._log(
+                        "赞同列表：连续 %s 页失败，停止翻页（已抓 %s 条）：%s" % (failures, len(collected), error),
+                        level="warn",
+                    )
+                    break
+                wait = self.pacer.current_seconds() * (1 + failures) + 0.4 * failures
+                self._log("赞同列表第 %s 页失败（第 %s 次），%.1fs 后重试：%s" % (pages + 1, failures, wait, error), level="warn")
+                time.sleep(wait)  # pacing-ok: 失败重试退避（取自节奏器）
+                continue
+            failures = 0
+            pages += 1
+            visited.add(url)
+            rows = data.get("data") or []
+            fresh_here = 0
+            relevant_here = 0
+            other_here = 0
+            page_counts = {"answer": 0, "article": 0}
+            for raw in rows:
+                item = normalize_liked_activity(raw)
+                if item is None:
+                    skipped_other += 1
+                    other_here += 1
+                    continue
+                relevant_here += 1
+                item_id = str(item.get("id") or "")
+                if not item_id or item_id in seen:
+                    continue
+                seen.add(item_id)
+                kind = item["type"]
+                by_kind[kind] = by_kind.get(kind, 0) + 1
+                page_counts[kind] = page_counts.get(kind, 0) + 1
+                contract = _liked_item_to_contract(item)
+                collected.append(contract)
+                fresh_here += 1
+                if on_item:
+                    on_item(contract)
+            self._log(
+                "赞同列表：第 %s 页新增 %s 条（赞同回答 %s / 赞同文章 %s；跳过其他动态 %s；累计 %s）"
+                % (pages, fresh_here, page_counts["answer"], page_counts["article"], other_here, len(collected))
+            )
+            self._progress(label, len(collected), 0, "已翻 %s 页 / 已抓 %s 条" % (pages, len(collected)))
+            if incremental and relevant_here > 0 and fresh_here == 0:
+                self._log(
+                    "赞同列表：本页 %s 条赞同内容都已归档，停止继续翻页（本次新增 %s 条）"
+                    % (relevant_here, len(collected)),
+                    level="info",
+                )
+                break
+            if paging.get("is_end"):
+                break
+            next_url = as_https(paging.get("next"))
+            if not next_url:
+                break
+            if next_url in visited:
+                self._log("赞同列表：下一页地址重复，停止翻页（已抓 %s 条）" % len(collected), level="info")
+                break
+            url = next_url
+            gap = self.pacer.current_seconds()
+            time.sleep(gap)  # pacing-ok: 赞同活动流翻页间隔（取自节奏器）
+            self._report_stats("page-gap:liked", time.monotonic(), gap, 0, 0)
+
+        self._log(
+            "赞同列表完成：共 %s 条（赞同回答 %s / 赞同文章 %s；跳过其他动态 %s 条）"
+            % (len(collected), by_kind["answer"], by_kind["article"], skipped_other),
+            level="info",
+        )
+        return collected
+
     def list_items(self, token, kind, max_pages=None, page_size=20, seen=None, on_item=None):
         """
         抓一条列表（回答/文章/想法）。
@@ -576,13 +714,21 @@ class HttpDriver:
 
     def _detail_payload(self, kind, item_id, url, data, route):
         body_md = _html_to_markdown(data.get("content") or "")
+        author = data.get("author") if isinstance(data.get("author"), dict) else {}
+        question = data.get("question") if isinstance(data.get("question"), dict) else {}
+        question_title = (question.get("title") or "").strip()
+        title = (data.get("title") or "").strip()
+        if kind == "answer" and question_title:
+            # 回答的标题就是所属问题；详情接口的 title 字段有时是空或旧值。
+            title = question_title
         return {
             "id": str(item_id),
             "kind": kind,
-            "title": (data.get("title") or "").strip(),
-            "question": (data.get("question") or {}).get("title", "") if isinstance(data.get("question"), dict) else "",
+            "title": title,
+            "question": question_title,
             "url": url,
-            "author": ((data.get("author") or {}).get("name") or "") if isinstance(data.get("author"), dict) else "",
+            "author": (author.get("name") or "").strip(),
+            "authorToken": (author.get("url_token") or "").strip(),
             "createdAt": _to_ms(data.get("created_time") or data.get("created")),
             "voteup": int(data.get("voteup_count") or 0),
             "commentCount": int(data.get("comment_count") or 0),

@@ -38,6 +38,7 @@ export interface TaskView {
 }
 
 export function createTask(partial: Partial<TaskConfig> = {}, settings?: AppSettings): TaskConfig {
+  const source = partial.source === 'liked' ? 'liked' : 'authored';
   return {
     id: partial.id ?? newId('task'),
     target: partial.target ?? '',
@@ -47,7 +48,8 @@ export function createTask(partial: Partial<TaskConfig> = {}, settings?: AppSett
     fetchDriver: partial.fetchDriver,
     name: partial.name,
     authorName: partial.authorName,
-    kinds: partial.kinds?.length ? partial.kinds : ['answer', 'article'],
+    kinds: source === 'liked' ? ['answer', 'article'] : partial.kinds?.length ? partial.kinds : ['answer', 'article'],
+    source,
     sort: partial.sort?.length ? partial.sort : DEFAULT_SORT.map((rule) => ({ ...rule })),
     flat: partial.flat ?? false,
     top: partial.top ?? null,
@@ -271,16 +273,19 @@ export class TaskManager {
     const profile = (profileResult as { profile?: AuthorProfile }).profile ?? (profileResult as AuthorProfile);
     const items: ItemRef[] = [];
     const kinds: Record<string, number> = {};
-    for (const kind of task.kinds) {
+    const listKinds = task.source === 'liked' ? ['liked'] : task.kinds;
+    for (const kind of listKinds) {
       for await (const event of client.stream('source.list', {
         target: profile.token,
         kind,
+        source: task.source,
         maxPages: task.maxPages ?? null,
         full: false,
       })) {
         if (event.t !== 'item') continue;
         items.push(event.item);
-        kinds[kind] = (kinds[kind] ?? 0) + 1;
+        const actualKind = kind === 'liked' ? String(event.item.kind || '') : kind;
+        kinds[actualKind] = (kinds[actualKind] ?? 0) + 1;
       }
     }
     items.sort((a, b) => (b.voteup ?? 0) - (a.voteup ?? 0));
@@ -508,7 +513,7 @@ export class TaskManager {
   async workspaceFor(taskId: string): Promise<WorkspaceStore | null> {
     const task = this.get(taskId);
     if (!task) return null;
-    return findWorkspaceByTarget(this.config.paths.outputDir, task.target);
+    return findWorkspaceByTarget(this.config.paths.outputDir, task.target, { source: task.source });
   }
 
   /**
@@ -528,12 +533,15 @@ export class TaskManager {
     const last = this.runtimeOf(taskId).result?.outputDir;
     if (last && exists(last)) return last;
 
-    const store = await findWorkspaceByTarget(this.config.paths.outputDir, task.target, { fallbackSingle: false });
+    const store = await findWorkspaceByTarget(this.config.paths.outputDir, task.target, {
+      fallbackSingle: false,
+      source: task.source,
+    });
     if (store && exists(store.root)) return store.root;
 
     const author = (task.authorName ?? '').trim();
     if (author) {
-      const guessed = bookRootFor(this.config.paths.outputDir, author);
+      const guessed = bookRootFor(this.config.paths.outputDir, author, task.source);
       if (exists(guessed)) return guessed;
     }
     return null;

@@ -34,7 +34,9 @@ class RateLimitError(CrawlerError):
     """被限流。"""
 
 
-# 页面内 fetch：返回状态码、content-type、解析结果，绝不抛异常（抛了也没法带回来）
+# 页面内 fetch：返回状态码、content-type、原始文本，绝不抛异常（抛了也没法带回来）。
+# 刻意不做页面内 JSON.parse：知乎的回答/问题 id 已超过 2^53-1（如 19 位），
+# JS Number 会舍入，后续按 id 取正文就 404。JSON 一律回 Python 解析（保留大整数）。
 _FETCH_JS = """
 async (args) => {
     try {
@@ -45,17 +47,15 @@ async (args) => {
         const ct = resp.headers.get('content-type') || '';
         let text = '';
         try { text = await resp.text(); } catch (e) { text = ''; }
-        let data = null, parseError = '';
         if (ct.indexOf('json') >= 0) {
-            try { data = JSON.parse(text); } catch (e) { parseError = String(e); }
+            return {status: resp.status, contentType: ct, length: text.length, text: text, head: text.slice(0, 240)};
         }
         return {
             status: resp.status,
             contentType: ct,
             length: text.length,
-            data: data,
-            parseError: parseError,
-            head: ct.indexOf('json') >= 0 ? '' : text.slice(0, 240),
+            text: text,
+            head: text.slice(0, 240),
         };
     } catch (e) {
         return {status: 0, error: String(e)};
@@ -350,7 +350,13 @@ class ZhihuSession:
                 time.sleep(1.5 * attempt)  # pacing-ok: 浏览器断线重连的退避
                 continue
 
-            data = result.get("data")
+            data = None
+            if status == 200 and "json" in str(result.get("contentType") or "").lower():
+                try:
+                    # 在 Python 里解析：保留超过 2^53-1 的知乎 id，避免页面 JS 舍入。
+                    data = json.loads(result.get("text") or "")
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("接口响应不是合法 JSON：%s", exc)
             if status == 200 and data is not None:
                 if isinstance(data, dict) and data.get("error"):
                     err = data["error"]

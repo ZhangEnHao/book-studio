@@ -25,6 +25,45 @@
 
 ## [未发布]
 
+### 2026-12-22 · feat(zhihu): 支持抓取用户赞同过的回答与文章
+
+- **改了什么**
+  - 任务的「内容类型」新增「赞同（用户赞同过的回答 / 文章）」；默认「文集」与老任务不变。
+    选赞同后默认书名是 `<昵称>的知乎赞同合集`，产物写到独立的 `<昵称>的赞同/`，
+    清单缓存是混合的 `_store/lists/liked.json`，不覆盖同一作者的原创文集与增量记录。
+  - 抓取目标用户赞同过的**回答 + 专栏文章**（混合活动流）：只认 `MEMBER_VOTEUP_ANSWER` /
+    `MEMBER_VOTEUP_ARTICLE`，发布/关注/赞同想法等其他动态计数跳过；按原内容 id 去重。
+    单篇类型仍是回答或文章，沿用分类/排序/除重/成书；正文与 Markdown 元信息显示**原作者**，
+    评论区的「答主本人」也按原作者身份判断。发表时间、赞同数取原文自身，不是点赞动作时间。
+  - HTTP + Cookie 与浏览器两条驱动都实现赞同列表；HTTP 遇签名/登录拦截在 auto 模式回落浏览器，
+    强制 HTTP 时明确报错。浏览器页面内取数改为回传 JSON 原文、在 Python 侧解析，
+    因为实测回答/问题 id 超过 JS 安全整数上限（19 位），页面内 `JSON.parse` 会舍入成错 id。
+- **为什么**
+  - 用户需求：「知乎爬取现在只爬回答和文章，增加该用户点赞内容的爬取」，审阅确认做成独立内容类型、
+    只含回答+文章、单独目录与赞同合集书名。
+  - 2026-12-22 登录态实测：猜的 `/api/v4/members/<token>/likes`、`/voted` 等均为 404；
+    真正承载入口是活动流 `/api/v3/moments/<token>/activities`（分页 `paging.next` / `is_end`）。
+    本人赞同可能标「仅自己可见」，别人只能看到公开赞同；空清单不能伪装成抓全，失败提示会说明可能原因。
+- **影响面**
+  - 契约新增可选字段：`ContentSource`、`TaskConfig.source`、`ItemRecord.source`、
+    `ItemRef.author/authorToken`、`SourceState.source`；旧任务/旧缓存缺省按 `authored`。
+  - 引擎包 `zhihu-spyder` 升到 1.2.0，`pack.json` 与 `hello` 声明 `author_liked`；
+    HTTP 在包根 `http_driver.py`，浏览器在 `vendor/zhihu_crawler.py` 与 `vendor/liked.py`，同步更新演示引擎。
+  - `vendor/session.py` 的浏览器接口响应不再在页面内 `JSON.parse`，改由 Python 解析（所有浏览器接口受益，结果等价且大整数不丢精度）。
+  - 无需数据迁移；旧用户需重启/刷新并重新构建界面后生效。取消赞同不会从已有归档里删除旧条目；
+    默认仍不抓评论；分类、排序、EPUB 轴未改。
+- **验证**
+  - 新增/扩展测试：`unit-naming`（赞同类型、来源区分、书名）、`unit-liked-task`（旧任务缺省与来源校验）、
+    `unit-ui-smoke`（可选赞同、自动书名、保存 `source=liked`）、`integration-liked-pipeline`（演示引擎端到端：混合清单/原作者/独立目录/不覆盖原创/离线重排）、
+    `unit-zhihu-liked`（回答/文章归一化、过滤与计数、HTTP/浏览器分页与去重、浏览器大整数 id 不丢精度、适配器分流与增量）、
+    `integration-http-liked`（真实引擎包 HTTP 全链路：能力声明→活动流分页→详情→原作者→EPUB）。
+  - 全量 `node --test`：245 项，225 通过、20 项跳过、0 失败；20 项跳过均为仓库原有的沙箱内 Python 管道子进程用例，
+    本次新增 Python 用例改用继承 stdio 全部实跑。`check-pacing` 通过。
+  - 真实小规模实抓（不进入真实工作区，临时目录已清理）：`shi-san-42-49` 公开赞同第一页取到 3 条
+    （赞同回答 2 / 赞同文章 1，跳过其他动态 4 条）；3 篇正文全部抓到，原作者为原文作者（成为远坂凛 2 篇、更深一度思考 1 篇），
+    输出 `拾叁的赞同/拾叁的知乎赞同合集.epub`，EPUB 自检无问题，Markdown 3 篇均可见「原作者」。
+  - commit: 见 git log --grep 'feat(zhihu): 支持抓取用户赞同过的回答与文章'
+
 ### 2026-12-22 · feat(cover): 封面副标题同时显示最后更新与归档时间
 
 - **改了什么**

@@ -6,7 +6,7 @@
  */
 import type { AuthorProfile, ItemRef, SortField, TaskConfig } from '../../../shared/contracts.js';
 import { DEFAULT_SORT } from '../../../shared/contracts.js';
-import { defaultBookTitle, normalizeBookName } from '../../../shared/naming.js';
+import { contentTypeKinds, contentTypeSource, defaultBookTitle, normalizeBookName } from '../../../shared/naming.js';
 
 /** 新建任务的默认配置（与宿主契约对齐）。 */
 export function blankTask(): TaskConfig {
@@ -16,6 +16,7 @@ export function blankTask(): TaskConfig {
     name: '',
     authorName: '',
     kinds: ['answer', 'article'],
+    source: 'authored',
     // 与宿主共用一份默认排序：评论数降序 → 点赞降序
     sort: DEFAULT_SORT.map((rule) => ({ ...rule })),
     flat: false,
@@ -102,7 +103,17 @@ export class TaskDraft {
 
   /** 切内容类型：没手改过书名就跟着换默认后缀。 */
   setKinds(kinds: TaskConfig['kinds']): this {
-    this.config = { ...this.config, kinds };
+    this.config = { ...this.config, kinds, source: 'authored' };
+    return this.applyAutoName();
+  }
+
+  /** 切内容类型（回答 / 文章 / 文集 / 赞同）：类型与抓取来源一起换。 */
+  setContentType(id: string): this {
+    this.config = {
+      ...this.config,
+      kinds: contentTypeKinds(id),
+      source: contentTypeSource(id),
+    };
     return this.applyAutoName();
   }
 
@@ -148,7 +159,10 @@ export class TaskDraft {
     if (this.nameTouched) return this;
     const nickname = this.profile?.screenName?.trim();
     if (!nickname) return this;
-    this.config = { ...this.config, name: defaultBookTitle(nickname, this.config.kinds) };
+    this.config = {
+      ...this.config,
+      name: defaultBookTitle(nickname, this.config.kinds, this.config.source),
+    };
     return this;
   }
 

@@ -135,13 +135,15 @@ const configStage: StageDef = {
     const task = state.task;
     if (!task.target?.trim()) throw new Error('目标为空：请填知乎主页链接、url_token 或昵称');
     if (!task.kinds?.length) task.kinds = ['answer', 'article'];
+    task.source = task.source === 'liked' ? 'liked' : 'authored';
+    if (task.source === 'liked') task.kinds = ['answer', 'article'];
     if (!task.sort?.length) task.sort = DEFAULT_SORT.map((rule) => ({ ...rule }));
     if (task.commentScan <= 0) task.commentScan = 100;
     if (task.commentTop <= 0) task.commentTop = 50;
     if (task.commentReplies < 0) task.commentReplies = 10;
     ensureDir(state.outputDir);
     state.offline = Boolean(task.offline);
-    const kindLabel = contentTypeLabel(task.kinds);
+    const kindLabel = contentTypeLabel(task.kinds, task.source);
     state.logger.info(
       `任务配置：目标「${task.target}」· 抓 ${kindLabel}${task.top ? ` · 只取赞同 Top ${task.top}` : ''}${
         task.withComments ? ` · 评论区（扫 ${task.commentScan}/留 ${task.commentTop}/回复 ${task.commentReplies}）` : ' · 不抓评论'
@@ -158,7 +160,7 @@ const resolveStage: StageDef = {
   async run(state, hooks) {
     const task = state.task;
     if (state.offline) {
-      const store = await findWorkspaceByTarget(state.outputDir, task.target);
+      const store = await findWorkspaceByTarget(state.outputDir, task.target, { source: task.source });
       if (!store) {
         throw new Error(`离线模式在 ${state.outputDir} 里没找到「${task.target}」对应的文集，先用联网模式跑一次`);
       }
@@ -177,13 +179,16 @@ const resolveStage: StageDef = {
     });
     const resolved = (profile as { profile?: AuthorProfile }).profile ?? (profile as AuthorProfile);
     if (!resolved?.token) throw new Error('引擎没能解析出作者（检查链接是否有效、是否已登录）');
-    const store = new WorkspaceStore(bookRootFor(state.outputDir, resolved.screenName || resolved.token));
+    const store = new WorkspaceStore(
+      bookRootFor(state.outputDir, resolved.screenName || resolved.token, task.source),
+    );
     const previous = await store.readSource();
     await store.writeSource({
       taskId: task.id,
       target: task.target,
       token: resolved.token,
       profile: resolved,
+      source: task.source,
       createdAt: previous?.createdAt ?? Date.now(),
       updatedAt: Date.now(),
       lastListAt: previous?.lastListAt,
@@ -193,10 +198,15 @@ const resolveStage: StageDef = {
     state.store = store;
     state.profile = resolved;
     state.logger.info(
-      `作者：${resolved.screenName}（${resolved.token}）· 主页显示 回答 ${resolved.answersCount} / 文章 ${resolved.articlesCount}`,
+      task.source === 'liked'
+        ? `赞同合集：${resolved.screenName}（${resolved.token}）· 抓取其赞同过的回答与文章`
+        : `作者：${resolved.screenName}（${resolved.token}）· 主页显示 回答 ${resolved.answersCount} / 文章 ${resolved.articlesCount}`,
     );
     hooks.report('success', {
-      message: `${resolved.screenName} · 回答 ${resolved.answersCount} / 文章 ${resolved.articlesCount}`,
+      message:
+        task.source === 'liked'
+          ? `${resolved.screenName} · 赞同合集`
+          : `${resolved.screenName} · 回答 ${resolved.answersCount} / 文章 ${resolved.articlesCount}`,
     });
   },
 };
@@ -212,7 +222,9 @@ const listStage: StageDef = {
     const merged: ItemRef[] = [];
     /** 离线重排时被跳过的类型（缓存里没有），用于最后给一句人话提示。 */
     const skippedKinds: string[] = [];
-    for (const kind of task.kinds) {
+    // 赞同是一份混合清单（回答 + 文章按赞同动作的时间混排），只翻一次活动流。
+    const listKinds = task.source === 'liked' ? ['liked'] : task.kinds;
+    for (const kind of listKinds) {
       const cached = await store.loadList(kind);
       if (state.offline) {
         // 离线重排版只用缓存：某个类型没抓过就跳过它，不要因此整轮失败
@@ -237,6 +249,7 @@ const listStage: StageDef = {
         {
           target: profile.token,
           kind,
+          source: task.source,
           maxPages: task.maxPages ?? null,
           full: task.full,
           driver: task.fetchDriver ?? state.settings.fetchDriver,
@@ -344,6 +357,7 @@ const detailStage: StageDef = {
       const result = await liveEngine.call<{ item?: Partial<ItemRecord> }>('item.detail', {
         target: profile?.token ?? '',
         kind: ref.kind,
+        source: task.source,
         id: ref.id,
         url: ref.url,
         title: ref.title ?? '',
@@ -353,14 +367,16 @@ const detailStage: StageDef = {
         driver: task.fetchDriver ?? state.settings.fetchDriver,
       }, {});
       const payload = (result?.item ?? {}) as Partial<ItemRecord>;
+      const liked = task.source === 'liked';
       const record: ItemRecord = {
         id: String(ref.id),
         kind: ref.kind,
+        source: task.source,
         title: payload.title?.trim() || ref.title || `无标题${String(ref.id).slice(-4)}`,
         question: payload.question || ref.question || '',
         url: payload.url || ref.url,
-        author: payload.author || profile?.screenName || '',
-        authorToken: payload.authorToken || profile?.token,
+        author: payload.author || ref.author || (liked ? '原作者未知' : profile?.screenName || ''),
+        authorToken: payload.authorToken || ref.authorToken || (liked ? undefined : profile?.token),
         createdAt: payload.createdAt || ref.createdAt || 0,
         updatedAt: payload.updatedAt,
         voteup: Number(payload.voteup ?? ref.voteup ?? 0),
@@ -441,7 +457,8 @@ const commentsStage: StageDef = {
           kind: item.kind,
           id: item.id,
           url: item.url,
-          target: profile?.token ?? '',
+          // 赞同内容是别人写的：答主是原作者，不是整理赞同合集的用户。
+          target: task.source === 'liked' ? item.authorToken ?? '' : profile?.token ?? '',
           scan: task.commentScan,
           top: task.commentTop,
           replies: task.commentReplies,
@@ -643,8 +660,10 @@ const orderStage: StageDef = {
       else if (item.kind === 'article') kindCount.article += 1;
       else kindCount.other += 1;
     }
-    // 书名：任务里填了就用填的；留空则按「（昵称）的知乎（回答合集 / 文章合集 / 文集）」兜底
-    const bookTitle = normalizeBookName(state.task.name) || defaultBookTitle(profile?.screenName, state.task.kinds);
+    // 书名：任务里填了就用填的；留空则按「（昵称）的知乎（回答合集 / 文章合集 / 文集 / 赞同合集）」兜底
+    const bookTitle =
+      normalizeBookName(state.task.name)
+      || defaultBookTitle(profile?.screenName, state.task.kinds, state.task.source);
 
     const meta: BookMeta = {
       bookTitle,
@@ -984,7 +1003,14 @@ export function stageTitleOf(id: keyof typeof STAGE_TITLE): string {
 export function emptyListMessage(
   profile: { screenName?: string; answersCount?: number; articlesCount?: number } | undefined,
   offline: boolean,
-  task?: { top?: number | null; days?: number | null; since?: string | null; until?: string | null; limit?: number | null },
+  task?: {
+    top?: number | null;
+    days?: number | null;
+    since?: string | null;
+    until?: string | null;
+    limit?: number | null;
+    source?: string;
+  },
 ): string {
   const name = profile?.screenName?.trim() || '这个作者';
   const answers = Number(profile?.answersCount ?? 0);
@@ -992,6 +1018,14 @@ export function emptyListMessage(
   const total = answers + articles;
   if (offline) {
     return `离线重排：本地缓存里没有可用的清单，先用联网模式跑一次（${name}）`;
+  }
+  if (task?.source === 'liked') {
+    // 主页的回答/文章数量与赞同无关，不能套用下面的「作者没有公开内容」提示。
+    const hasLikedFilters = Boolean(task.top || task.days || task.since || task.until || task.limit);
+    if (hasLikedFilters) {
+      return `${name} 的赞同清单里没有符合过滤条件的内容：检查「只抓前 N 篇」「时间范围」「数量上限」这些条件`;
+    }
+    return `${name} 的赞同内容没抓到：可能没有公开赞同、登录态失效，或对方隐藏了赞同内容。请确认已登录，或把抓取方式改成「浏览器」后重试`;
   }
   if (profile && total === 0) {
     return `${name} 没有公开内容（主页显示 回答 0 / 文章 0），换一个作者或确认主页链接是否正确`;
@@ -1016,6 +1050,8 @@ function normalizeRef(raw: ItemRef | undefined, kind: string): ItemRef {
     voteup: Number(value.voteup ?? 0),
     commentCount: Number(value.commentCount ?? 0),
     question: value.question ?? '',
+    author: value.author || '',
+    authorToken: value.authorToken || '',
   };
 }
 

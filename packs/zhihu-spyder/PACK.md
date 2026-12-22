@@ -1,6 +1,6 @@
 # 引擎包：zhihu-spyder
 
-把本地 `zhihu-spyder` 技能（抓取知乎作者回答/文章的那个 Python 技能）包成工作台可调用的引擎服务。
+把本地 `zhihu-spyder` 技能（抓取知乎作者回答/文章的那个 Python 技能）包成工作台可调用的引擎服务；同时支持该用户赞同过的回答与文章（`kind: "liked"`）。
 
 ## 目录
 
@@ -13,7 +13,7 @@ packs/zhihu-spyder/
 ├── cover.py           # 封面合成（Pillow）：48:69、模糊延伸、书名排版
 ├── http_driver.py     # 免 Chrome 的 HTTP 驱动（Cookie + JSON/HTML 双路 + 可选签名器）
 ├── pagination.py      # 游标分页策略（>1000 条的关键）
-├── vendor/            # 技能代码副本（session / zhihu_crawler / htmldown / comments / archive / config）
+├── vendor/            # 技能代码副本（session / zhihu_crawler / liked / htmldown / comments / archive / config）
 └── requirements.txt
 ```
 
@@ -22,7 +22,7 @@ packs/zhihu-spyder/
 | | HTTP + Cookie | 浏览器（Chrome） |
 |---|---|---|
 | 需要 Chrome | 不需要 | 需要 |
-| 列表 | JSON 游标分页，触到深分页上限自动转 HTML 分页续抓 | 浏览器会话内翻页 |
+| 列表 | 原创：JSON 游标分页，触到深分页上限自动转 HTML 分页续抓；赞同：v3 活动流分页 | 原创：浏览器会话内翻页；赞同：同一 v3 活动流 |
 | 正文 | SSR 内容页 / `.RichText` 兜底 | 接口 → SSR → DOM 三层降级 |
 | 评论 | 需签名器 | 完整 |
 | 配置 | 设置页粘贴 Cookie | 设置页点「登录知乎」 |
@@ -57,6 +57,15 @@ packs/zhihu-spyder/
 
 命令：`hello` / `auth.status` / `auth.login` / `profile.resolve` / `source.list` /
 `item.detail` / `comments.fetch` / `asset.fetch` / `cover.render` / `selftest` / `shutdown`。
+
+## 赞同列表（`source.list` 的 `kind = "liked"`）
+
+- 能力声明：`capabilities.sources` 含 `author_liked`（`pack.json` 与 `hello` 都声明）。
+- 真实入口（2026-12-22 登录态实测）：`/api/v3/moments/<url_token>/activities`，跟随 `paging.next`，`paging.is_end` 结束。个人主页 `/people/<token>/likes` 实测 404，不要照猜的 `/members/<token>/likes` 写接口。
+- 活动流每页约 7 条，混有 `MEMBER_CREATE_PIN` / `MEMBER_VOTE_PIN` / `MEMBER_FOLLOW_*` / `feed` 等；只收 `verb=MEMBER_VOTEUP_ANSWER` 且 `target.type=answer`、或 `verb=MEMBER_VOTEUP_ARTICLE` 且 `target.type=article`。其他动作跳过并记数，不静默丢弃。
+- 每页新产生的 `item` 仍是 `kind: "answer"` 或 `kind: "article"`，并带 `author` / `authorToken`（原作者）；`item.detail` 也保留原作者。发表时间、赞同数、评论数取原内容自身，不是赞同动作时间。
+- 本人赞同会标「仅自己可见」；看别人只能取到对方公开的赞同。HTTP 与浏览器共用 `vendor/liked.py` 的纯归一化，仅分页/取数不同。
+- 浏览器接口响应在 Python 侧解析 JSON（`session.py`）：知乎的回答/问题 id 已超过 JS 安全整数上限（实测 19 位），页面内 `JSON.parse` 会把 id 舍入成错误值，随后取正文 404。
 
 ## 封面为什么在这个包里
 
@@ -100,7 +109,7 @@ packs/zhihu-spyder/
 
 ```bash
 # 方式 1：重新同步副本
-cp <skill-dir>/{config,session,zhihu_crawler,htmldown,archive,comments}.py vendor/
+cp <skill-dir>/{config,session,liked,zhihu_crawler,htmldown,archive,comments}.py vendor/
 
 # 方式 2：直接指向真实技能目录（开发时更方便）
 set ZHIHU_STUDIO_SKILL_DIR=<skill-dir>

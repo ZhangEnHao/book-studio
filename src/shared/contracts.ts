@@ -6,6 +6,14 @@
  */
 
 // ---------------------------------------------------------------- 内容条目
+/**
+ * 内容来源：作者自己发布（回答/文章），或作者赞同过的内容。
+ *
+ * 赞同内容里的单篇仍然是 answer / article，来源只决定「从哪里列清单」；
+ * 下游分类、排序、成书只认条目自身的 kind。
+ */
+export type ContentSource = 'authored' | 'liked';
+
 /** 内容类型。引擎包必须声明自己支持哪些（见 EngineSourceId）。 */
 export type ItemKind =
   | 'answer'
@@ -45,6 +53,8 @@ export interface CommentNode {
 export interface ItemRecord {
   id: string;
   kind: ItemKind;
+  /** 条目来自哪个任务来源；旧缓存没有该字段，按 authored 处理。 */
+  source?: ContentSource;
   title: string;
   question?: string;
   url: string;
@@ -82,6 +92,9 @@ export interface ItemRef {
   voteup?: number;
   commentCount?: number;
   question?: string;
+  /** 列表已带出的原作者（赞同内容必填；抓正文前用于保底署名）。 */
+  author?: string;
+  authorToken?: string;
 }
 
 export interface AuthorProfile {
@@ -143,8 +156,10 @@ export interface TaskConfig {
   /** 书名，留空则用「（昵称）的知乎（回答合集 / 文章合集 / 文集）」（见 shared/naming.ts）。 */
   name?: string;
   authorName?: string;
-  /** 内容类型；当前引擎支持回答与文章，两者齐选即「文集」。 */
+  /** 要抓的单篇类型；回答与文章。 */
   kinds: Array<'answer' | 'article'>;
+  /** 内容来源：默认作者本人发布；liked = 该用户赞同过的回答/文章。 */
+  source?: ContentSource;
   sort: SortRule[];
   /** true：不分主题，整本按排序规则平铺。 */
   flat: boolean;
@@ -405,6 +420,7 @@ export interface OutputRecord {
 export type EngineSourceId =
   | 'author_answers'
   | 'author_articles'
+  | 'author_liked'
   | 'author_pins'
   | 'author_activity'
   | 'question'
