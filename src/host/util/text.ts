@@ -56,13 +56,13 @@ export function buildFilename(createdAt: number | null | undefined, title: strin
   return name;
 }
 
-/** img-<条目ID>-<n>.<ext> */
-export function imageFilename(key: string, index: number, url: string): string {
+/** img-<URL 哈希前 16 位>.<ext>（与 zhihu-spyder 的 archive.image_filename 一致：同图只存一份）。 */
+export function imageFilename(_key: string, _index: number, url: string): string {
   const match = /\.(jpg|jpeg|png|gif|webp|bmp)(?:\?|$)/i.exec(url || '');
   let ext = '.jpg';
   if (match?.[1]) ext = `.${match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase()}`;
-  const safe = String(key ?? '').replace(/[^0-9A-Za-z_-]/g, '') || 'x';
-  return `img-${safe}-${String(index).padStart(2, '0')}${ext}`;
+  const digest = crypto.createHash('sha1').update(url ?? '').digest('hex').slice(0, 16);
+  return `img-${digest}${ext}`;
 }
 
 export function yamlValue(value: unknown): string {

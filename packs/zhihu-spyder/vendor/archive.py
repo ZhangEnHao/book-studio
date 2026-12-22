@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import hashlib
 from datetime import datetime
 
 import config
@@ -312,10 +313,15 @@ class Archive:
 
 
 def image_filename(key, index, url):
-    """img-<条目ID>-<n>.<ext>"""
+    """img-<URL 哈希前 16 位>.<ext>。
+
+    按图片地址命名而不是按「条目 ID + 序号」：同一张图被多篇正文引用时
+    下载前就能命中同一个文件名，不重复下载、不重复塞进 EPUB。
+    保留 key / index 两个参数只为兼容既有调用方，不再参与命名。
+    """
     ext = ".jpg"
     match = re.search(r"\.(jpg|jpeg|png|gif|webp|bmp)(?:\?|$)", (url or "").lower())
     if match:
         ext = "." + ("jpg" if match.group(1) == "jpeg" else match.group(1))
-    safe = re.sub(r"[^0-9A-Za-z_-]", "", str(key)) or "x"
-    return f"img-{safe}-{index:02d}{ext}"
+    digest = hashlib.sha1((url or "").encode("utf-8")).hexdigest()[:16]
+    return f"img-{digest}{ext}"

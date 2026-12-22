@@ -55,7 +55,7 @@ class FakeConn:
 
 conn = FakeConn()
 sink = runtime.Sink(conn, 'req-1')
-sink.stats(ms=320, sleep_ms=2000, status=200, bytes_=1536, url='https://example.com/a')
+sink.stats(ms=320, sleep_ms=2000, status=200, bytes_=1536, url='https://example.com/a', kind='image')
 print(conn.lines[0].strip())
 `);
   const payload = JSON.parse(out) as Record<string, unknown>;
@@ -67,6 +67,7 @@ print(conn.lines[0].strip())
   assert.equal(req['sleepMs'], 2000);
   assert.equal(req['status'], 200);
   assert.equal(req['bytes'], 1536);
+  assert.equal(req['kind'], 'image');
 });
 
 test('S3 包侧：字段缺失也能发出（不因观测失败而抛错）', { skip: SKIP }, () => {

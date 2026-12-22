@@ -43,10 +43,15 @@ test('buildFilename：日期前缀 + 重名补号', () => {
   assert.equal(buildFilename(ms, '从摆摊开始', taken), '2021-06-20-从摆摊开始-2.md');
 });
 
-test('imageFilename：扩展名归一化', () => {
-  assert.equal(imageFilename('9001', 1, 'https://pic1.zhimg.com/a.jpeg'), 'img-9001-01.jpg');
-  assert.equal(imageFilename('9001', 12, 'https://pic1.zhimg.com/a.png?x=1'), 'img-9001-12.png');
-  assert.equal(imageFilename('a/b', 1, 'https://pic1.zhimg.com/a'), 'img-ab-01.jpg');
+test('imageFilename：按 URL 哈希命名，扩展名归一化，同一张图跨条目同名', () => {
+  assert.equal(imageFilename('9001', 1, 'https://pic1.zhimg.com/a.jpeg'), 'img-e2140c0ebff15888.jpg');
+  assert.equal(imageFilename('9001', 12, 'https://pic1.zhimg.com/a.png?x=1'), 'img-1bdf6f1dcaf7050a.png');
+  assert.equal(imageFilename('a/b', 1, 'https://pic1.zhimg.com/a'), 'img-a54fb48e8e9c6940.jpg');
+  assert.equal(
+    imageFilename('1', 1, 'https://pic1.zhimg.com/a.png?x=1'),
+    imageFilename('2', 30, 'https://pic1.zhimg.com/a.png?x=1'),
+    '不同条目引用同一 URL 必须落到同一个文件名',
+  );
 });
 
 test('cleanCommentText：表情还原成文字', () => {

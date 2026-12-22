@@ -38,6 +38,16 @@ export interface RunStatsSnapshot {
   bytes: number;
   /** S3：按 HTTP 状态码分组的请求数。 */
   byStatus: Record<string, number>;
+  /** S3：按归因类别（list/detail/image/gap/other…）分组的请求与等待。 */
+  byKind: Record<string, KindStats>;
+}
+
+/** 一类请求的累计事实：请求数/耗时/睡眠/字节。`gap` 只有 sleepMs。 */
+export interface KindStats {
+  requests: number;
+  requestMs: number;
+  sleepMs: number;
+  bytes: number;
 }
 
 /** 包内一条 HTTP 请求的事实（何字段都可能缺：旧包、新字段、部分失败）。 */
@@ -46,6 +56,8 @@ export interface RequestStatsFact {
   sleepMs?: number;
   status?: number | string;
   bytes?: number;
+  /** 可选归因标签：list / detail / image / gap …；缺失按 other 计。 */
+  kind?: string;
 }
 
 export interface RunStats {
@@ -67,6 +79,7 @@ export function createRunStats(): RunStats {
   let sleepMs = 0;
   let bytes = 0;
   const byStatus: Record<string, number> = {};
+  const byKind: Record<string, KindStats> = {};
 
   /** 非有限或负值一律按 0——观测数据的坏值不该变成任务失败。 */
   const sanitize = (value: unknown): number =>
@@ -88,10 +101,21 @@ export function createRunStats(): RunStats {
       const status = Number(fact.status);
       // 没有可用状态码的记录无法归因，整条跳过（旧包、半截上报都走这里）
       if (!Number.isFinite(status)) return;
+      const kind = typeof fact.kind === 'string' && fact.kind.trim() ? fact.kind.trim() : 'other';
+      const ms = sanitize(fact.ms);
+      const slept = sanitize(fact.sleepMs);
+      const size = sanitize(fact.bytes);
+      const bucket = byKind[kind] ?? (byKind[kind] = { requests: 0, requestMs: 0, sleepMs: 0, bytes: 0 });
+      sleepMs += slept;
+      bucket.sleepMs += slept;
+      // 翻页等待不是 HTTP 请求：只记等待，不计入请求数/状态码（否则「请求 N 条」会虚高）
+      if (kind === 'gap') return;
       requests += 1;
-      requestMs += sanitize(fact.ms);
-      sleepMs += sanitize(fact.sleepMs);
-      bytes += sanitize(fact.bytes);
+      requestMs += ms;
+      bytes += size;
+      bucket.requests += 1;
+      bucket.requestMs += ms;
+      bucket.bytes += size;
       const key = String(status);
       byStatus[key] = (byStatus[key] ?? 0) + 1;
     },
@@ -111,6 +135,7 @@ export function createRunStats(): RunStats {
         sleepMs,
         bytes,
         byStatus: { ...byStatus },
+        byKind: Object.fromEntries(Object.entries(byKind).map(([kind, value]) => [kind, { ...value }])),
       };
     },
   };

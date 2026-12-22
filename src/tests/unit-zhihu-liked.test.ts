@@ -304,7 +304,7 @@ class Probe(hd.HttpDriver):
         super().__init__(Sink(), cookie='z_c0=x', delay=0, jitter=0)
         self.pages = pages
         self.urls = []
-    def _get_json(self, url, retries=None):
+    def _get_json(self, url, retries=None, kind=""):
         self.urls.append(url)
         return self.pages[url]
 
@@ -347,7 +347,7 @@ assert any('已到已归档内容' in msg or '停止' in msg for _, msg in inc_s
 
 # 3) 签名/登录错误必须上抛给适配器回落，不能吞成空清单
 class Fatal(hd.HttpDriver):
-    def _get_json(self, url, retries=None): raise hd.SignatureRequired('HTTP 403：需要签名或登录')
+    def _get_json(self, url, retries=None, kind=""): raise hd.SignatureRequired('HTTP 403：需要签名或登录')
 f = Fatal(Sink(), cookie='z_c0=x')
 try:
     f.liked_items('tester')

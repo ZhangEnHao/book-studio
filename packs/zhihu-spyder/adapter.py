@@ -8,6 +8,7 @@
 """
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 PACK_DIR = os.path.dirname(os.path.abspath(__file__))
 VENDOR_DIR = os.path.join(PACK_DIR, "vendor")
@@ -155,6 +156,8 @@ class Adapter:
         self.crawler = None
         self.profile_cache = {}
         self.http = None
+        self._image_pool = None
+        self._image_pool_workers = 0
 
     # ------------------------------------------------------------ 驱动选择
     @staticmethod
@@ -514,6 +517,7 @@ class Adapter:
         title = str(args.get("title") or "")
         question = str(args.get("question") or "")
         image_mode = str(args.get("imageMode") or "hd")
+        image_workers = self._image_workers(args)
         assets_dir = str(args.get("assetsDir") or "")
         if not item_id or not url:
             raise ValueError("缺少 id 或 url")
@@ -528,7 +532,9 @@ class Adapter:
                     images = []
                     if image_mode != "none" and assets_dir:
                         image_urls = _extract_image_urls(payload.get("bodyMd") or "")
-                        images = self._download_images_http(driver, item_id, image_urls, assets_dir, url)
+                        images = self._download_images_http(
+                            driver, item_id, image_urls, assets_dir, url, image_workers
+                        )
                     payload["images"] = images
                     return {"item": payload}
                 except Exception as error:  # noqa: BLE001
@@ -608,22 +614,68 @@ class Adapter:
             self.sink.progress("detail.images", index, total, "图片 %d/%d" % (index, total))
         return saved
 
-    def _download_images_http(self, driver, item_id, urls, assets_dir, referer):
+    @staticmethod
+    def _image_workers(args):
+        """图片同时下载数：读设置传下来的 imageConcurrency（1–8，缺省 1 保持旧行为）。"""
+        raw = (args or {}).get("imageConcurrency")
+        if raw in (None, ""):
+            raw = os.environ.get("ZHIHU_IMAGE_CONCURRENCY", "1")
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            value = 1
+        return max(1, min(8, value))
+
+    def _image_executor(self, workers):
+        """复用的图片线程池：线程局部 HTTP 连接才能跨条目继续复用，避免每篇新建/泄漏。"""
+        workers = max(1, int(workers or 1))
+        if self._image_pool is None or self._image_pool_workers != workers:
+            if self._image_pool is not None:
+                try:
+                    self._image_pool.shutdown(wait=True)
+                except Exception:  # noqa: BLE001
+                    pass
+            self._image_pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="zhihu-img")
+            self._image_pool_workers = workers
+        return self._image_pool
+
+    def _download_images_http(self, driver, item_id, urls, assets_dir, referer, workers=1):
         os.makedirs(assets_dir, exist_ok=True)
-        saved = []
-        total = len(urls[:30])
+        # 同一篇里重复出现的同一张图只下一次；命名按 URL 哈希，跨条目同一 URL 也命中同一文件
+        unique = []
+        seen = set()
         for index, url in enumerate(urls[:30], 1):
+            if not url or url in seen:
+                continue
+            seen.add(url)
+            unique.append((index, url))
+        total = len(unique)
+
+        def one(pair):
+            index, url = pair
             name = skill_archive.image_filename(item_id, index, url)
             path = os.path.join(assets_dir, name)
-            if os.path.exists(path) and os.path.getsize(path) > 512:
-                saved.append({"url": url, "file": name, "bytes": os.path.getsize(path), "route": "cache"})
-                continue
-            data = driver.fetch_binary(url, referer=referer)
-            if not data:
-                continue
-            with open(path, "wb") as handle:
-                handle.write(data)
-            saved.append({"url": url, "file": name, "bytes": len(data), "route": "http"})
+            try:
+                if os.path.exists(path) and os.path.getsize(path) > 512:
+                    return {"url": url, "file": name, "bytes": os.path.getsize(path), "route": "cache"}
+                data = driver.fetch_binary(url, referer=referer)
+                if not data:
+                    return None
+                with open(path, "wb") as handle:
+                    handle.write(data)
+                return {"url": url, "file": name, "bytes": len(data), "route": "http"}
+            except Exception as error:  # noqa: BLE001  单图失败不拖垮整篇正文
+                self.sink.log("图片下载失败（已跳过）：%s（%s）" % (url, error), level="debug", scope="detail")
+                return None
+
+        workers = max(1, min(int(workers or 1), total or 1))
+        if workers <= 1:
+            results = [one(pair) for pair in unique]
+        else:
+            executor = self._image_executor(workers)
+            results = list(executor.map(one, unique))
+        saved = [item for item in results if item]
+        for index, item in enumerate(saved, 1):
             self.sink.progress("detail.images", index, total, "图片 %d/%d" % (index, total))
         return saved
 
@@ -790,6 +842,19 @@ class Adapter:
         return {"closed": True}
 
     def _close(self):
+        if self._image_pool is not None:
+            try:
+                self._image_pool.shutdown(wait=True)
+            except Exception:  # noqa: BLE001
+                pass
+            self._image_pool = None
+            self._image_pool_workers = 0
+        try:
+            if self.http is not None:
+                self.http.close()
+        except Exception:  # noqa: BLE001
+            pass
+        self.http = None
         try:
             if self.crawler is not None:
                 self.crawler.close()

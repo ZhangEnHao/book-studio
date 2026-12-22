@@ -96,10 +96,10 @@ class Probe(hd.HttpDriver):
         super().__init__(*a, **k)
         self.json_calls = 0
         self.html_calls = 0
-    def _get_json(self, url, retries=None):
+    def _get_json(self, url, retries=None, kind=""):
         self.json_calls += 1
         raise hd.SignatureRequired('403')
-    def _get_html(self, url, retries=None):
+    def _get_html(self, url, retries=None, kind=""):
         self.html_calls += 1
         return '<html><div class="RichText">hello</div></html>'
 
@@ -128,10 +128,10 @@ class Sink:
 
 d = hd.HttpDriver(Sink(), cookie='z_c0=x', delay=0, retries=3)
 calls = []
-def fake_urlopen(req, timeout=None):
-    calls.append(req.full_url)
-    raise urllib.error.HTTPError(req.full_url, 403, 'Forbidden', {}, None)
-urllib.request.urlopen = fake_urlopen
+def fake_get(url, headers, timeout=None):
+    calls.append(url)
+    raise urllib.error.HTTPError(url, 403, 'Forbidden', {}, None)
+d._http_get = fake_get
 slept = []
 d.time.sleep = lambda seconds: slept.append(seconds)
 raised = ''

@@ -397,6 +397,16 @@ export interface RunMetrics {
   bytes: number;
   /** 按 HTTP 状态码分组。 */
   byStatus: Record<string, number>;
+  /** 按归因类别（list/detail/image/gap…）分组；旧包不上报时缺省。 */
+  byKind?: Record<string, RunKindMetrics>;
+}
+
+/** 一类请求的累计事实（与宿主 `KindStats` 同形）。 */
+export interface RunKindMetrics {
+  requests: number;
+  requestMs: number;
+  sleepMs: number;
+  bytes: number;
 }
 
 /** 输出历史（GUI 的「输出历史」区域读取）。 */
@@ -536,7 +546,14 @@ export type EngineEvent =
   | {
       id: string;
       t: 'stats';
-      req?: { ms?: number; sleepMs?: number; status?: number | string; bytes?: number; url?: string };
+      req?: {
+        ms?: number;
+        sleepMs?: number;
+        status?: number | string;
+        bytes?: number;
+        url?: string;
+        kind?: string;
+      };
     }
   | { id: string; t: 'result'; data: unknown }
   | { id: string; t: 'error'; code: string; message: string; detail?: string; retryable?: boolean };

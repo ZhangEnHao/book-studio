@@ -63,3 +63,22 @@ test('S3: 脏数据被跳过，不污染已有统计也不抛错', () => {
   assert.equal(snapshot.bytes, 5);
   assert.deepEqual(snapshot.byStatus, { '200': 1 });
 });
+
+test('S3: 按 kind 归因；gap 只记等待，不算请求', () => {
+  const stats = createRunStats();
+  stats.recordRequestStats({ ms: 120, sleepMs: 0, status: 200, bytes: 10, kind: 'list' });
+  stats.recordRequestStats({ ms: 300, sleepMs: 0, status: 200, bytes: 500, kind: 'image' });
+  stats.recordRequestStats({ ms: 0, sleepMs: 4000, status: 0, bytes: 0, kind: 'gap' });
+  stats.recordRequestStats({ ms: 40, sleepMs: 0, status: 403, bytes: 0 });
+
+  const snapshot = stats.snapshot();
+  assert.equal(snapshot.requests, 3, 'gap 不应被算成一次 HTTP 请求');
+  assert.equal(snapshot.requestMs, 460);
+  assert.equal(snapshot.sleepMs, 4000);
+  assert.equal(snapshot.bytes, 510);
+  assert.deepEqual(snapshot.byStatus, { '200': 2, '403': 1 });
+  assert.deepEqual(snapshot.byKind.list, { requests: 1, requestMs: 120, sleepMs: 0, bytes: 10 });
+  assert.deepEqual(snapshot.byKind.image, { requests: 1, requestMs: 300, sleepMs: 0, bytes: 500 });
+  assert.deepEqual(snapshot.byKind.gap, { requests: 0, requestMs: 0, sleepMs: 4000, bytes: 0 });
+  assert.deepEqual(snapshot.byKind.other, { requests: 1, requestMs: 40, sleepMs: 0, bytes: 0 });
+});

@@ -38,6 +38,7 @@ packs/zhihu-spyder/
 | `ZHIHU_PROFILE_DIR` | 浏览器登录态目录 |
 | `ZHIHU_DEBUG_PORT` | Chrome 调试端口 |
 | `ZHIHU_REQUEST_DELAY` | 请求间隔（秒） |
+| `ZHIHU_IMAGE_CONCURRENCY` | 图片下载并发（1–8；宿主按设置页的「图片并发」传入） |
 
 ## 协议（v1）
 

@@ -13,9 +13,12 @@
 所以 1000 条以上不会因为「一次性并发枚举 offset」而整批失败。
 """
 import json
+import http.client
+import io
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -77,6 +80,67 @@ class HttpDriverError(Exception):
     """网络或解析类失败。"""
 
 
+class _ConnectionPool:
+    """按线程复用的 HTTP/HTTPS 长连接。
+
+    为什么按线程存：图片下载时 HttpDriver 会被多个工作线程同时使用，
+    `http.client.HTTPConnection` 不是线程安全的；每个线程一条自己的连接
+    既不用加锁排队，又能在同一线程的后续请求里省掉重复 TLS 握手。
+    所有连接都登记一份，引擎关停时统一 `.close()`（否则进程退出前会挂着空闲 socket）。
+    """
+
+    def __init__(self):
+        self._local = threading.local()
+        self._created = []
+        self._lock = threading.Lock()
+
+    def _bucket(self):
+        bucket = getattr(self._local, "conns", None)
+        if bucket is None:
+            bucket = {}
+            self._local.conns = bucket
+        return bucket
+
+    def acquire(self, scheme, host, port, timeout):
+        key = (scheme, host, port)
+        bucket = self._bucket()
+        conn = bucket.get(key)
+        if conn is None:
+            if scheme == "https":
+                conn = http.client.HTTPSConnection(host, port, timeout=timeout)
+            else:
+                conn = http.client.HTTPConnection(host, port, timeout=timeout)
+            bucket[key] = conn
+            with self._lock:
+                self._created.append(conn)
+        else:
+            conn.timeout = timeout
+            if conn.sock is not None:
+                try:
+                    conn.sock.settimeout(timeout)
+                except OSError:
+                    pass
+        return conn, key
+
+    def discard(self, key):
+        conn = self._bucket().pop(key, None)
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def close_all(self):
+        with self._lock:
+            created = list(self._created)
+            self._created.clear()
+        for conn in created:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def _strip_cookie_noise(cookie):
     return " ".join((cookie or "").split())
 
@@ -131,10 +195,22 @@ class HttpDriver:
         self.pacer = Pacer(initial_ms=int(self.delay * 1000))
         self._signature_blocked = False
         self._json_api_blocked = False
+        self._pool = _ConnectionPool()
+        try:
+            self._proxies = urllib.request.getproxies() or {}
+        except Exception:  # noqa: BLE001
+            self._proxies = {}
 
     # ------------------------------------------------------------ 基础设施
     def available(self):
         return bool(self.cookie)
+
+    def close(self):
+        """释放连接池里所有空闲连接（引擎关停时调用）。"""
+        try:
+            self._pool.close_all()
+        except Exception:  # noqa: BLE001
+            pass
 
     def _log(self, msg, level="info"):
         try:
@@ -155,6 +231,7 @@ class HttpDriver:
             "Accept-Language": "zh-CN,zh;q=0.9",
             "Referer": ZHIHU_HOME + "/",
             "Cookie": self.cookie,
+            "Connection": "keep-alive",
         }
         if for_json:
             # 签名版本（x-zse-93）与签名（x-zse-96）必须成对出现。
@@ -196,21 +273,92 @@ class HttpDriver:
             self._log("签名器不可用：%s" % error, level="warn")
             return ""
 
-    def _request(self, url, for_json=True, retries=None):
+    def _proxy_for(self, scheme, host):
+        """系统/环境配置了代理时沿用 urllib（代理握手不归本池管）；直连才复用连接。"""
+        proxy = self._proxies.get(scheme) or ""
+        if not proxy:
+            return ""
+        try:
+            if urllib.request.proxy_bypass(host):
+                return ""
+        except Exception:  # noqa: BLE001
+            pass
+        return proxy
+
+    def _http_get(self, url, headers, timeout):
+        """带重定向与连接复用的 GET，返回 (status, headers, body)。
+
+        - 直连：线程内按 (scheme, host, port) 复用连接，并从池里去掉 `Connection: close`
+          的响应；陈旧连接（服务端已关闭）会丢弃后重试一次。
+        - 配置了代理：退回 urllib.request.urlopen，行为与改动前一致。
+        - 4xx/5xx 统一抛 urllib.error.HTTPError，上层按状态码/重试策略处理。
+        """
+        current = url
+        redirects = 0
+        retried = False
+        while True:
+            parsed = urllib.parse.urlsplit(current)
+            scheme = (parsed.scheme or "https").lower()
+            host = parsed.hostname or ""
+            if not host:
+                raise HttpDriverError("请求地址缺少主机：%s" % current)
+            if self._proxy_for(scheme, host):
+                request = urllib.request.Request(current, headers=headers, method="GET")
+                with urllib.request.urlopen(request, timeout=timeout) as response:
+                    return int(response.status), dict(response.headers.items()), response.read()
+            if scheme not in ("http", "https"):
+                raise HttpDriverError("不支持的地址协议：%s" % scheme)
+            path = parsed.path or "/"
+            if parsed.query:
+                path = "%s?%s" % (path, parsed.query)
+            conn, key = self._pool.acquire(scheme, host, parsed.port, timeout)
+            reused = conn.sock is not None
+            try:
+                conn.request("GET", path, headers=headers)
+                response = conn.getresponse()
+                body = response.read()
+            except (http.client.HTTPException, ConnectionError) as error:
+                self._pool.discard(key)
+                if reused and not retried:
+                    retried = True
+                    continue
+                raise HttpDriverError("请求失败：%s" % error)
+            status = int(response.status)
+            reason = response.reason or ""
+            response_headers = dict(response.getheaders())
+            if response.will_close:
+                self._pool.discard(key)
+            location = response_headers.get("Location") or response_headers.get("location")
+            if status in (301, 302, 303, 307, 308) and location:
+                redirects += 1
+                if redirects > 5:
+                    raise HttpDriverError("重定向次数过多：%s" % url)
+                current = urllib.parse.urljoin(current, location)
+                # 签名只对原始路径有效；跳转后的地址（如登录页）不能带旧签名
+                headers = {
+                    name: value for name, value in headers.items()
+                    if name.lower() not in ("x-zse-93", "x-zse-96")
+                }
+                continue
+            if status < 200 or status >= 300:
+                raise urllib.error.HTTPError(current, status, reason, response_headers, io.BytesIO(body))
+            return status, response_headers, body
+
+    def _request(self, url, for_json=True, retries=None, kind=""):
         """带退避重试的 GET，返回 (status, body_bytes)。"""
         attempts = self.retries if retries is None else retries
         last_error = None
         sleep_total = 0.0
         for attempt in range(1, attempts + 1):
-            request = urllib.request.Request(url, headers=self._headers(url, for_json=for_json), method="GET")
             started = time.monotonic()
             try:
-                with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                    body = response.read()
-                    elapsed_ms = int(max(0.0, time.monotonic() - started) * 1000)
-                    self.pacer.on_success(elapsed_ms)
-                    self._report_stats(url, started, sleep_total, response.status, len(body))
-                    return response.status, body
+                status, _response_headers, body = self._http_get(
+                    url, self._headers(url, for_json=for_json), self.timeout
+                )
+                elapsed_ms = int(max(0.0, time.monotonic() - started) * 1000)
+                self.pacer.on_success(elapsed_ms)
+                self._report_stats(url, started, sleep_total, status, len(body), kind=kind)
+                return status, body
             except urllib.error.HTTPError as error:
                 body = b""
                 try:
@@ -219,7 +367,7 @@ class HttpDriver:
                     body = b""
                 if Pacer.is_throttle_status(error.code):
                     self.pacer.on_throttle(error.code)
-                self._report_stats(url, started, sleep_total, error.code, len(body))
+                self._report_stats(url, started, sleep_total, error.code, len(body), kind=kind)
                 if error.code in (403, 401):
                     # 403/401 是登录或风控信号，不是「稍后再试就会好」的网络抖动。
                     # 真实日志里 HTML 兜底页每次 403 都要等 24s+36s，重试仍失败，
@@ -242,32 +390,36 @@ class HttpDriver:
                 time.sleep(wait)  # pacing-ok: 失败重试退避（已按节奏器 current_seconds 计算）
         raise last_error or HttpDriverError("请求失败：%s" % url)
 
-    def _report_stats(self, url, started, sleep_seconds, status, size):
+    def _report_stats(self, url, started, sleep_seconds, status, size, kind=""):
         """S3：把「网络耗时 / 累计睡眠 / 状态码 / 字节」上报给宿主。
 
         只测这一条请求本身的网络时间，睡眠单独累计——这两项混在一起，
         「时间归因预算」就永远是一笔糊涂账。任何异常都吞掉：观测不许拖垮抓取。
+        `kind` 用来区分列表翻页 / 正文 / 图片 / 翻页等待；旧调用方不传时宿主按 other 归。
         """
         try:
-            self.sink.stats(
+            payload = dict(
                 ms=int(max(0.0, time.monotonic() - started) * 1000),
                 sleep_ms=int(max(0.0, sleep_seconds) * 1000),
                 status=int(status or 0),
                 bytes_=int(size or 0),
                 url=str(url),
             )
+            if kind:
+                payload["kind"] = str(kind)
+            self.sink.stats(**payload)
         except Exception:
             pass
 
-    def _get_json(self, url, retries=None):
-        status, body = self._request(url, for_json=True, retries=retries)
+    def _get_json(self, url, retries=None, kind=""):
+        status, body = self._request(url, for_json=True, retries=retries, kind=kind)
         try:
             return json.loads(body.decode("utf-8", "replace"))
         except Exception as error:  # noqa: BLE001
             raise HttpDriverError("响应不是 JSON（HTTP %s）：%s" % (status, error))
 
-    def _get_html(self, url, retries=None):
-        status, body = self._request(url, for_json=False, retries=retries)
+    def _get_html(self, url, retries=None, kind=""):
+        status, body = self._request(url, for_json=False, retries=retries, kind=kind)
         return body.decode("utf-8", "replace")
 
     # ------------------------------------------------------------ 方法
@@ -276,7 +428,7 @@ class HttpDriver:
         if not self.cookie:
             return {"loggedIn": False, "name": "", "note": "未配置 Cookie（设置页可粘贴浏览器 Cookie）"}
         try:
-            data = self._get_json("%s/api/v4/me?include=name,url_token" % ZHIHU_HOME, retries=1)
+            data = self._get_json("%s/api/v4/me?include=name,url_token" % ZHIHU_HOME, retries=1, kind="profile")
             return {"loggedIn": bool(data.get("name")), "name": data.get("name", ""), "note": ""}
         except SignatureRequired:
             return {"loggedIn": True, "name": "", "note": "接口需要签名，无法确认昵称（Cookie 可能仍然有效）"}
@@ -288,7 +440,7 @@ class HttpDriver:
         url = "%s/api/v4/members/%s?include=name,url_token,avatar_url,headline,description," \
               "articles_count,answer_count,answers_count,pins_count,follower_count" % (ZHIHU_HOME, token)
         try:
-            data = self._get_json(url)
+            data = self._get_json(url, kind="profile")
             return {
                 "token": data.get("url_token") or token,
                 "screenName": data.get("name") or token,
@@ -324,7 +476,7 @@ class HttpDriver:
         raise HttpDriverError("无法从「%s」解析出 url_token，请直接给主页链接" % target)
 
     def _profile_from_html(self, token):
-        html = self._get_html("%s/people/%s" % (ZHIHU_HOME, token))
+        html = self._get_html("%s/people/%s" % (ZHIHU_HOME, token), kind="profile")
         data = _initial_state(html)
         entities = (data.get("entities") or {}) if data else {}
         # 真实页面（2026-12-14 实测）：资料在 entities.users[token]，entities.people 是空的；
@@ -391,7 +543,7 @@ class HttpDriver:
                 self._log("赞同列表：下一页地址重复，停止翻页（已抓 %s 条）" % len(collected), level="info")
                 break
             try:
-                data = self._get_json(url)
+                data = self._get_json(url, kind="list")
                 if not isinstance(data, dict):
                     raise HttpDriverError("赞同活动流返回的不是对象")
                 if isinstance(data.get("error"), dict):
@@ -463,7 +615,7 @@ class HttpDriver:
             url = next_url
             gap = self.pacer.current_seconds()
             time.sleep(gap)  # pacing-ok: 赞同活动流翻页间隔（取自节奏器）
-            self._report_stats("page-gap:liked", time.monotonic(), gap, 0, 0)
+            self._report_stats("page-gap:liked", time.monotonic(), gap, 0, 0, kind="gap")
 
         self._log(
             "赞同列表完成：共 %s 条（赞同回答 %s / 赞同文章 %s；跳过其他动态 %s 条）"
@@ -505,7 +657,7 @@ class HttpDriver:
         )
 
         def fetch_page(url):
-            data = self._get_json(url)
+            data = self._get_json(url, kind="list")
             if isinstance(data, dict) and data.get("error"):
                 raise HttpDriverError("接口返回错误：%s" % (data.get("error") or {}).get("message"))
             rows = data.get("data") or []
@@ -522,7 +674,7 @@ class HttpDriver:
         total_known = {"value": 0}
 
         def fetch_page(url):
-            data = self._get_json(url)
+            data = self._get_json(url, kind="list")
             if isinstance(data, dict) and data.get("error"):
                 raise HttpDriverError("接口返回错误：%s" % (data.get("error") or {}).get("message"))
             rows = data.get("data") or []
@@ -625,7 +777,7 @@ class HttpDriver:
                 break
             url = "%s/people/%s/%s?page=%s&order=created" % (ZHIHU_HOME, token, tab, page_no)
             try:
-                html = self._get_html(url)
+                html = self._get_html(url, kind="list")
             except Exception as error:  # noqa: BLE001
                 self._log("HTML 分页第 %s 页失败：%s" % (page_no, error), level="warn")
                 break
@@ -664,7 +816,7 @@ class HttpDriver:
             # 否则两处各自 sleep 会叠加成「隐形加倍等待」
             gap = self.pacer.current_seconds()
             time.sleep(gap)  # pacing-ok: 翻页间隔（已由 PaginationPolicy 走节奏器）
-            self._report_stats("page-gap:%s" % kind, time.monotonic(), gap, 0, 0)
+            self._report_stats("page-gap:%s" % kind, time.monotonic(), gap, 0, 0, kind="gap")
         return collected
 
     # ------------------------------------------------------------ 单篇正文
@@ -677,7 +829,8 @@ class HttpDriver:
             try:
                 data = self._get_json(
                     "%s/api/v4/%s/%s?include=content,voteup_count,comment_count,created_time,updated_time,title"
-                    % (ZHIHU_HOME, api_kind, item_id)
+                    % (ZHIHU_HOME, api_kind, item_id),
+                    kind="detail",
                 )
                 if isinstance(data, dict) and data.get("content"):
                     return self._detail_payload(kind, item_id, url, data, route="http-api")
@@ -688,7 +841,7 @@ class HttpDriver:
             except Exception as error:  # noqa: BLE001
                 self._log("正文接口不可用（%s），改用内容页 SSR" % error, level="warn")
 
-        html = self._get_html(url)
+        html = self._get_html(url, kind="detail")
         state = _initial_state(html)
         payload = _entity_from_state(state, kind, item_id)
         if payload and payload.get("content"):
@@ -748,7 +901,7 @@ class HttpDriver:
         url = (
             "%s/api/v4/comment_v5/%s/%s/root_comment?order_by=score&limit=10&offset=" % (ZHIHU_HOME, api_kind, item_id)
         )
-        data = self._get_json(url)
+        data = self._get_json(url, kind="comment")
         rows = data.get("data") or []
         comments = [_normalize_comment(raw) for raw in rows]
         counts = data.get("counts") or {}
@@ -765,21 +918,28 @@ class HttpDriver:
         if not url:
             return None
         text = url if not url.startswith("//") else "https:" + url
-        request = urllib.request.Request(
-            text,
-            headers={
-                "User-Agent": UA,
-                "Referer": referer or ZHIHU_HOME + "/",
-                "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-                "Cookie": self.cookie,
-            },
-            method="GET",
-        )
+        started = time.monotonic()
+        headers = {
+            "User-Agent": UA,
+            "Referer": referer or ZHIHU_HOME + "/",
+            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+            "Cookie": self.cookie,
+            "Connection": "keep-alive",
+        }
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                data = response.read()
-                return data if data and len(data) > 256 else None
+            status, _response_headers, data = self._http_get(text, headers, self.timeout)
+            self._report_stats(text, started, 0, status, len(data), kind="image")
+            return data if data and len(data) > 256 else None
+        except urllib.error.HTTPError as error:
+            try:
+                body = error.read() or b""
+            except Exception:  # noqa: BLE001
+                body = b""
+            self._report_stats(text, started, 0, error.code, len(body), kind="image")
+            self._log("图片下载失败（跳过）：%s（%s）" % (text, error), level="debug")
+            return None
         except Exception as error:  # noqa: BLE001
+            self._report_stats(text, started, 0, 0, 0, kind="image")
             self._log("图片下载失败（跳过）：%s（%s）" % (text, error), level="debug")
             return None
 

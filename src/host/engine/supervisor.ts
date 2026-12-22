@@ -135,6 +135,9 @@ export class EngineSupervisor {
     const chrome = findChrome(this.options.settings);
     if (chrome) env.ZHIHU_CHROME_PATH = chrome;
     if (this.options.settings.requestDelay) env.ZHIHU_REQUEST_DELAY = String(this.options.settings.requestDelay);
+    if (this.options.settings.imageConcurrency) {
+      env.ZHIHU_IMAGE_CONCURRENCY = String(this.options.settings.imageConcurrency);
+    }
     // 抓取方式与凭据（HTTP 模式免 Chrome 就靠这两项）
     if (this.options.settings.cookie?.trim()) env.ZHIHU_STUDIO_COOKIE = this.options.settings.cookie.trim();
     if (this.options.settings.signerCmd?.trim()) env.ZHIHU_STUDIO_SIGNER_CMD = this.options.settings.signerCmd.trim();

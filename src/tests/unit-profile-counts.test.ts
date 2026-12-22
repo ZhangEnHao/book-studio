@@ -54,7 +54,7 @@ class Sink:
     def stats(self, **k): pass
 
 class Probe(hd.HttpDriver):
-    def _get_html(self, url, retries=None):
+    def _get_html(self, url, retries=None, kind=""):
         # 真实主页结构（2026-12-14 实测，去掉无关脚本）：
         # 1) 资料在 entities.users.<token>，字段是 camelCase，且**没有任何计数**；
         # 2) 「回答 188 / 文章 0 / 想法 111」只出现在标签栏（与 og:description 的回答数）。

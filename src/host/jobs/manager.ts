@@ -424,9 +424,34 @@ export class TaskManager {
       // 归因预算：这几项决定「还能快多少」，所以每条都写进日志（界面不展示）
       const seconds = Math.max(0.001, (finishedAt - startedAt) / 1000);
       const perMinute = (summary.itemCount ?? 0) / seconds * 60;
+      const kindLabel: Record<string, string> = {
+        list: '列表',
+        detail: '正文',
+        image: '图片',
+        comment: '评论',
+        profile: '资料',
+        gap: '翻页等待',
+        other: '其他',
+      };
+      const kinds = Object.entries(metrics.byKind ?? {});
+      const requestParts = kinds
+        .filter(([kind, bucket]) => kind !== 'gap' && bucket.requests > 0)
+        .map(
+          ([kind, bucket]) =>
+            `${kindLabel[kind] ?? kind} ${bucket.requests} 条 ${(bucket.requestMs / 1000).toFixed(1)}s`,
+        );
+      const gapMs = kinds
+        .filter(([kind]) => kind === 'gap')
+        .reduce((sum, [, bucket]) => sum + bucket.sleepMs, 0);
+      const requestSleepMs = Math.max(0, metrics.sleepMs - gapMs);
+      const requestBreakdown = requestParts.length ? `（${requestParts.join(' · ')}）` : '';
+      const sleepBreakdown = gapMs > 0
+        ? `（其中翻页等待 ${(gapMs / 1000).toFixed(1)}s${requestSleepMs > 0 ? `，请求间等待 ${(requestSleepMs / 1000).toFixed(1)}s` : ''}）`
+        : '';
       logger.info(
-        `统计：命令 ${metrics.calls} 次（失败 ${metrics.failed}）· 请求 ${metrics.requests} 条`
-          + ` · 包内睡眠 ${(metrics.sleepMs / 1000).toFixed(1)}s · 请求耗时 ${(metrics.requestMs / 1000).toFixed(1)}s`
+        `统计：命令 ${metrics.calls} 次（失败 ${metrics.failed}）· 请求 ${metrics.requests} 条${requestBreakdown}`
+          + ` · 包内睡眠 ${(metrics.sleepMs / 1000).toFixed(1)}s${sleepBreakdown}`
+          + ` · 请求耗时 ${(metrics.requestMs / 1000).toFixed(1)}s`
           + ` · ${perMinute.toFixed(1)} 篇/分钟`,
         { stage: 'report' },
       );

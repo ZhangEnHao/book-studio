@@ -72,13 +72,14 @@ class Sink:
     def item(self, item):
         self.send({"t": "item", "item": item})
 
-    def stats(self, ms=0, sleep_ms=0, status=0, bytes_=0, url=""):
+    def stats(self, ms=0, sleep_ms=0, status=0, bytes_=0, url="", kind=""):
         """S3：上报一条 HTTP 请求的实测事实（可选事件，协议次版本 +1）。
 
         契约：
         - 必须在 result 之前发出，因为宿主收到 result 就结束读取；
         - 任何一项都不能因为取值异常而抛错——观测失败不允许拖垮抓取；
         - 字段名用宿主约定的驼峰（sleepMs），Python 侧入参用下划线。
+        - `kind`（列表/正文/图片/翻页等待…）是可选的归因标签，旧宿主忽略也无害。
         """
         def _num(value):
             try:
@@ -97,6 +98,8 @@ class Sink:
         }
         if url:
             payload["url"] = str(url)
+        if kind:
+            payload["kind"] = str(kind)
         self.send({"t": "stats", "req": payload})
 
     def result(self, data):

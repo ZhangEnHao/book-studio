@@ -363,6 +363,7 @@ const detailStage: StageDef = {
         title: ref.title ?? '',
         question: ref.question ?? '',
         imageMode: task.imageMode,
+        imageConcurrency: state.settings.imageConcurrency,
         assetsDir: store.assetsDir,
         driver: task.fetchDriver ?? state.settings.fetchDriver,
       }, {});
