@@ -18,8 +18,8 @@ import { discoverWords, type DiscoverOptions } from './discover.js';
 
 export const OTHER_TOPIC = '其他';
 export const SERIES_TOPIC = '系列专题';
-/** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀；4=单词主题 + 新词发现兜底；5=平台/写作分层 + 发现层标题准入；6=自动发现仅候选、人工表才建主题。 */
-export const CLASSIFIER_VERSION = 6;
+/** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀；4=单词主题 + 新词发现兜底；5=平台/写作分层 + 发现层标题准入；6=自动发现仅候选、人工表才建主题；7=语料 IDF 加权。 */
+export const CLASSIFIER_VERSION = 7;
 /** 归入具体主题所需的最低分（规则文件里的 `minScore` 才是权威值，这里只作默认）。 */
 export const MIN_SCORE = 3;
 
@@ -144,6 +144,91 @@ function strongHits(text: string, strong: string[]): number {
     if (countOccurrences(text, word)) total += 1;
   }
   return total;
+}
+
+/** 语料级 IDF：一个词出现在越多文章里，区分度越低。 */
+interface CorpusStats {
+  idf: Map<string, number>;
+}
+
+function buildCorpusStats(items: ItemRecord[], rules: ClassifyRules): CorpusStats {
+  const words = new Set<string>();
+  for (const topic of rules.topics) for (const word of topic.keywords ?? []) if (word) words.add(word);
+  for (const word of rules.strongKeywords ?? []) if (word) words.add(word);
+
+  const total = items.length || 1;
+  const df = new Map<string, number>();
+  for (const word of words) df.set(word, 0);
+  for (const item of items) {
+    const text = `${item.title ?? ''} ${plainText(item.bodyMd ?? '', rules.bodyLimit || 6000)}`.toLowerCase();
+    for (const word of words) {
+      if (countOccurrences(text, word) > 0) df.set(word, (df.get(word) ?? 0) + 1);
+    }
+  }
+
+  const idf = new Map<string, number>();
+  for (const word of words) {
+    const seen = df.get(word) ?? 0;
+    // 出现在所有文章里的词仍有 0.75 的低权重；越少见权重越高。
+    // 下限不能太低，否则单篇新文章里的明确标题词会被 minScore 误杀。
+    idf.set(word, Math.log((total + 1) / (seen + 1)) + 0.75);
+  }
+  return { idf };
+}
+
+function weightedHits(text: string, keywords: string[], idf: Map<string, number>, cap?: number): number {
+  if (!text) return 0;
+  let total = 0;
+  let raw = 0;
+  for (const word of keywords) {
+    if (!word) continue;
+    const count = countOccurrences(text, word);
+    if (!count) continue;
+    const limited = Math.min(count, 5);
+    total += limited * (idf.get(word) ?? 1);
+    raw += limited;
+    if (cap && raw >= cap) break;
+  }
+  return total;
+}
+
+/** 语料版打分：与 angleScores 同构，但每个关键词乘以它在当前语料里的 IDF。 */
+function angleScoresInCorpus(title: string, body: string, rules: ClassifyRules, stats: CorpusStats): Record<string, number> {
+  const scores: Record<string, number> = {};
+  const head = title ?? '';
+  const tail = (body ?? '').slice(0, rules.bodyLimit || 6000);
+  const strong = rules.strongKeywords ?? [];
+  for (const topic of rules.topics) {
+    const keywords = topic.keywords ?? [];
+    const headScore = weightedHits(head, keywords, stats.idf, 12) * (rules.titleWeight || 4);
+    const strongOfTopic = strong.filter((word) => keywords.includes(word));
+    const strongBoost = strongOfTopic.length ? weightedHits(head, strongOfTopic, stats.idf, 6) * 2 : 0;
+    const bodyScore = weightedHits(tail, keywords, stats.idf, 8);
+    scores[topic.name] = headScore + strongBoost + bodyScore;
+  }
+  return scores;
+}
+
+function classifyTextInCorpus(
+  title: string,
+  body: string,
+  minScore: number | undefined,
+  rules: ClassifyRules,
+  stats: CorpusStats,
+): [string, number] {
+  const scores = angleScoresInCorpus(title, body, rules, stats);
+  const floor = minScore ?? rules.minScore ?? 3;
+  let bestName = OTHER_TOPIC;
+  let bestScore = 0;
+  for (const topic of rules.topics) {
+    const score = scores[topic.name] ?? 0;
+    if (score > bestScore) {
+      bestName = topic.name;
+      bestScore = score;
+    }
+  }
+  if (bestScore <= 0 || bestScore < floor) return [OTHER_TOPIC, bestScore];
+  return [bestName, bestScore];
 }
 
 /** 各主题的得分：标题命中权重更高，强信号词再额外 ×2，正文只取前 bodyLimit 字。 */
@@ -292,6 +377,7 @@ export function buildTopics(
   const seriesBucket = new Map<string, Array<[number | null, string]>>();
   const assignments = new Map<string, { topic: string; score: number; series?: string }>();
   const itemById = new Map(items.map((item) => [String(item.id), item]));
+  const corpus = buildCorpusStats(items, rules);
 
   for (const item of items) {
     const [name, number] = seriesMarker(item.title ?? '');
@@ -306,7 +392,7 @@ export function buildTopics(
       assignments.set(String(item.id), { topic: item.topic, score: 0, series: name });
       continue;
     }
-    const [topic, score] = classifyText(item.title ?? '', bodyOf(item), minScore, rules);
+    const [topic, score] = classifyTextInCorpus(item.title ?? '', bodyOf(item), minScore, rules, corpus);
     item.topic = topic;
     assignments.set(String(item.id), { topic, score });
     const bucket = byTopic.get(topic) ?? [];

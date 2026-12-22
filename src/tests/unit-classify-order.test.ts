@@ -163,7 +163,7 @@ test('单词主题：写作能力不再掉进其他或新词发现', () => {
 test('单词主题：过宽关键词不再误归类', () => {
   const cases: Array<[string, string]> = [
     ['不轻易说重话、没有语言暴力的习惯，怎么做到？', '其他'],
-    ['如何避免自认为思想境界高于他人而产生的优越感？', '其他'],
+    ['如何避免自认为思想境界高于他人而产生的优越感？', '心理'],
   ];
   for (const [title, expected] of cases) {
     const [topic] = classifyText(title, '');
@@ -180,6 +180,45 @@ test('分类签名随规则变化，规则升级会让旧缓存失效', () => {
     classifySignature({ ...rules, strongKeywords: [...rules.strongKeywords, '测试词'] }),
     signature,
   );
+});
+
+test('语料 IDF：多数文章都出现的泛词不再压过标题明确词', () => {
+  const genericBody = '孩子 家庭 朋友 生活 父母 做饭 旅行 宠物';
+  const items = [
+    item({ id: '1', title: '如何评价这部动漫？', bodyMd: genericBody }),
+    item({ id: '2', title: '孩子教育问题', bodyMd: genericBody }),
+    item({ id: '3', title: '家庭生活琐事', bodyMd: genericBody }),
+    item({ id: '4', title: '朋友相处技巧', bodyMd: genericBody }),
+    item({ id: '5', title: '父母做饭旅行', bodyMd: genericBody }),
+  ];
+  const result = buildTopics(items, undefined, loadClassifyRules());
+  assert.equal(result.assignments.get('1')?.topic, '影视', '标题里的「动漫」应胜过正文泛词');
+});
+
+test('签名包含语料 IDF 算法版本', () => {
+  assert.match(classifySignature(loadClassifyRules()), /"classifier":7/);
+});
+
+test('语料 IDF：单篇文章有明确标题时仍能归类', () => {
+  const items = [item({ id: '1', title: '如何评价这部动漫？', bodyMd: '随便写写' })];
+  const result = buildTopics(items, undefined, loadClassifyRules());
+  assert.equal(result.assignments.get('1')?.topic, '影视');
+});
+
+test('通用词表：常见主题词不依赖具体人名也能命中', () => {
+  const items = [
+    item({ id: '1', title: '如何评价国漫作品？', bodyMd: '随便写写' }),
+    item({ id: '2', title: '怎么丢掉学历崇拜？', bodyMd: '随便写写' }),
+    item({ id: '3', title: '如何理解女性困境？', bodyMd: '随便写写' }),
+    item({ id: '4', title: '无法释怀怎么办？', bodyMd: '随便写写' }),
+    item({ id: '5', title: '如何避免产生优越感？', bodyMd: '随便写写' }),
+  ];
+  const result = buildTopics(items, undefined, loadClassifyRules());
+  assert.equal(result.assignments.get('1')?.topic, '影视');
+  assert.equal(result.assignments.get('2')?.topic, '教育');
+  assert.equal(result.assignments.get('3')?.topic, '社会');
+  assert.equal(result.assignments.get('4')?.topic, '心理');
+  assert.equal(result.assignments.get('5')?.topic, '心理');
 });
 
 test('默认排序：评论数降序 → 点赞降序', () => {
