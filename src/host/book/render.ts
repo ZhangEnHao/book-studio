@@ -737,6 +737,7 @@ body {
 .toc-toggle:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
 .toc-items[hidden] { display: none; }
 main { min-width: 0; width: 100%; max-width: 980px; padding: 28px clamp(16px, 4vw, 56px) 80px; }
+.layout.single-file main { max-width: none; }
 h1, h2, h3, h4, h5, h6 { overflow-wrap: anywhere; }
 h1 { font-size: 1.7em; line-height: 1.35; margin: 0.2em 0 0.6em; }
 h2 { font-size: 1.25em; margin: 1.4em 0 0.6em; }
@@ -788,7 +789,7 @@ function htmlShell(options: {
 <style>${HTML_CSS}</style>
 </head>
 <body>
-<div class="layout">
+<div class="${options.singleFile ? 'layout single-file' : 'layout'}">
 <aside class="sidebar">
 <h2>目录</h2>
 <ul>${options.toc}</ul>

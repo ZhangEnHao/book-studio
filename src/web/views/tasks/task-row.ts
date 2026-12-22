@@ -79,10 +79,12 @@ export function createTaskRow(model: TaskRowModel, handlers: TaskRowHandlers): T
   const commentChip = el('span', { class: 'chip accent' }, '含评论');
   const flatChip = el('span', { class: 'chip' }, '平铺');
   const offlineChip = el('span', { class: 'chip warn' }, '离线');
-  const targetLine = el('div', { class: 'sub' });
-  const messageLine = el('div', { class: 'sub' });
+  const targetText = el('span', { class: 'task-info-text task-info-target' });
+  const messageText = el('span', { class: 'task-info-text task-info-message' });
+  // 目标链接、实时进度 / 完成摘要、总用时共用同一行：运行态多出来的文字不能把卡片撑高。
+  const targetLine = el('div', { class: 'sub task-info' }, targetText, messageText, durationChip);
   const bar = el('i', { 'data-bar': id, style: 'width:0%' });
-  const barWrap = el('div', { class: 'progress', style: 'margin-top:8px' }, bar);
+  const barWrap = el('div', { class: 'progress' }, bar);
   const stageStrip = createStageStrip();
 
   const button = (label: string, variant: string, handler: () => void): HTMLButtonElement => {
@@ -116,9 +118,8 @@ export function createTaskRow(model: TaskRowModel, handlers: TaskRowHandlers): T
     el(
       'div',
       {},
-      el('div', { class: 'title' }, titleText, statusChip, durationChip, kindChip, commentChip, flatChip, offlineChip),
+      el('div', { class: 'title' }, titleText, statusChip, kindChip, commentChip, flatChip, offlineChip),
       targetLine,
-      messageLine,
       barWrap,
       stageStrip.root,
     ),
@@ -134,7 +135,6 @@ export function createTaskRow(model: TaskRowModel, handlers: TaskRowHandlers): T
     commentChip.style.display = next.config.withComments ? '' : 'none';
     flatChip.style.display = next.config.flat ? '' : 'none';
     offlineChip.style.display = next.config.offline ? '' : 'none';
-    targetLine.textContent = next.config.target || '（还没填链接）';
     root.classList.toggle('selected', Boolean(next.editing));
     patchLive(next);
   }
@@ -149,8 +149,12 @@ export function createTaskRow(model: TaskRowModel, handlers: TaskRowHandlers): T
     durationChip.style.display = durationChip.textContent ? '' : 'none';
 
     const message = rowMessage(next);
-    messageLine.textContent = message;
-    messageLine.style.display = message ? '' : 'none';
+    const target = next.config.target || '（还没填链接）';
+    targetText.textContent = target;
+    messageText.textContent = message;
+    messageText.style.display = message ? '' : 'none';
+    targetLine.classList.toggle('has-message', Boolean(message));
+    targetLine.title = message ? `${message} · ${target}` : target;
 
     // 进度条只属于「正在跑的那一个」：其余行连灰色轨道都不留，
     // 否则一个任务开跑时整页都像在跑（用户只能靠蓝色填充分辨谁真有进度）

@@ -143,3 +143,14 @@ test('生成的 HTML：左侧目录的每个主题都有可收起开关，主题
   assert.match(single, /class="toc-topic-link" href="#topic-主题一" data-page>主题一<\/a>/, '单文件版主题标题应保留页内链接');
   assert.match(index, /aria-controls="toc-items-1"[\s\S]*?<ul class="toc-items" id="toc-items-1">[\s\S]*?第一篇回答[\s\S]*?<\/ul>/, '收起按钮应控制对应主题的篇目');
 });
+
+test('生成的 HTML：单文件版正文撑满右侧，多页版保持原有阅读宽度', () => {
+  const ctx = sampleContext();
+  const index = buildHtmlPages(ctx).find((page) => page.file === 'index.html')!.html;
+  const single = buildSingleFileHtml(ctx, new Map());
+
+  assert.match(single, /<div class="layout single-file">/, '单文件版应标记自己的布局');
+  assert.doesNotMatch(index, /class="layout single-file"/, '多页版不应套用单文件版宽布局');
+  assert.match(rule(styleOf(single), '.layout.single-file main'), /max-width:\s*none/, '单文件版正文栏应解除 980px 上限');
+  assert.match(rule(styleOf(index), 'main'), /max-width:\s*980px/, '多页版仍保持易读的正文宽度');
+});

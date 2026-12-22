@@ -46,3 +46,24 @@ test('样式不变量：任务列表预留滚动条槽位，出现滚动条时�
   assert.match(list, /scrollbar-gutter:\s*stable/, '必须预留滚动条槽位，运行中列表出现滚动条不该导致重排');
   assert.match(block('.task-row {'), /flex:\s*0 0 auto/, '任务行应保持自然高度，由列表滚动而不是压缩行');
 });
+
+test('样式不变量：任务行运行信息不新增占位，运行与普通态高度来源相同', () => {
+  const row = block('.task-row {');
+  assert.match(row, /position:\s*relative/);
+
+  const info = block('.task-row .task-info {');
+  assert.match(info, /display:\s*flex/);
+  assert.match(info, /min-height:\s*20px/, '信息行应与普通态固定高度一致');
+  const infoText = block('.task-row .task-info-text {');
+  assert.match(infoText, /white-space:\s*nowrap/, '运行提示再长也不能换行把卡片撑高');
+  assert.match(infoText, /overflow:\s*hidden/);
+  assert.match(infoText, /text-overflow:\s*ellipsis/);
+
+  const progress = block('.task-row .progress {');
+  assert.match(progress, /position:\s*absolute/, '进度条必须脱离文档流，不能把卡片撑高');
+  assert.match(progress, /bottom:\s*4px/);
+  assert.doesNotMatch(progress, /margin-top/);
+
+  const stages = block('.task-row .stage-strip {');
+  assert.match(stages, /min-height:\s*var\(--stage-min\)/, '阶段标签区要预留固定高度，追加耗时不增加行数高度');
+});

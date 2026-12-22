@@ -747,6 +747,62 @@ test('任务行：每个阶段标签都显示耗时，收尾不再只显示「0 
   store.setTasks(taskSnapshot as never);
 });
 
+test('任务行：运行态与普通态共用一行信息，进度和耗时不会新增行', () => {
+  store.setTasks({
+    tasks: [{ config: taskSnapshot.tasks[0]!.config, runtime: { taskId: 'task-1', status: 'idle' } }],
+    activeRun: null,
+  } as never);
+  const view = views.tasks.mountTasksView(ctx as never);
+  const element = asElement(view.root);
+  view.update((store as unknown as { state: never }).state);
+
+  const idleRow = element.querySelectorAll('.task-row')[0];
+  assert.ok(idleRow, '应有任务行');
+  assert.equal(idleRow.querySelectorAll('.sub').length, 1, '普通态只应有一行辅助信息');
+  const idleInfo = idleRow.querySelector('.task-info');
+  assert.ok(idleInfo, '普通态应显示信息行');
+  assert.match(idleInfo!.textContent ?? '', /www\.zhihu\.com\/people\/demo/, '普通态信息行显示目标链接');
+  assert.equal(idleRow.querySelector('.progress')?.style.display, 'none', '普通态不显示进度条');
+  assert.doesNotMatch(idleRow.querySelector('.title')?.textContent ?? '', /已运行/, '耗时不应挤进标题行改变高度');
+
+  const startedAt = Date.now() - 65000;
+  store.setTasks({
+    tasks: [
+      {
+        config: taskSnapshot.tasks[0]!.config,
+        runtime: {
+          taskId: 'task-1',
+          status: 'running',
+          runId: 'r-layout',
+          startedAt,
+          message: '开始运行',
+        },
+      },
+    ],
+    activeRun: { taskId: 'task-1', runId: 'r-layout' },
+  } as never);
+  store.setProgress('task-1', {
+    runId: 'r-layout', taskId: 'task-1', stage: 'detail', stageTitle: '取正文',
+    status: 'progress', done: 1, total: 2,
+    message: '正在抓取正文，说明文字再长也只占这一行，不能把任务卡片撑高',
+    updatedAt: Date.now(), startedAt,
+  } as never);
+  view.update((store as unknown as { state: never }).state);
+
+  const runningRow = element.querySelectorAll('.task-row')[0];
+  assert.ok(runningRow, '运行中仍应有任务行');
+  assert.equal(runningRow.querySelectorAll('.sub').length, 1, '运行态也不能多出一行说明');
+  const runningInfo = runningRow.querySelector('.task-info');
+  assert.ok(runningInfo, '运行态应复用同一信息行');
+  assert.match(runningInfo!.textContent ?? '', /www\.zhihu\.com\/people\/demo/, '运行态仍保留目标链接');
+  assert.match(runningInfo!.textContent ?? '', /取正文：正在抓取正文/, '运行信息应显示在同一行');
+  assert.match(runningInfo!.textContent ?? '', /已运行\s*1m5s/, '运行耗时并入同一行右侧，不新增高度');
+  assert.doesNotMatch(runningRow.querySelector('.title')?.textContent ?? '', /已运行/, '标题行不显示耗时，避免换行撑高卡片');
+  assert.notEqual(runningRow.querySelector('.progress')?.style.display, 'none', '运行中显示贴在底边的进度条');
+
+  store.setTasks(taskSnapshot as never);
+});
+
 test('任务视图：任务行有「打开目录」，点了会请服务端打开该任务的产物目录', async () => {
   store.setTasks(taskSnapshot as never);
   const view = views.tasks.mountTasksView(ctx as never);
