@@ -320,8 +320,8 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
     return store?.store.state ?? null;
   }
 
-  function currentTasks(): TaskRowModel[] {
-    const state = currentState();
+  function currentTasks(current?: AppState): TaskRowModel[] {
+    const state = current ?? currentState();
     if (!state) return [];
     const editingId = draft?.persisted ? draft.config.id : '';
     return state.tasks.tasks.map((entry) => ({
@@ -329,7 +329,7 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
       runtime: entry.runtime,
       progress: state.progress.get(entry.config.id) ?? entry.runtime?.progress,
       stages: state.stages.get(entry.config.id) ?? entry.runtime?.stages,
-      running: state.tasks.activeRun?.taskId === entry.config.id,
+      running: state.tasks.activeRuns.some((run) => run.taskId === entry.config.id),
       editing: editingId === entry.config.id,
     }));
   }
@@ -402,7 +402,11 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
       'div',
       { class: 'card-head' },
       el('h2', {}, `任务（${state.tasks.tasks.length}）`),
-      el('span', { class: 'chip' }, state.tasks.activeRun ? '有任务在运行' : '空闲'),
+      el(
+        'span',
+        { class: 'chip' },
+        state.tasks.activeRuns.length ? `有 ${state.tasks.activeRuns.length} 个任务在运行` : '空闲',
+      ),
       el('div', { class: 'spacer' }),
       createButton('新建任务', {
         variant: 'primary',
@@ -415,7 +419,7 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
     }
     fill(listCard, head, body);
     listSignature = '';
-    renderRows(currentTasks());
+    renderRows(currentTasks(state));
     const nextList = listCard.querySelector('.task-list');
     if (nextList instanceof HTMLElement) nextList.scrollTop = previousScrollTop;
   }
@@ -427,14 +431,14 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
     update(state) {
       const nextShell = JSON.stringify({
         count: state.tasks.tasks.length,
-        active: state.tasks.activeRun?.taskId ?? '',
+        active: state.tasks.activeRuns.map((run) => `${run.taskId}:${run.runId}`).join(','),
       });
       if (nextShell !== shellSignature) {
         shellSignature = nextShell;
         renderShell(state);
         return;
       }
-      renderRows(currentTasks());
+      renderRows(currentTasks(state));
     },
     destroy() {
       drawer?.destroy();

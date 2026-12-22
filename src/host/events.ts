@@ -23,7 +23,8 @@ export class EventBus {
   private nextId = 1;
   private pendingLogs: LogEntry[] = [];
   private pendingState: unknown[] = [];
-  private pendingProgress: unknown[] = [];
+  /** 按任务合并：同一任务只留最后一条进度，不同任务互不覆盖。 */
+  private pendingProgress = new Map<string, unknown>();
   private timer: NodeJS.Timeout | null = null;
 
   subscribe(send: (kind: EventKind, payload: unknown) => void): () => void {
@@ -53,7 +54,8 @@ export class EventBus {
 
   progress(payload: unknown): void {
     if (!this.subscribers.size) return;
-    this.pendingProgress.push(payload);
+    const taskId = (payload as { taskId?: string } | null)?.taskId ?? '';
+    this.pendingProgress.set(taskId, payload);
     this.schedule();
   }
 
@@ -85,11 +87,11 @@ export class EventBus {
       this.pendingLogs = [];
       this.broadcast('log', batch);
     }
-    if (this.pendingProgress.length) {
-      // 进度只保留最后一条，中间态对界面没有意义
-      const last = this.pendingProgress[this.pendingProgress.length - 1];
-      this.pendingProgress = [];
-      this.broadcast('progress', last);
+    if (this.pendingProgress.size) {
+      // 同一任务只保留最后一条（中间态对界面没有意义），不同任务都要送到
+      const batch = [...this.pendingProgress.values()];
+      this.pendingProgress.clear();
+      for (const payload of batch) this.broadcast('progress', payload);
     }
     if (this.pendingState.length) {
       const last = this.pendingState[this.pendingState.length - 1];
@@ -101,6 +103,7 @@ export class EventBus {
   close(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    this.pendingProgress.clear();
     this.subscribers.clear();
   }
 }

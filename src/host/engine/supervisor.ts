@@ -37,6 +37,8 @@ export interface SupervisorOptions {
   dataDir: string;
   runtimeDir: string;
   logger: ScopedLogger;
+  /** 同一引擎包同时跑多个实例时用来区分端口文件与日志文件。 */
+  instanceId?: string;
 }
 
 interface PortHandshake {
@@ -97,7 +99,8 @@ export class EngineSupervisor {
     this.state = 'starting';
     this.lastError = undefined;
     ensureDir(runtimeDir);
-    const portFile = path.join(runtimeDir, `pack-${pack.id}.port`);
+    const suffix = this.options.instanceId ? `-${this.options.instanceId}` : '';
+    const portFile = path.join(runtimeDir, `pack-${pack.id}${suffix}.port`);
     try {
       fs.rmSync(portFile, { force: true });
     } catch {
@@ -149,7 +152,7 @@ export class EngineSupervisor {
         .replaceAll('{dataDir}', this.options.dataDir);
     }
 
-    this.logFile = path.join(runtimeDir, `engine-${pack.id}.log`);
+    this.logFile = path.join(runtimeDir, `engine-${pack.id}${suffix}.log`);
     let outFd: number | undefined;
     try {
       outFd = fs.openSync(this.logFile, 'a');

@@ -1,8 +1,8 @@
 /**
  * 任务管理器：任务配置持久化 + 运行编排 + 运行态广播。
  *
- * 同一时刻只跑一个任务：知乎同一浏览器会话串行抓取既稳又快（并发只会把风控招来），
- * 而且两个任务写同一个工作区目录会互相踩。
+ * 多个任务可以同时运行，但联网任务有同时上限（默认 2），离线重排版不占名额：
+ * 每个任务写各自工作区，互不踩；联网任务各自持有独立引擎与运行统计。
  */
 import fsp from 'node:fs/promises';
 
@@ -36,6 +36,20 @@ export interface TaskView {
   config: TaskConfig;
   runtime: TaskRuntime;
 }
+
+export interface ActiveRunRef {
+  taskId: string;
+  runId: string;
+}
+
+interface ActiveRun extends ActiveRunRef {
+  controller: AbortController;
+  offline: boolean;
+  browser: boolean;
+}
+
+/** 同时运行的联网任务上限；离线重排版不联网，不占这个名额。 */
+const MAX_PARALLEL_NETWORK_RUNS = 2;
 
 export function createTask(partial: Partial<TaskConfig> = {}, settings?: AppSettings): TaskConfig {
   const source = partial.source === 'liked' ? 'liked' : 'authored';
@@ -80,9 +94,12 @@ export function taskOrderKey(task: TaskConfig): number {
 export class TaskManager {
   private tasks: TaskConfig[] = [];
   private runtimes = new Map<string, TaskRuntime>();
-  private active: { taskId: string; runId: string; controller: AbortController } | null = null;
-  private supervisor: EngineSupervisor | null = null;
-  private supervisorPackId = '';
+  private activeRuns = new Map<string, ActiveRun>();
+  /** 登录/识别/预览用的共享引擎；与运行中的任务引擎分开，导入凭据时不掐断在跑任务。 */
+  private authSupervisor: EngineSupervisor | null = null;
+  private authSupervisorPackId = '';
+  /** 每个联网运行各一个引擎进程，互不共享端口文件、日志与统计。 */
+  private runSupervisors = new Map<string, EngineSupervisor>();
 
   constructor(
     private readonly config: ConfigStore,
@@ -134,7 +151,7 @@ export class TaskManager {
   }
 
   async remove(taskId: string): Promise<void> {
-    if (this.active?.taskId === taskId) {
+    if (this.activeRuns.has(taskId)) {
       this.cancel(taskId);
     }
     this.tasks = this.tasks.filter((task) => task.id !== taskId);
@@ -147,11 +164,9 @@ export class TaskManager {
     await writeJsonAtomic(this.config.paths.tasksFile, this.tasks, 2);
   }
 
-  snapshot(): { tasks: TaskView[]; activeRun: { taskId: string; runId: string } | null } {
-    return {
-      tasks: this.list(),
-      activeRun: this.active ? { taskId: this.active.taskId, runId: this.active.runId } : null,
-    };
+  snapshot(): { tasks: TaskView[]; activeRuns: ActiveRunRef[] } {
+    const activeRuns: ActiveRunRef[] = [...this.activeRuns.values()].map(({ taskId, runId }) => ({ taskId, runId }));
+    return { tasks: this.list(), activeRuns };
   }
 
   emitState(): void {
@@ -164,25 +179,47 @@ export class TaskManager {
     const packs = loadPacks([this.config.paths.packsDir, this.config.paths.userPacksDir]);
     const pack = pickPack(packs, settings);
     if (!pack) throw new EngineError('NO_PACK', '没有找到任何引擎包（packs/ 目录为空）');
-    if (this.supervisor && this.supervisorPackId === pack.manifest.id) return this.supervisor;
+    if (this.authSupervisor && this.authSupervisorPackId === pack.manifest.id) return this.authSupervisor;
+    this.authSupervisor = this.createSupervisor(pack, settings);
+    this.authSupervisorPackId = pack.manifest.id;
+    return this.authSupervisor;
+  }
+
+  /** 为一次任务运行创建独立引擎实例（独立端口文件、日志、进程与统计）。 */
+  private createRunSupervisor(runId: string): EngineSupervisor {
+    const settings = this.config.get();
+    const packs = loadPacks([this.config.paths.packsDir, this.config.paths.userPacksDir]);
+    const pack = pickPack(packs, settings);
+    if (!pack) throw new EngineError('NO_PACK', '没有找到任何引擎包（packs/ 目录为空）');
+    return this.createSupervisor(pack, settings, runId);
+  }
+
+  private createSupervisor(pack: PackSource, settings: AppSettings, instanceId?: string): EngineSupervisor {
     const probed = probePack(pack, settings);
     // 设置里配置的额外环境变量覆盖到包上（自建镜像/签名器等高级用法）
     if (settings.packEnv && Object.keys(settings.packEnv).length) {
       probed.runtime = { ...probed.runtime, env: { ...(probed.runtime.env ?? {}), ...settings.packEnv } };
     }
-    this.supervisor = new EngineSupervisor({
+    return new EngineSupervisor({
       pack: probed,
       settings,
       dataDir: this.config.paths.dataDir,
       runtimeDir: this.config.paths.runDir,
       logger: new ScopedLogger(this.logBus, { source: `engine:${pack.manifest.id}`, scope: 'supervisor' }),
+      instanceId,
     });
-    this.supervisorPackId = pack.manifest.id;
-    return this.supervisor;
   }
 
   engineStatus(): ReturnType<EngineSupervisor['status']> | null {
-    return this.supervisor?.status() ?? null;
+    return this.authSupervisor?.status() ?? [...this.runSupervisors.values()][0]?.status() ?? null;
+  }
+
+  /** 与引擎包 adapter._want_mode 保持一致：决定这次运行会不会占用浏览器。 */
+  private isBrowserMode(task: TaskConfig, settings: AppSettings): boolean {
+    const driver = task.fetchDriver ?? settings.fetchDriver ?? 'auto';
+    if (driver === 'browser') return true;
+    if (driver === 'http') return false;
+    return !(settings.cookie ?? '').trim();
   }
 
   /**
@@ -193,6 +230,9 @@ export class TaskManager {
    * 不重启的话引擎一直按「没有 Cookie」跑浏览器模式——这正是之前「导入了却不生效」的原因。
    */
   async login(taskIdless?: { timeoutMs?: number }): Promise<{ loggedIn: boolean; name: string }> {
+    if ([...this.activeRuns.values()].some((run) => run.browser)) {
+      throw new Error('有任务正在使用浏览器运行，请先等它结束或取消后再登录');
+    }
     const supervisor = this.ensureSupervisor();
     const logger = new ScopedLogger(this.logBus, { source: 'engine', scope: 'auth' });
     const client = await supervisor.ensureReady();
@@ -240,8 +280,8 @@ export class TaskManager {
     }
     this.config.update({ cookie });
     logger.info(`已从浏览器导入 Cookie（${cookie.length} 字节），HTTP 模式可用`);
-    // 重启引擎让新 Cookie 生效（环境变量只在进程启动时读取）
-    await this.supervisor?.restart().catch(() => undefined);
+    // 只重启登录/识别用的引擎，不掐断正在跑的任务；新任务启动时会读到新凭据
+    await this.authSupervisor?.restart().catch(() => undefined);
     return { ok: true, cookie, note };
   }
 
@@ -294,14 +334,29 @@ export class TaskManager {
 
   // ---------------------------------------------------------------- 运行
   isBusy(): boolean {
-    return this.active !== null;
+    return this.activeRuns.size > 0;
   }
 
   async start(taskId: string, overrides: Partial<TaskConfig> = {}): Promise<{ runId: string }> {
     const base = this.get(taskId);
     if (!base) throw new Error('任务不存在');
-    if (this.active) {
-      throw new Error(`已有任务在运行（${this.active.taskId}），请等它结束或先取消`);
+    if (this.activeRuns.has(taskId)) {
+      throw new Error(`这个任务已经在运行（${taskId}），请等它结束或先取消`);
+    }
+    const settings = this.config.get();
+    const offline = Boolean(overrides.offline ?? base.offline);
+    const browser = !offline && this.isBrowserMode(createTask({ ...base, ...overrides, id: base.id }, settings), settings);
+    if (!offline) {
+      const networkRuns = [...this.activeRuns.values()].filter((run) => !run.offline);
+      if (browser && networkRuns.length > 0) {
+        throw new Error('浏览器模式一次只运行一个任务，请等其它任务结束或先取消');
+      }
+      if (!browser && networkRuns.some((run) => run.browser)) {
+        throw new Error('有任务正在使用浏览器运行，请等它结束或先取消');
+      }
+      if (networkRuns.length >= MAX_PARALLEL_NETWORK_RUNS) {
+        throw new Error(`同时最多运行 ${MAX_PARALLEL_NETWORK_RUNS} 个联网任务，请等其中一个结束或先取消`);
+      }
     }
     // 重新运行的任务回到列表最前（和新建任务一样），并落盘：重启后顺序还在。
     // 只记「最近运行时间」，不动 createdAt，也不把 overrides 里的临时参数写进配置。
@@ -309,10 +364,10 @@ export class TaskManager {
     const bumpedIndex = this.tasks.findIndex((task) => task.id === taskId);
     this.tasks[bumpedIndex] = bumped;
     await this.persist();
-    const task = createTask({ ...bumped, ...overrides, id: base.id }, this.config.get());
+    const task = createTask({ ...bumped, ...overrides, id: base.id }, settings);
     const runId = newId('run');
     const controller = new AbortController();
-    this.active = { taskId, runId, controller };
+    this.activeRuns.set(taskId, { taskId, runId, controller, offline, browser });
     const startedAt = Date.now();
     this.setRuntime(taskId, { taskId, status: 'running', runId, startedAt, message: '开始运行' });
     this.emitState();
@@ -398,14 +453,15 @@ export class TaskManager {
 
     const registry = new StageRegistry(DEFAULT_STAGES);
 
-    // Phase 0：本轮引擎统计。挂到 supervisor 上，由 EngineClient 统一记账——
-    // 这样每一处 call/stream 都自动计入，不需要改动各个调用点。
+    // Phase 0：本轮引擎统计挂在本轮专属 supervisor 上，由 EngineClient 统一记账——
+    // 多任务同时运行时，各自的统计不会互相覆盖。
     const runStats = createRunStats();
-    this.ensureSupervisor().stats = runStats;
-
     try {
       if (!task.offline) {
-        state.engine = (await this.ensureSupervisor().ensureReady()) as BuildState['engine'];
+        const supervisor = this.createRunSupervisor(runId);
+        supervisor.stats = runStats;
+        this.runSupervisors.set(runId, supervisor);
+        state.engine = (await supervisor.ensureReady()) as BuildState['engine'];
       }
       await registry.run(state, hooks, (stage) => {
         currentStage = stage.id;
@@ -513,8 +569,12 @@ export class TaskManager {
       if (cancelled) logger.warn('任务已取消（缓存保留，下次接着跑）');
       else logger.error(`❌ 任务失败：${message}`);
     } finally {
-      this.active = null;
-      this.supervisor?.status();
+      this.activeRuns.delete(task.id);
+      const supervisor = this.runSupervisors.get(runId);
+      if (supervisor) {
+        this.runSupervisors.delete(runId);
+        await supervisor.stop().catch(() => undefined);
+      }
       this.emitState();
     }
   }
@@ -524,12 +584,13 @@ export class TaskManager {
   }
 
   cancel(taskId: string): boolean {
-    if (!this.active || this.active.taskId !== taskId) return false;
-    this.active.controller.abort();
+    const active = this.activeRuns.get(taskId);
+    if (!active) return false;
+    active.controller.abort();
     this.logBus.append('warn', '收到取消请求，正在收尾…', {
       source: 'pipeline',
       taskId,
-      runId: this.active.runId,
+      runId: active.runId,
     });
     return true;
   }
@@ -573,9 +634,11 @@ export class TaskManager {
   }
 
   async shutdown(): Promise<void> {
-    if (this.active) this.active.controller.abort();
-    await this.supervisor?.stop();
-    this.supervisor = null;
+    for (const active of this.activeRuns.values()) active.controller.abort();
+    await Promise.all([...this.runSupervisors.values()].map((supervisor) => supervisor.stop()));
+    this.runSupervisors.clear();
+    await this.authSupervisor?.stop();
+    this.authSupervisor = null;
   }
 }
 

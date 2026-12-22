@@ -148,9 +148,9 @@ class App {
     this.connectionDot.classList.toggle('on', connected);
     const label = document.getElementById('conn-label');
     if (label) label.textContent = connected ? '已连接' : '重连中…';
-    const active = store.state.tasks.activeRun;
-    this.activeLabel.textContent = active
-      ? `运行中：${store.taskConfig(active.taskId)?.target ?? active.taskId}`
+    const activeRuns = store.state.tasks.activeRuns;
+    this.activeLabel.textContent = activeRuns.length
+      ? `运行中：${activeRuns.map((run) => store.taskConfig(run.taskId)?.target ?? run.taskId).join('、')}`
       : '';
   }
 

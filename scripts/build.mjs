@@ -54,6 +54,17 @@ function main() {
 
   pruneStaleTests();
 
+  // 测试用的引擎替身是 .mjs（临时包目录不在项目根下，必须保持 .mjs 才能按 ESM 加载）
+  const helpersSource = path.join(root, 'src', 'tests', 'helpers');
+  const helpersDist = path.join(root, 'dist', 'tests', 'helpers');
+  if (fs.existsSync(helpersSource)) {
+    for (const file of fs.readdirSync(helpersSource)) {
+      if (!file.endsWith('.mjs')) continue;
+      fs.mkdirSync(helpersDist, { recursive: true });
+      fs.copyFileSync(path.join(helpersSource, file), path.join(helpersDist, file));
+    }
+  }
+
   console.log('构建完成。启动：node dist/host/main.js');
 }
 

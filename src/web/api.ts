@@ -40,7 +40,7 @@ export class ApiError extends Error {
 
 export interface TaskSnapshot {
   tasks: Array<{ config: TaskConfig; runtime: TaskRuntime }>;
-  activeRun: { taskId: string; runId: string } | null;
+  activeRuns: Array<{ taskId: string; runId: string }>;
 }
 
 export interface LogsPayload {

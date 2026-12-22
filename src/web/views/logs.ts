@@ -15,7 +15,6 @@ import type { ViewContext, ViewInstance } from '../main.js';
 export function mountLogsView(ctx: ViewContext): ViewInstance {
   const root = el('section', { class: 'view view-logs' });
   const summary = el('div', { class: 'card tight' });
-  const stageStrip = createStageStrip();
   const console = new LogConsole(store.state.filter, {
     onClear: async () => {
       try {
@@ -68,42 +67,48 @@ export function mountLogsView(ctx: ViewContext): ViewInstance {
         lastFilterKey = filterKey;
         console.setFilter(state.filter);
       }
-      const active = state.tasks.activeRun;
-      const activeEntry = active ? state.tasks.tasks.find((entry) => entry.config.id === active.taskId) : undefined;
-      const task = activeEntry?.config;
-      const progress = active ? state.progress.get(active.taskId) ?? activeEntry?.runtime?.progress : undefined;
+      const activeRuns = state.tasks.activeRuns;
+      const runs = activeRuns.map((run) => {
+        const entry = state.tasks.tasks.find((item) => item.config.id === run.taskId);
+        const progress = state.progress.get(run.taskId) ?? entry?.runtime?.progress;
+        const stages = state.stages.get(run.taskId) ?? entry?.runtime?.stages;
+        return { run, name: entry?.config.name || entry?.config.target || run.taskId, progress, stages };
+      });
       const key = JSON.stringify({
-        active: active?.runId,
-        stage: progress?.stage,
-        status: progress?.status,
-        done: progress?.done,
-        total: progress?.total,
-        msg: progress?.message,
+        active: runs.map((item) => [item.run.taskId, item.run.runId, item.progress?.stage, item.progress?.done, item.progress?.total, item.progress?.status, item.progress?.message]),
         counts: state.logCounts,
       });
       if (key === lastSummaryKey) return;
       lastSummaryKey = key;
 
-      // 阶段标签带每个节点的实际耗时（跑动中显示实时值），跑完也不消失
-      const stages = active ? state.stages.get(active.taskId) ?? activeEntry?.runtime?.stages : undefined;
-      stageStrip.update(stages?.length ? stages : progress ? [progress] : []);
-
-      const percent = progress && progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0;
-      summary.replaceChildren(
-        el(
-          'div',
-          { class: 'card-head', style: 'margin-bottom:8px' },
-          el('h3', {}, active ? `运行中：${task?.name || task?.target || active.taskId}` : '空闲（没有任务在运行）'),
-          progress ? el('span', { class: 'chip accent' }, `${progress.stageTitle} ${percent}%`) : el('span', {}),
-          el('div', { class: 'spacer' }),
-          el('span', { class: 'chip' }, `日志 ${state.logs.length} 行`),
-          el('span', { class: 'chip warn' }, `WARN ${state.logCounts.warn ?? 0}`),
-          el('span', { class: 'chip error' }, `ERROR ${state.logCounts.error ?? 0}`),
-        ),
-        stageStrip.root,
-        el('div', { class: 'small muted', style: 'margin-top:6px' }, progress?.message ?? ''),
-        el('div', { class: 'progress', style: 'margin-top:8px' }, el('i', { style: `width:${percent}%` })),
+      const head = el(
+        'div',
+        { class: 'card-head', style: 'margin-bottom:8px' },
+        el('h3', {}, runs.length ? `运行中（${runs.length} 个任务）` : '空闲（没有任务在运行）'),
+        el('div', { class: 'spacer' }),
+        el('span', { class: 'chip' }, `日志 ${state.logs.length} 行`),
+        el('span', { class: 'chip warn' }, `WARN ${state.logCounts.warn ?? 0}`),
+        el('span', { class: 'chip error' }, `ERROR ${state.logCounts.error ?? 0}`),
       );
+      const blocks = runs.map(({ name, progress, stages }) => {
+        const strip = createStageStrip();
+        strip.update(stages?.length ? stages : progress ? [progress] : []);
+        const percent = progress && progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0;
+        return el(
+          'div',
+          { class: 'log-run-block', style: 'margin-top:8px' },
+          el(
+            'div',
+            { class: 'card-head', style: 'margin-bottom:6px' },
+            el('h4', {}, `运行中：${name}`),
+            progress ? el('span', { class: 'chip accent' }, `${progress.stageTitle} ${percent}%`) : el('span', {}),
+          ),
+          strip.root,
+          el('div', { class: 'small muted', style: 'margin-top:6px' }, progress?.message ?? ''),
+          el('div', { class: 'progress', style: 'margin-top:8px' }, el('i', { style: `width:${percent}%` })),
+        );
+      });
+      summary.replaceChildren(head, ...blocks);
     },
     destroy() {
       unsubscribeLog();

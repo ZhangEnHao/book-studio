@@ -130,7 +130,7 @@ const taskSnapshot = {
       runtime: { taskId: 'task-1', status: 'success', message: '完成' },
     },
   ],
-  activeRun: null,
+  activeRuns: [],
 };
 
 const logEntries = [
@@ -457,7 +457,7 @@ test('任务视图：运行状态刷新保留列表滚动位置，不把正在�
         runtime: { taskId: 'task-1', status: 'running', message: '正在抓取' },
       },
     ],
-    activeRun: { taskId: 'task-1', runId: 'r1' },
+    activeRuns: [{ taskId: 'task-1', runId: 'r1' }],
   } as never);
   view.update((store as unknown as { state: never }).state);
 
@@ -553,7 +553,7 @@ test('任务视图：已保存的任务识别后，列表标题跟着更新（�
   // 用一份「名字为空」的已保存任务，复现用户看到的现象：列表叫「未命名」、抽屉里却已识别到作者
   store.setTasks({
     tasks: [{ config: { ...taskSnapshot.tasks[0]!.config, name: '', authorName: '' }, runtime: taskSnapshot.tasks[0]!.runtime }],
-    activeRun: null,
+    activeRuns: [],
   } as never);
 
   const view = views.tasks.mountTasksView(ctx as never);
@@ -604,7 +604,7 @@ test('任务视图：列表键控复用，状态刷新不重建行 DOM', async (
         runtime: { taskId: 'task-1', status: 'running', message: '抓取中' },
       },
     ],
-    activeRun: { taskId: 'task-1', runId: 'r1' },
+    activeRuns: [{ taskId: 'task-1', runId: 'r1' }],
   } as never);
   view.update((store as unknown as { state: never }).state);
 
@@ -620,7 +620,7 @@ test('任务列表：新任务在前、旧任务在后', () => {
   const newer = { ...taskSnapshot.tasks[0]!.config, id: 'task-new', name: '新任务', createdAt: 2000 };
   store.setTasks({
     tasks: [{ config: older, runtime: { taskId: 'task-old', status: 'idle' } }],
-    activeRun: null,
+    activeRuns: [],
   } as never);
 
   const view = views.tasks.mountTasksView(ctx as never);
@@ -647,7 +647,7 @@ test('任务列表：只有运行中的任务有进度条', () => {
     { config: newer, runtime: { taskId: 'task-new', status: 'idle' } },
     { config: older, runtime: { taskId: 'task-old', status: 'success' } },
   ];
-  store.setTasks({ tasks, activeRun: null } as never);
+  store.setTasks({ tasks, activeRuns: [] } as never);
 
   const view = views.tasks.mountTasksView(ctx as never);
   const element = asElement(view.root);
@@ -661,7 +661,7 @@ test('任务列表：只有运行中的任务有进度条', () => {
   assert.equal(barOf('task-old')?.style.display, 'none', '跑完的任务也不该显示进度条');
 
   // 旧任务重新运行：只有它有进度条，进度只写在它的条上
-  store.setTasks({ tasks, activeRun: { taskId: 'task-old', runId: 'r1' } } as never);
+  store.setTasks({ tasks, activeRuns: [{ taskId: 'task-old', runId: 'r1' }] } as never);
   store.setProgress('task-old', {
     runId: 'r1', taskId: 'task-old', stage: 'detail', stageTitle: '取正文',
     status: 'progress', done: 3, total: 10, message: '', updatedAt: Date.now(),
@@ -673,12 +673,12 @@ test('任务列表：只有运行中的任务有进度条', () => {
   assert.equal(barOf('task-new')?.querySelector('[data-bar="task-new"]')?.style.width, '0%', '别的任务不该有残留进度');
 
   // 运行结束：进度条收起来
-  store.setTasks({ tasks, activeRun: null } as never);
+  store.setTasks({ tasks, activeRuns: [] } as never);
   view.update((store as unknown as { state: never }).state);
   assert.equal(barOf('task-old')?.style.display, 'none', '跑完后进度条应收起来');
 
   // 同一个任务再跑一轮：不该先闪一下上一轮的 30%
-  store.setTasks({ tasks, activeRun: { taskId: 'task-old', runId: 'r2' } } as never);
+  store.setTasks({ tasks, activeRuns: [{ taskId: 'task-old', runId: 'r2' }] } as never);
   view.update((store as unknown as { state: never }).state);
   assert.notEqual(barOf('task-old')?.style.display, 'none', '新一轮应显示进度条');
   assert.equal(barOf('task-old')?.querySelector('[data-bar="task-old"]')?.style.width, '0%', '新一轮应从 0 开始，不沿用上一轮进度');
@@ -724,7 +724,7 @@ test('任务行：每个阶段标签都显示耗时，收尾不再只显示「0 
         },
       },
     ],
-    activeRun: null,
+    activeRuns: [],
   } as never);
 
   const view = views.tasks.mountTasksView(ctx as never);
@@ -750,7 +750,7 @@ test('任务行：每个阶段标签都显示耗时，收尾不再只显示「0 
 test('任务行：运行态与普通态共用一行信息，进度和耗时不会新增行', () => {
   store.setTasks({
     tasks: [{ config: taskSnapshot.tasks[0]!.config, runtime: { taskId: 'task-1', status: 'idle' } }],
-    activeRun: null,
+    activeRuns: [],
   } as never);
   const view = views.tasks.mountTasksView(ctx as never);
   const element = asElement(view.root);
@@ -779,7 +779,7 @@ test('任务行：运行态与普通态共用一行信息，进度和耗时不�
         },
       },
     ],
-    activeRun: { taskId: 'task-1', runId: 'r-layout' },
+    activeRuns: [{ taskId: 'task-1', runId: 'r-layout' }],
   } as never);
   store.setProgress('task-1', {
     runId: 'r-layout', taskId: 'task-1', stage: 'detail', stageTitle: '取正文',
@@ -863,7 +863,7 @@ test('任务视图：识别/保存不会把「抓取与产出」的开关全部�
 
 test('任务视图：没识别过就点保存，会先识别再保存（任务名不为空）', async () => {
   const unnamed = { ...taskSnapshot.tasks[0]!.config, name: '', authorName: '' };
-  store.setTasks({ tasks: [{ config: unnamed, runtime: taskSnapshot.tasks[0]!.runtime }], activeRun: null } as never);
+  store.setTasks({ tasks: [{ config: unnamed, runtime: taskSnapshot.tasks[0]!.runtime }], activeRuns: [] } as never);
 
   const view = views.tasks.mountTasksView(ctx as never);
   const element = asElement(view.root);
@@ -1028,7 +1028,7 @@ test('日志视图：控制台渲染 + 过滤 + 清空', async () => {
   await sleep(10);
 
   // 运行中：阶段标签要带每个节点的耗时（数据来自 store.stages，不是只有当前那一条）
-  store.setTasks({ tasks: taskSnapshot.tasks, activeRun: { taskId: 'task-1', runId: 'r1' } } as never);
+  store.setTasks({ tasks: taskSnapshot.tasks, activeRuns: [{ taskId: 'task-1', runId: 'r1' }] } as never);
   store.setProgress(
     'task-1',
     {
