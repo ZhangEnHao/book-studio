@@ -18,7 +18,6 @@ import { discoverWords, type DiscoverOptions } from './discover.js';
 import { orderSeriesItems, planSeries } from './series.js';
 
 export const OTHER_TOPIC = '其他';
-export const SERIES_TOPIC = '系列专题';
 /** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀；4=单词主题 + 新词发现兜底；5=平台/写作分层 + 发现层标题准入；6=自动发现仅候选、人工表才建主题；7=语料 IDF 加权；8=标题句式规则 + 置信度门槛；9=标题专属词 + 正文降权/饱和计数；10=知乎专栏归属成组 + 篇章叙述顺序（含缺号篇章的唯一补全）。 */
 export const CLASSIFIER_VERSION = 10;
 /** 归入具体主题所需的最低分（规则文件里的 `minScore` 才是权威值，这里只作默认）。 */
@@ -523,7 +522,12 @@ export function parseTaxonomy(raw: unknown): Record<string, string[]> {
   return mapping;
 }
 
-/** 用分类表接管分类，未覆盖的按规则补齐。 */
+/**
+ * 用分类表接管分类，未覆盖的按规则补齐。
+ *
+ * 知乎专栏/连载属于内容自带归属，优先于用户分类表：分类表只接管没有成组系列的内容。
+ * 这样既保留「专栏单独成组」的目录语义，也不让自定义主题把同一专栏的文章拆散。
+ */
 export function applyTaxonomy(
   items: ItemRecord[],
   taxonomy: Record<string, string[]>,
@@ -534,10 +538,27 @@ export function applyTaxonomy(
     for (const id of ids) assigned.set(String(id), topic);
   }
   const groups = new Map<string, string[]>();
-  const assignments = new Map<string, { topic: string; score: number }>();
+  const seriesBucket = new Map<string, string[]>();
+  const itemById = new Map(items.map((item) => [String(item.id), item]));
+  const seriesPlan = planSeries(items);
+  const assignments = new Map<string, { topic: string; score: number; series?: string }>();
 
   for (const item of items) {
     const id = String(item.id);
+    // 条目可能被重复分类；先清掉上一次的系列标记，避免改分类表后残留。
+    delete item.series;
+    delete item.seriesNo;
+    const seat = seriesPlan.byId.get(id);
+    if (seat) {
+      const bucket = seriesBucket.get(seat.name) ?? [];
+      bucket.push(id);
+      seriesBucket.set(seat.name, bucket);
+      item.series = seat.name;
+      item.seriesNo = seat.number;
+      item.topic = seat.name;
+      assignments.set(id, { topic: seat.name, score: 0, series: seat.name });
+      continue;
+    }
     let topic = assigned.get(id);
     let score = 0;
     if (!topic) {
@@ -553,19 +574,27 @@ export function applyTaxonomy(
     groups.set(topic, bucket);
   }
 
-  const topics: TopicDraft[] = [...groups.entries()]
-    .map(([name, ids]) => ({
+  const topics: TopicDraft[] = [];
+  for (const [name, ids] of seriesBucket) {
+    topics.push({
+      name,
+      dir: name,
+      items: orderSeriesItems(ids, itemById),
+      kind: 'series',
+    });
+  }
+  for (const [name, ids] of groups) {
+    topics.push({
       name,
       dir: name.includes('/') ? (name.split('/').pop() as string) : name,
       items: ids,
-      kind: 'topic' as const,
-    }))
-    .sort((a, b) => {
-      const leftSeries = a.name.startsWith(SERIES_TOPIC);
-      const rightSeries = b.name.startsWith(SERIES_TOPIC);
-      if (leftSeries !== rightSeries) return leftSeries ? -1 : 1;
-      return a.name.localeCompare(b.name);
+      kind: 'topic',
     });
+  }
+  topics.sort((a, b) => {
+    if ((a.kind === 'series') !== (b.kind === 'series')) return a.kind === 'series' ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
   numberTopics(topics);
   return { topics, assignments };
 }

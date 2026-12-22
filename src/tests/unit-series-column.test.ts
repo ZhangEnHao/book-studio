@@ -8,11 +8,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  applyTaxonomy,
   buildTopics,
   cnToInt,
   detectSeries,
   loadClassifyRules,
   normalizeSeriesName,
+  parseTaxonomy,
   planSeries,
   seriesMarker,
 } from '../host/book/classify.js';
@@ -216,4 +218,27 @@ test('专栏准入：不足三篇不成组；标题已属另一个系列优先�
     item({ id: `a${index}`, kind: 'answer', title: `回答 ${index}`, column: column('c_a', '某专栏') }),
   );
   assert.equal(planSeries(answers).byId.size, 0, '专栏元数据只对文章（专栏文章）生效');
+});
+
+test('分类表不能拆散知乎专栏：专栏文章仍进专栏，分类表只管其余内容', () => {
+  const col = column('c_priority', '专栏优先');
+  const items = [
+    item({ id: 'c1', title: '专栏文章一', column: col, createdAt: 100 }),
+    item({ id: 'c2', title: '专栏文章二', column: col, createdAt: 200 }),
+    item({ id: 'c3', title: '专栏文章三', column: col, createdAt: 300 }),
+    item({ id: 'loose', title: '自定义主题文章', bodyMd: '随便写写' }),
+  ];
+  // 用户分类表试图把全部文章塞进自定义主题；专栏归属必须优先。
+  const taxonomy = parseTaxonomy({ 自定义主题: items.map((entry) => entry.id) });
+  const applied = applyTaxonomy(items, taxonomy, true);
+
+  const series = applied.topics.find((topic) => topic.kind === 'series');
+  assert.equal(series?.name, '专栏优先', '已成组的专栏应保留为独立分组');
+  assert.deepEqual(series?.items, ['c1', 'c2', 'c3'], '专栏文章按发表时间进入专栏');
+  for (const id of ['c1', 'c2', 'c3']) {
+    assert.equal(applied.assignments.get(id)?.series, '专栏优先', `${id} 的归属应是专栏`);
+    assert.equal(items.find((entry) => entry.id === id)?.series, '专栏优先', `${id} 应带上系列标记`);
+  }
+  const custom = applied.topics.find((topic) => topic.name === '自定义主题');
+  assert.deepEqual(custom?.items, ['loose'], '分类表只接管线外的文章');
 });

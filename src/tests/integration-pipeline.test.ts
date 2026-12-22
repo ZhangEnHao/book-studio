@@ -249,18 +249,33 @@ test('分类表接管分类后离线重排生效', { timeout: 120000 }, async ()
     // 从「已除重后的索引」里挑，避免挑到重复粘贴的另一份（那份不会进书）
     const index = await store.loadIndex();
     assert.ok(index.length >= 3, '书里至少应有 3 篇');
-    const chosen = index.slice(0, 3).map((row) => String(row.id));
+    const bookIds = index.map((row) => String(row.id));
 
-    // 手写分类表（模拟界面里改分类）
+    // 手写分类表（模拟界面里改分类）：三篇系列文章即使在表内，也应留在系列。
+    // demo 数据里《副业笔记》之一/二/三是明确的系列，不依赖索引顺序。
+    const seriesIds = ['9003', '9004', '9005'].filter((id) => bookIds.includes(id));
+    assert.equal(seriesIds.length, 3, '测试集中的系列文章应都在书里');
+    const looseIds = bookIds.filter((id) => !seriesIds.includes(id)).slice(0, 3);
+    assert.equal(looseIds.length, 3, '书里还应有非系列内容供分类表接管');
     await fsp.writeFile(
       path.join(store.root, '_taxonomy.json'),
-      JSON.stringify({ 我的专属主题: chosen }, null, 2),
+      JSON.stringify({ 我的专属主题: [...seriesIds, ...looseIds] }, null, 2),
       'utf8',
     );
     await harness.tasks.start(task.id, { offline: true, force: true, useTaxonomy: true });
     assert.equal(await waitForTerminal(harness.tasks, task.id), 'success');
     const topics = await store.readTopics();
-    assert.deepEqual(new Set((topics['我的专属主题'] ?? []).sort()), new Set(chosen.sort()));
+    assert.deepEqual(
+      new Set((topics['我的专属主题'] ?? []).sort()),
+      new Set(looseIds.sort()),
+      '分类表只接管线外的内容',
+    );
+    assert.ok(
+      Object.entries(topics).some(
+        ([name, ids]) => name !== '我的专属主题' && seriesIds.every((id) => ids.includes(id)),
+      ),
+      '系列文章应保留在系列分组里',
+    );
   } finally {
     await harness.tasks.shutdown();
     harness.logs.close();
