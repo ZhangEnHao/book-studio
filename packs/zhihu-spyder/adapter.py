@@ -107,7 +107,28 @@ def ref_to_contract(item):
         contract["author"] = author
     if author_token:
         contract["authorToken"] = author_token
+    column = column_to_contract(item.get("column"))
+    if column:
+        contract["column"] = column
     return contract
+
+
+def column_to_contract(value):
+    """文章所属知乎专栏 → 宿主 ItemColumn（只留归类/溯源用的标识与名称）。"""
+    if not isinstance(value, dict):
+        return None
+    title = str(value.get("title") or "").strip()
+    column_id = str(value.get("id") or value.get("urlToken") or "").strip()
+    if not title and not column_id:
+        return None
+    column = {"id": column_id, "title": title}
+    url = str(value.get("url") or "").strip()
+    if url:
+        column["url"] = url
+    count = value.get("articlesCount")
+    if isinstance(count, (int, float)) and count > 0:
+        column["articlesCount"] = int(count)
+    return column
 
 
 def comment_to_contract(comment):
@@ -570,7 +591,7 @@ class Adapter:
         if not body_md.strip():
             self.sink.log("正文为空：%s %s" % (kind, item_id), level="warn", scope="detail")
 
-        return {
+        result = {
             "item": {
                 "id": item_id,
                 "kind": kind,
@@ -589,6 +610,10 @@ class Adapter:
                 "warnings": [] if body_md.strip() else ["正文为空"],
             }
         }
+        column = column_to_contract(filled.get("column"))
+        if column:
+            result["item"]["column"] = column
+        return result
 
     def _download_images(self, crawler, item_id, urls, assets_dir, image_mode, referer):
         os.makedirs(assets_dir, exist_ok=True)

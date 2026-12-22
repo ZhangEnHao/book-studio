@@ -6,6 +6,7 @@ import type { ItemRecord, RankRow, SortRule } from '../../shared/contracts.js';
 import { DEFAULT_SORT } from '../../shared/contracts.js';
 import { stripExternalImages } from './markdown.js';
 import type { TopicDraft } from './classify.js';
+import { orderSeriesItems } from './series.js';
 
 export { DEFAULT_SORT };
 
@@ -84,7 +85,12 @@ export function topicGroup(name: string): 0 | 1 | 2 {
   return 2;
 }
 
-/** 主题内排序，并把主题按「系列优先 → 实践类 → 理论类 → 其他 → 篇数降序」重排编号。 */
+/**
+ * 主题内排序，并把主题按「系列优先 → 实践类 → 理论类 → 其他 → 篇数降序」重排编号。
+ *
+ * 系列/专栏内部不套用热度或任务排序：按标题里的叙述顺序（引子 → 第一章 → 第二章…）排，
+ * 无序号时才用发表时间兜底。否则人气高的后一章会被排到前面，拆散故事。
+ */
 export function sortTopics(
   topics: TopicDraft[],
   itemsById: Map<string, ItemRecord>,
@@ -92,11 +98,18 @@ export function sortTopics(
 ): TopicDraft[] {
   const comparator = makeComparator(rules);
   for (const topic of topics) {
-    topic.items = topic.items
-      .map((id) => itemsById.get(id))
-      .filter((item): item is ItemRecord => Boolean(item))
-      .sort(comparator)
-      .map((item) => String(item.id));
+    if (topic.kind === 'series') {
+      topic.items = orderSeriesItems(
+        topic.items.filter((id) => itemsById.has(id)),
+        itemsById,
+      );
+    } else {
+      topic.items = topic.items
+        .map((id) => itemsById.get(id))
+        .filter((item): item is ItemRecord => Boolean(item))
+        .sort(comparator)
+        .map((item) => String(item.id));
+    }
   }
   topics.sort((a, b) => {
     // 1. 系列专题永远最前：它是一整组，后置会打断阅读

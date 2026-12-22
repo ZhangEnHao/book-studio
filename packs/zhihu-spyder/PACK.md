@@ -68,6 +68,12 @@ packs/zhihu-spyder/
 - 本人赞同会标「仅自己可见」；看别人只能取到对方公开的赞同。HTTP 与浏览器共用 `vendor/liked.py` 的纯归一化，仅分页/取数不同。
 - 浏览器接口响应在 Python 侧解析 JSON（`session.py`）：知乎的回答/问题 id 已超过 JS 安全整数上限（实测 19 位），页面内 `JSON.parse` 会把 id 舍入成错误值，随后取正文 404。
 
+## 文章专栏归属（`column`，1.3.0 起）
+
+- 文章详情的 `column` 只保留 `{id, title, url?, articlesCount?}`，经 `ItemRecord.column` 交给宿主做专栏成组与溯源；回答、旧缓存或没有专栏的页面不带该字段。
+- HTTP 驱动从内容页 SSR 的 `article.column` 提取（`_detail_payload`）；列表 JSON/SSR 与该字段同名时也沿用。浏览器驱动在 `vendor/zhihu_crawler.py` 的 `_normalize` / 详情 API / `_from_ssr` 三处透传，适配器统一成 camelCase。
+- `articlesCount` 可能滞后，宿主不拿它截断篇数；个别文章实测 `hasColumn=false`、`contributions=[]`（第四章没挂进自身专栏），所以专栏不是唯一证据，宿主还有标题篇章序号规则与唯一缺号补全。
+
 ## 封面为什么在这个包里
 
 宿主（Node）零依赖、不装图像库，所以「把图片和文字画到一张 1200×1725 的 JPEG 上」这件事

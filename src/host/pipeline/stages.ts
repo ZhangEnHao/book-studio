@@ -17,6 +17,7 @@ import type {
   BookMeta,
   CommentNode,
   EngineEvent,
+  ItemColumn,
   ItemRecord,
   ItemRef,
   TaskConfig,
@@ -343,6 +344,11 @@ const detailStage: StageDef = {
       // 结果每次增量都把上百篇正文重打一遍，既慢又容易被风控。
       const keepCached = cached && hasBody && !task.force;
       if (keepCached) {
+        // 旧缓存没有专栏归属；重跑时若列表带出了它，就顺手补到条目上，不额外联网。
+        if (!cached.column && ref.column) {
+          cached.column = ref.column;
+          await store.saveItem(cached);
+        }
         state.stats.cached += 1;
         done += 1;
         if (index % 10 === 0 || done === total) {
@@ -391,6 +397,8 @@ const detailStage: StageDef = {
         detailRoute: payload.detailRoute,
         warnings: payload.warnings,
       };
+      const column = normalizeColumn(payload.column ?? ref.column ?? cached?.column);
+      if (column) record.column = column;
       if (!record.bodyMd.trim()) {
         record.bodyMd = '（正文未能抓取，请打开原文链接查看）';
         record.warnings = [...(record.warnings ?? []), '正文为空'];
@@ -1042,7 +1050,7 @@ export function emptyListMessage(
 
 function normalizeRef(raw: ItemRef | undefined, kind: string): ItemRef {
   const value = (raw ?? {}) as ItemRef;
-  return {
+  const ref: ItemRef = {
     id: String(value.id ?? ''),
     kind: (value.kind ?? kind) as ItemRef['kind'],
     url: value.url ?? '',
@@ -1054,6 +1062,23 @@ function normalizeRef(raw: ItemRef | undefined, kind: string): ItemRef {
     author: value.author || '',
     authorToken: value.authorToken || '',
   };
+  const column = normalizeColumn(value.column);
+  if (column) ref.column = column;
+  return ref;
+}
+
+/** 引擎回传的专栏摘要做防御性清洗；字段缺失/类型不对就当没有，不影响分类排序。 */
+function normalizeColumn(raw: unknown): ItemColumn | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const value = raw as Record<string, unknown>;
+  const id = typeof value.id === 'string' ? value.id.trim() : '';
+  const title = typeof value.title === 'string' ? value.title.trim() : '';
+  if (!id && !title) return undefined;
+  const column: ItemColumn = { id, title };
+  if (typeof value.url === 'string' && value.url.trim()) column.url = value.url.trim();
+  const count = Number(value.articlesCount);
+  if (Number.isFinite(count) && count > 0) column.articlesCount = Math.trunc(count);
+  return column;
 }
 
 export { CancelledError, makeComparator };

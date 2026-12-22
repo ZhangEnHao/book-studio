@@ -33,6 +33,16 @@ export interface ImageRef {
   route?: string;
 }
 
+/** 知乎专栏归属：文章详情里的 column 摘要（不是把回答归类的主题）。 */
+export interface ItemColumn {
+  id: string;
+  /** 保留知乎原名（可能带书名号），分类时再归一成系列名。 */
+  title: string;
+  url?: string;
+  /** 知乎侧声明的文章数；可能滞后于实际抓到的篇数，只作展示/线索，不拿来截断。 */
+  articlesCount?: number;
+}
+
 /** 一条评论（楼中楼通过 replies 递归展开）。 */
 export interface CommentNode {
   id: string;
@@ -71,6 +81,8 @@ export interface ItemRecord {
   topic?: string;
   series?: string;
   seriesNo?: number | null;
+  /** 文章所属的知乎专栏；旧缓存/回答没有这个字段。 */
+  column?: ItemColumn;
   comments?: CommentNode[];
   commentsKept?: number;
   commentNote?: string;
@@ -95,6 +107,8 @@ export interface ItemRef {
   /** 列表已带出的原作者（赞同内容必填；抓正文前用于保底署名）。 */
   author?: string;
   authorToken?: string;
+  /** 列表若带出专栏归属则沿用；详情阶段会用更完整的字段覆盖。 */
+  column?: ItemColumn;
 }
 
 export interface AuthorProfile {

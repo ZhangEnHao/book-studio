@@ -52,7 +52,7 @@ REPEAT_PAGE_LIMIT = 6
 
 def _liked_item_to_contract(item):
     """liked.normalize_liked_activity 的结果 → 宿主 camelCase 契约（HTTP 驱动直出）。"""
-    return {
+    contract = {
         "id": str(item.get("id") or ""),
         "kind": item.get("type", "answer"),
         "url": item.get("url", ""),
@@ -64,6 +64,28 @@ def _liked_item_to_contract(item):
         "author": item.get("author", ""),
         "authorToken": item.get("author_token", ""),
     }
+    column = _column_to_contract(item.get("column"))
+    if column:
+        contract["column"] = column
+    return contract
+
+
+def _column_to_contract(value):
+    """文章所属知乎专栏 → 精简契约（只取归类/溯源要用的字段，不搬简介/头像）。"""
+    if not isinstance(value, dict):
+        return None
+    title = str(value.get("title") or "").strip()
+    column_id = str(value.get("id") or value.get("urlToken") or "").strip()
+    if not title and not column_id:
+        return None
+    out = {"id": column_id, "title": title}
+    url = str(value.get("url") or "").strip()
+    if url:
+        out["url"] = url
+    count = value.get("articlesCount")
+    if isinstance(count, (int, float)) and count > 0:
+        out["articlesCount"] = int(count)
+    return out
 
 
 class SignatureRequired(Exception):
@@ -874,7 +896,7 @@ class HttpDriver:
         if kind == "answer" and question_title:
             # 回答的标题就是所属问题；详情接口的 title 字段有时是空或旧值。
             title = question_title
-        return {
+        payload = {
             "id": str(item_id),
             "kind": kind,
             "title": title,
@@ -889,6 +911,10 @@ class HttpDriver:
             "images": [],
             "detailRoute": route,
         }
+        column = _column_to_contract(data.get("column"))
+        if column:
+            payload["column"] = column
+        return payload
 
     # ------------------------------------------------------------ 评论
     def comments(self, kind, item_id, scan=100, top=50, replies=10):
@@ -961,7 +987,7 @@ class HttpDriver:
                 "commentCount": int(row.get("comment_count") or 0),
             }
         if kind == "article":
-            return {
+            item = {
                 "id": str(row.get("id") or ""),
                 "kind": "article",
                 "url": "https://zhuanlan.zhihu.com/p/%s" % row.get("id"),
@@ -971,6 +997,10 @@ class HttpDriver:
                 "voteup": int(row.get("voteup_count") or 0),
                 "commentCount": int(row.get("comment_count") or 0),
             }
+            column = _column_to_contract(row.get("column"))
+            if column:
+                item["column"] = column
+            return item
         return {
             "id": str(row.get("id") or ""),
             "kind": kind,
@@ -984,7 +1014,7 @@ class HttpDriver:
 
     def normalize_from_state(self, kind, record):
         """SSR 实体 → 条目。"""
-        return {
+        item = {
             "id": str(record.get("id") or ""),
             "kind": kind,
             "url": (record.get("url") or "").replace("api.zhihu.com", "www.zhihu.com") or "%s/%s" % (ZHIHU_HOME, record.get("id")),
@@ -994,6 +1024,11 @@ class HttpDriver:
             "voteup": int(record.get("voteup_count") or record.get("like_count") or 0),
             "commentCount": int(record.get("comment_count") or 0),
         }
+        if kind == "article":
+            column = _column_to_contract(record.get("column"))
+            if column:
+                item["column"] = column
+        return item
 
 
 # ---------------------------------------------------------------- 解析工具

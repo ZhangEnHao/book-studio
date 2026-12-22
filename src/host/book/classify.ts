@@ -15,11 +15,12 @@ import type { ItemRecord } from '../../shared/contracts.js';
 import { PROJECT_ROOT } from '../config.js';
 import { countOccurrences, plainText } from '../util/text.js';
 import { discoverWords, type DiscoverOptions } from './discover.js';
+import { orderSeriesItems, planSeries } from './series.js';
 
 export const OTHER_TOPIC = '其他';
 export const SERIES_TOPIC = '系列专题';
-/** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀；4=单词主题 + 新词发现兜底；5=平台/写作分层 + 发现层标题准入；6=自动发现仅候选、人工表才建主题；7=语料 IDF 加权；8=标题句式规则 + 置信度门槛；9=标题专属词 + 正文降权/饱和计数，避免长回答里的顺带提及抢主题。 */
-export const CLASSIFIER_VERSION = 9;
+/** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀；4=单词主题 + 新词发现兜底；5=平台/写作分层 + 发现层标题准入；6=自动发现仅候选、人工表才建主题；7=语料 IDF 加权；8=标题句式规则 + 置信度门槛；9=标题专属词 + 正文降权/饱和计数；10=知乎专栏归属成组 + 篇章叙述顺序（含缺号篇章的唯一补全）。 */
+export const CLASSIFIER_VERSION = 10;
 /** 归入具体主题所需的最低分（规则文件里的 `minScore` 才是权威值，这里只作默认）。 */
 export const MIN_SCORE = 3;
 
@@ -362,57 +363,9 @@ export function topicNames(rules: ClassifyRules = loadClassifyRules()): string[]
 
 
 // ---------------------------------------------------------------- 系列
-const SERIES_BOOK = /《([^》]{2,24})》/g;
-const CN_NUM: Record<string, number> = {
-  零: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10,
-};
-
-function cnToInt(text: string): number | null {
-  const value = (text ?? '').trim();
-  if (!value) return null;
-  if (/^\d+$/.test(value)) return Number(value);
-  if (value === '十') return 10;
-  if (value.includes('十')) {
-    const [left, right] = value.split('十');
-    const tens = left ? (CN_NUM[left] ?? 1) : 1;
-    const ones = right ? (CN_NUM[right] ?? 0) : 0;
-    return tens * 10 + ones;
-  }
-  return CN_NUM[value] ?? null;
-}
-
-/** 返回 [系列名, 册序号]；不是系列返回 [null, null]。 */
-export function seriesMarker(title: string): [string | null, number | null] {
-  const text = title ?? '';
-  const books = [...text.matchAll(SERIES_BOOK)].map((match) => match[1] as string);
-  if (books.length >= 2) return [books[0] as string, null];
-
-  const tail = /[（(]\s*([一二三四五六七八九十百零\d]{1,4})\s*[)）]\s*$/.exec(text);
-  if (tail) {
-    const head = text.slice(0, tail.index).replace(SERIES_BOOK, '').replace(/^[ -—·]+|[ -—·]+$/g, '');
-    return [head, cnToInt(tail[1] as string)];
-  }
-  const zhi = /之\s*第?\s*([一二三四五六七八九十百零\d]{1,4})\s*[部篇讲章回卷集]?/.exec(text);
-  if (zhi) {
-    return [text.slice(0, zhi.index).replace(/^[ 《》]+|[ 《》]+$/g, ''), cnToInt(zhi[1] as string)];
-  }
-  const di = /第\s*([一二三四五六七八九十百零\d]{1,4})\s*[部篇讲章回卷集]/.exec(text);
-  if (di) {
-    return [text.slice(0, di.index).replace(/^[ 《》]+|[ 《》]+$/g, ''), cnToInt(di[1] as string)];
-  }
-  return [null, null];
-}
-
-export function detectSeries(items: ItemRecord[], minDocs = 3): Set<string> {
-  const counts = new Map<string, number>();
-  for (const item of items) {
-    const [name] = seriesMarker(item.title ?? '');
-    if (name && name.length >= 2) counts.set(name, (counts.get(name) ?? 0) + 1);
-  }
-  const series = new Set<string>();
-  for (const [name, count] of counts) if (count >= minDocs) series.add(name);
-  return series;
-}
+// 系列识别与叙述顺序的通用规则集中在 series.ts；这里沿用原有导出名，规则升级时缓存签名会失效。
+export { cnToInt, detectSeries, normalizeSeriesName, planSeries, orderSeriesItems, seriesMarker } from './series.js';
+export type { SeriesPlan, SeriesSeat } from './series.js';
 
 // ---------------------------------------------------------------- 分组
 export interface TopicDraft {
@@ -452,24 +405,28 @@ export function buildTopics(
   rules: ClassifyRules = loadClassifyRules(),
   discovery: ClassifyDiscoverOptions = {},
 ): ClassifyResult {
-  const seriesNames = detectSeries(items);
+  const seriesPlan = planSeries(items);
   const byTopic = new Map<string, string[]>();
-  const seriesBucket = new Map<string, Array<[number | null, string]>>();
+  const seriesBucket = new Map<string, string[]>();
   const assignments = new Map<string, { topic: string; score: number; series?: string }>();
   const itemById = new Map(items.map((item) => [String(item.id), item]));
   const corpus = buildCorpusStats(items, rules);
 
   for (const item of items) {
-    const [name, number] = seriesMarker(item.title ?? '');
-    if (name && seriesNames.has(name)) {
-      const bucket = seriesBucket.get(name) ?? [];
-      bucket.push([number, String(item.id)]);
-      seriesBucket.set(name, bucket);
-      item.series = name;
-      item.seriesNo = number;
+    const id = String(item.id);
+    // 条目对象可能被重复分类；先清掉上一次的系列标记，避免改规则后残留。
+    delete item.series;
+    delete item.seriesNo;
+    const seat = seriesPlan.byId.get(id);
+    if (seat) {
+      const bucket = seriesBucket.get(seat.name) ?? [];
+      bucket.push(id);
+      seriesBucket.set(seat.name, bucket);
+      item.series = seat.name;
+      item.seriesNo = seat.number;
       // 系列内容也要有主题；目录里只显示系列名，不再带「系列专题」前缀
-      item.topic = name;
-      assignments.set(String(item.id), { topic: item.topic, score: 0, series: name });
+      item.topic = seat.name;
+      assignments.set(id, { topic: item.topic, score: 0, series: seat.name });
       continue;
     }
     const patternTopic = matchTitlePattern(item.title ?? '', rules);
@@ -477,9 +434,9 @@ export function buildTopics(
       ? [patternTopic, minScore ?? rules.minScore ?? 4]
       : classifyTextInCorpus(item.title ?? '', bodyOf(item), minScore, rules, corpus);
     item.topic = topic;
-    assignments.set(String(item.id), { topic, score });
+    assignments.set(id, { topic, score });
     const bucket = byTopic.get(topic) ?? [];
-    bucket.push(String(item.id));
+    bucket.push(id);
     byTopic.set(topic, bucket);
   }
 
@@ -518,17 +475,11 @@ export function buildTopics(
   }
 
   const topics: TopicDraft[] = [];
-  for (const [name, rows] of seriesBucket) {
-    rows.sort((a, b) => {
-      const left = a[0] ?? 999;
-      const right = b[0] ?? 999;
-      if (left !== right) return left - right;
-      return a[1].localeCompare(b[1]);
-    });
+  for (const [name, ids] of seriesBucket) {
     topics.push({
       name,
       dir: name,
-      items: rows.map(([, id]) => id),
+      items: orderSeriesItems(ids, itemById),
       kind: 'series',
     });
   }

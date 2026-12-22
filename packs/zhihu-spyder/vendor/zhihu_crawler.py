@@ -157,6 +157,24 @@ def _to_ms(value):
     return int(value * 1000) if value < 1e11 else int(value)
 
 
+def _column_info(value):
+    """文章所属专栏摘要（知乎实体的 column 字段；可能缺失或为 null）。"""
+    if not isinstance(value, dict):
+        return None
+    title = str(value.get("title") or "").strip()
+    column_id = str(value.get("id") or value.get("urlToken") or "").strip()
+    if not title and not column_id:
+        return None
+    out = {"id": column_id, "title": title}
+    url = str(value.get("url") or "").strip()
+    if url:
+        out["url"] = url
+    count = value.get("articlesCount")
+    if isinstance(count, (int, float)) and count > 0:
+        out["articlesCount"] = int(count)
+    return out
+
+
 def parse_target(raw):
     """把任意写法解析成知乎 url_token。
 
@@ -566,6 +584,9 @@ class ZhihuCrawler:
                 "author": (row.get("author") or {}).get("name") or "",
                 "author_token": (row.get("author") or {}).get("url_token") or "",
             }
+            column = _column_info(row.get("column"))
+            if column:
+                item["column"] = column
         else:
             item = {
                 "id": str(row.get("id") or ""),
@@ -646,6 +667,9 @@ class ZhihuCrawler:
                                             or item["created_at"])
                     if kind == KIND_ARTICLE and data.get("title"):
                         merged["title"] = data["title"].strip() or merged["title"]
+                    column = _column_info(data.get("column"))
+                    if column:
+                        merged["column"] = column
                     return merged, "api"
                 self._detail_api_failures += 1
             except AuthError:
@@ -723,6 +747,9 @@ class ZhihuCrawler:
                 merged["title"] = merged["question"]
         if item["type"] == KIND_ARTICLE and entity.get("title"):
             merged["title"] = entity["title"].strip() or merged["title"]
+        column = _column_info(entity.get("column"))
+        if column:
+            merged["column"] = column
         if entity.get("author"):
             merged["author"] = entity["author"]
         if entity.get("authorToken") or entity.get("author_token"):
