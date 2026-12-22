@@ -22,47 +22,71 @@ export function escapeAttr(text: string): string {
 
 const PLACEHOLDER = '\u0000';
 
-function renderInline(source: string): string {
-  const tokens: string[] = [];
-  const stash = (html: string): string => {
-    tokens.push(html);
-    return `${PLACEHOLDER}${tokens.length - 1}${PLACEHOLDER}`;
-  };
+interface InlineState {
+  /** 已生成的标签先存起来，后面的裸链接、强调规则不能再改到属性里的地址。 */
+  tokens: string[];
+}
 
-  let text = source ?? '';
+function stash(state: InlineState, html: string): string {
+  const index = state.tokens.push(html) - 1;
+  return `${PLACEHOLDER}${index}${PLACEHOLDER}`;
+}
 
-  // 1. 行内代码先摘出来，避免里面的 `*`、`[` 被后面的规则误伤
-  text = text.replace(/`([^`]+)`/g, (_match, code: string) => stash(`<code>${escapeHtml(code)}</code>`));
-
-  // 2. 转义（此时 URL 里的 & 会变成 &amp;，在 XHTML 属性里是正确的）
-  text = escapeHtml(text);
-
-  // 3. 图片
-  text = text.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (_match, alt: string, src: string) => {
-    return `<img src="${src.replace(/"/g, '%22')}" alt="${alt}"/>`;
+function restoreTokens(text: string, state: InlineState): string {
+  return text.replace(new RegExp(`${PLACEHOLDER}(\\d+)${PLACEHOLDER}`, 'g'), (_match, index: string) => {
+    return restoreTokens(state.tokens[Number(index)] ?? '', state);
   });
+}
 
-  // 4. 链接（外链不加 target，电子书阅读器自己处理）
-  text = text.replace(/\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (_match, label: string, href: string) => {
-    return `<a href="${href.replace(/"/g, '%22')}">${label || href}</a>`;
-  });
-
-  // 5. 裸链接补成可点（正文里偶尔直接写 URL）
-  text = text.replace(/(^|[\s>])(https?:\/\/[^\s<]+)/g, (_match, lead: string, url: string) => {
-    return `${lead}<a href="${url.replace(/"/g, '%22')}">${url}</a>`;
-  });
-
-  // 6. 强调
-  text = text
+function applyEmphasis(text: string): string {
+  return text
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/__([^_]+)__/g, '<strong>$1</strong>')
     .replace(/(^|[^*\w])\*([^*\n]+)\*(?![*\w])/g, '$1<em>$2</em>')
     .replace(/~~([^~]+)~~/g, '<del>$1</del>');
+}
 
-  // 7. 还原行内代码
-  return text.replace(new RegExp(`${PLACEHOLDER}(\\d+)${PLACEHOLDER}`, 'g'), (_match, index: string) => {
-    return tokens[Number(index)] ?? '';
+function withLineBreaks(text: string, state: InlineState): string {
+  return text.replace(/\n/g, () => stash(state, '<br/>'));
+}
+
+/** 链接文字已在主流程里转义过；里面只补上换行与强调，不再解析链接（避免 <a> 套 <a>）。 */
+function renderLinkLabel(label: string, state: InlineState): string {
+  return applyEmphasis(withLineBreaks(label.replace(/^\n+|\n+$/g, ''), state));
+}
+
+function renderInline(source: string): string {
+  const state: InlineState = { tokens: [] };
+  let text = source ?? '';
+
+  // 1. 行内代码先摘出来，避免里面的 `*`、`[` 被后面的规则误伤
+  text = text.replace(/`([^`]+)`/g, (_match, code: string) => stash(state, `<code>${escapeHtml(code)}</code>`));
+
+  // 2. 转义（此时 URL 里的 & 会变成 &amp;，在 XHTML 属性里是正确的）
+  text = escapeHtml(text);
+
+  // 3. 图片。生成的标签立即存成占位符：否则后面地址里的 __ 会被当成加粗，改坏 src。
+  text = text.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (_match, alt: string, src: string) => {
+    return stash(state, `<img src="${src.replace(/"/g, '%22')}" alt="${alt}"/>`);
   });
+
+  // 4. 链接（外链不加 target，电子书阅读器自己处理）。
+  //    知乎视频卡的外链文字里有缩略图和视频地址，且跨多行；段落必须整段送入这里。
+  text = text.replace(/\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (_match, label: string, href: string) => {
+    const rendered = renderLinkLabel(label, state);
+    return stash(state, `<a href="${href.replace(/"/g, '%22')}">${rendered || href}</a>`);
+  });
+
+  // 5. 裸链接补成可点（正文里偶尔直接写 URL）。已经生成的链接、图片都是占位符，不会被二次包链。
+  text = text.replace(/(^|[\s>])(https?:\/\/[^\s<]+)/g, (_match, lead: string, url: string) => {
+    return `${lead}${stash(state, `<a href="${url.replace(/"/g, '%22')}">${url}</a>`)}`;
+  });
+
+  // 6. 段内换行与强调。强调只作用于剩下还未生成的文字与占位符，碰不到标签属性。
+  text = applyEmphasis(withLineBreaks(text, state));
+
+  // 7. 还原代码、图片、链接（链接文字里可能还嵌着图片的占位符，所以递归还原）
+  return restoreTokens(text, state);
 }
 
 interface ListFrame {
@@ -185,8 +209,8 @@ export function renderMarkdown(markdown: string, options: RenderOptions = {}): s
       paragraph.push(current.trim());
       index += 1;
     }
-    // 注意：必须先做行内渲染再拼 <br/>，否则 <br/> 会被当成正文转义成 &lt;br/&gt;
-    out.push(`<p>${paragraph.map((line) => renderInline(line)).join('<br/>')}</p>`);
+    // 整段一起做行内渲染：链接（例如知乎视频卡）可能跨多行；段内换行由 renderInline 变成 <br/>。
+    out.push(`<p>${renderInline(paragraph.join('\n'))}</p>`);
   }
 
   let html = out.join('\n');
@@ -216,7 +240,7 @@ function serializeList(node: ListNode): string {
   const tag = node.ordered ? 'ol' : 'ul';
   const items = node.items
     .map((item) => {
-      const text = item.lines.map((line) => renderInline(line)).join('<br/>');
+      const text = renderInline(item.lines.join('\n'));
       const child = item.children ? serializeList(item.children) : '';
       return `<li>${text}${child}</li>`;
     })
@@ -307,10 +331,20 @@ export function rewriteImageUrls(markdown: string, mapping: Record<string, strin
 
 /** 去掉没本地化的外部图片链接（避免电子书里出现死图）。 */
 export function stripExternalImages(markdown: string): string {
-  return (markdown ?? '').replace(/!\[[^\]]*\]\((?:https?:)?\/\/[^)]*\)/g, '');
+  return stripImages(markdown, /!\[[^\]]*\]\((?:https?:)?\/\/[^)]*\)/g);
 }
 
 /** 去掉所有图片（无图模式）。 */
 export function stripAllImages(markdown: string): string {
-  return (markdown ?? '').replace(/!\[[^\]]*\]\([^)]*\)/g, '');
+  return stripImages(markdown, /!\[[^\]]*\]\([^)]*\)/g);
+}
+
+/**
+ * 摘掉图片。图片独占一行时连整行一起去掉：知乎视频卡的外链文字是
+ * `[` / 缩略图 / 视频地址与说明，三行连在一起；如果只清空中间一行，会留下空行把链接拆成两段。
+ * 行内的图片仍只删图片本身，不动前后文字。
+ */
+function stripImages(markdown: string, image: RegExp): string {
+  const wholeLine = new RegExp(`^[ \\t]*${image.source}[ \\t]*(?:\\r?\\n|$)`, 'gm');
+  return String(markdown ?? '').replace(wholeLine, '').replace(new RegExp(image.source, 'g'), '');
 }

@@ -38,6 +38,73 @@ test('强调 / 行内代码 / 链接 / 图片', () => {
   assert.equal(checkXmlBalance(html), null);
 });
 
+test('知乎视频卡：多行外链里的缩略图、裸地址与说明各自落到正确位置', () => {
+  const markdown = [
+    '[',
+    '![](https://pic1.zhimg.com/video-cover.jpg)',
+    'https://www.zhihu.com/video/1437686738131607552](https://link.zhihu.com/?target=https%3A//www.zhihu.com/video/1437686738131607552)**欢迎大家加微信wangtaotao20201030，方便交流。**',
+  ].join('\n');
+  const html = renderMarkdown(markdown);
+  assert.equal(
+    html,
+    '<p><a href="https://link.zhihu.com/?target=https%3A//www.zhihu.com/video/1437686738131607552">'
+      + '<img src="https://pic1.zhimg.com/video-cover.jpg" alt=""/><br/>'
+      + 'https://www.zhihu.com/video/1437686738131607552</a>'
+      + '<strong>欢迎大家加微信wangtaotao20201030，方便交流。</strong></p>',
+  );
+  assert.equal(checkXmlBalance(html), null);
+  assert.doesNotMatch(html, /href="[^"]*\]\(/);
+  assert.doesNotMatch(html, /<a [^>]*>(?:(?!<\/a>).)*<a /);
+});
+
+test('知乎视频卡：说明为斜体、地址前带文字或只有图片+地址时都不漏出 Markdown', () => {
+  const video = 'https://www.zhihu.com/video/1448339694451314688';
+  const href = 'https://link.zhihu.com/?target=https%3A//www.zhihu.com/video/1448339694451314688';
+  const cases = [
+    { caption: '*铁木真建立蒙古秩序*', expectedCaption: '<em>铁木真建立蒙古秩序</em>', line: video },
+    { caption: '盟国的确成功实施过刺杀行动。', expectedCaption: '盟国的确成功实施过刺杀行动。', line: `盟国${video}` },
+    { caption: '', expectedCaption: '', line: '靶场4发全中 https://www.zhihu.com/video/1448339694451314688' },
+  ];
+  for (const item of cases) {
+    const markdown = `[\n![](https://pic3.zhimg.com/cover.jpg)\n${item.line}](${href})${item.caption}`;
+    const html = renderMarkdown(markdown);
+    assert.equal(checkXmlBalance(html), null, html);
+    assert.ok(html.includes(`<a href="${href}"><img src="https://pic3.zhimg.com/cover.jpg" alt=""/><br/>`), html);
+    assert.ok(html.endsWith(`</a>${item.expectedCaption}</p>`), html);
+    assert.equal(html.includes('](https://link.zhihu.com/'), false, '外链地址里的 Markdown 残片不能出现在正文或属性里');
+    assert.equal(html.includes('<a href="https://www.zhihu.com/video/'), false, '外链标签里的网址不能再套一层链接');
+  }
+});
+
+test('缩略图没下到或无图模式：摘掉图片不能把跨行视频卡拆成两段', () => {
+  const video = 'https://www.zhihu.com/video/1446286242892050432';
+  const href = 'https://link.zhihu.com/?target=https%3A//www.zhihu.com/video/1446286242892050432';
+  const markdown = `[\n![](https://pic2.zhimg.com/missing.jpg)\n${video}](${href})**说明**`;
+  const expected = `<p><a href="${href}">${video}</a><strong>说明</strong></p>`;
+
+  const external = stripExternalImages(markdown);
+  assert.equal(external.includes('missing.jpg'), false);
+  assert.equal(renderMarkdown(external), expected);
+  assert.equal(renderMarkdown(stripAllImages(markdown), { keepImages: false }), expected);
+
+  // 普通外链图片单独成段时，删掉图片后前后仍然是两个段落。
+  const separated = renderMarkdown(stripExternalImages('前文\n\n![](https://b.com/x.jpg)\n\n后文'));
+  assert.equal(separated, '<p>前文</p>\n<p>后文</p>');
+});
+
+test('地址里的下划线和星号不被当成强调，标签文字里的强调照常生效', () => {
+  const html = renderMarkdown(
+    '![图](https://b.com/a__b__.png?x=1&y=2) [**粗** 和 *斜*](https://a.com/a__b__?x=1&y=2) 正文里的 __重点__',
+  );
+  assert.equal(
+    html,
+    '<p><img src="https://b.com/a__b__.png?x=1&amp;y=2" alt="图"/> '
+      + '<a href="https://a.com/a__b__?x=1&amp;y=2"><strong>粗</strong> 和 <em>斜</em></a> '
+      + '正文里的 <strong>重点</strong></p>',
+  );
+  assert.equal(checkXmlBalance(html), null);
+});
+
 test('行内代码里的星号不被当成强调', () => {
   const html = renderMarkdown('用 `a*b*c` 表示');
   assert.match(html, /<code>a\*b\*c<\/code>/);
