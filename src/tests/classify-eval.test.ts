@@ -10,7 +10,7 @@ import type { ItemRecord } from '../shared/contracts.js';
  */
 const CASES: Array<{ title: string; expect: string; body?: string }> = [
   { title: '如何评价国漫《狐妖小红娘》？', expect: '影视' },
-  { title: '如何评价《某某作品》？', expect: '影视', body: '爱情 情感 结婚 恋爱 生活 家庭' },
+  { title: '如何评价电影《某某作品》？', expect: '影视', body: '爱情 情感 结婚 恋爱 生活 家庭' },
   { title: '如何评价这部电视剧？', expect: '影视', body: '爱情 情感 结婚 恋爱' },
   { title: '如何评价这个社会现象？', expect: '社会' },
   { title: '哪一个窍门永久地改变了你的写作能力?', expect: '写作' },
@@ -27,6 +27,16 @@ const CASES: Array<{ title: string; expect: string; body?: string }> = [
   { title: '知乎上发布的回答会遭到限流吗？', expect: '平台' },
   { title: '黑社会性质组织犯罪怎么认定', expect: '法律' },
   { title: '前端工程化解决了什么问题', expect: '编程' },
+  {
+    title: '交易到底需要不需要盘感？',
+    expect: '投资',
+    body: '交易系统不是几行代码。程序化交易只是把交易规则变成代码，盘感、止盈、止损和仓位管理才是关键。',
+  },
+  {
+    title: '为什么所有人都在告诉我好好学习？',
+    expect: '教育',
+    body: '好好学习不是死记硬背，而是学以致用。编程、代码、程序员和人工智能都只是工具，学习动力来自现实需要。',
+  },
 ];
 
 function item(id: string, title: string, bodyMd = ''): ItemRecord {

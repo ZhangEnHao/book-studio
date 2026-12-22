@@ -128,12 +128,15 @@ test('单词主题：主题名是一个词语，内容词不跨主题重复', ()
   }
   const seen = new Map<string, string>();
   for (const topic of rules.topics) {
-    for (const word of topic.keywords) {
+    for (const word of [...topic.keywords, ...(topic.titleOnly ?? [])]) {
       const key = word.toLowerCase();
       const owner = seen.get(key);
       assert.equal(owner, undefined, `「${word}」同时属于 ${owner} 与 ${topic.name}`);
       seen.set(key, topic.name);
     }
+  }
+  for (const word of rules.strongKeywords) {
+    assert.ok(seen.has(word.toLowerCase()), `强信号词「${word}」必须属于某个主题的标题词表`);
   }
 });
 
@@ -196,7 +199,7 @@ test('语料 IDF：多数文章都出现的泛词不再压过标题明确词', (
 });
 
 test('签名包含语料 IDF 算法版本', () => {
-  assert.match(classifySignature(loadClassifyRules()), /"classifier":8/);
+  assert.match(classifySignature(loadClassifyRules()), /"classifier":9/);
 });
 
 test('语料 IDF：单篇文章有明确标题时仍能归类', () => {
@@ -223,7 +226,7 @@ test('通用词表：常见主题词不依赖具体人名也能命中', () => {
 
 test('标题句式：如何评价作品类问题优先归影视', () => {
   const items = [
-    item({ id: '1', title: '如何评价《某某作品》？', bodyMd: '爱情 情感 结婚 恋爱 生活 家庭' }),
+    item({ id: '1', title: '如何评价电影《某某作品》？', bodyMd: '爱情 情感 结婚 恋爱 生活 家庭' }),
     item({ id: '2', title: '如何评价这部电视剧？', bodyMd: '爱情 情感 结婚 恋爱 生活 家庭' }),
     item({ id: '3', title: '如何评价这个社会现象？', bodyMd: '随便写写' }),
   ];
@@ -235,12 +238,24 @@ test('标题句式：如何评价作品类问题优先归影视', () => {
 
 test('排除规则：标题明确是作品时，正文情感词不能抢主题', () => {
   const items = [
-    item({ id: '1', title: '聊聊《某某作品》里的感情线', bodyMd: '爱情 情感 结婚 恋爱 生活 家庭' }),
+    item({ id: '1', title: '聊聊电视剧《某某作品》里的感情线', bodyMd: '爱情 情感 结婚 恋爱 生活 家庭' }),
     item({ id: '2', title: '国漫里的爱情观', bodyMd: '爱情 情感 结婚 恋爱 生活 家庭' }),
   ];
   const result = buildTopics(items, undefined, loadClassifyRules());
   assert.equal(result.assignments.get('1')?.topic, '影视');
   assert.equal(result.assignments.get('2')?.topic, '影视');
+});
+
+test('书名号不等于影视：普通书籍/译本不会被句式规则强行归影视', () => {
+  const items = [
+    item({ id: '1', title: '《金阁寺》的哪一版译者翻译得比较好？' }),
+    item({ id: '2', title: '如何理解《都柏林人》？' }),
+    item({ id: '3', title: '如何评价电影《流浪地球》？' }),
+  ];
+  const result = buildTopics(items, undefined, loadClassifyRules());
+  assert.notEqual(result.assignments.get('1')?.topic, '影视');
+  assert.notEqual(result.assignments.get('2')?.topic, '影视');
+  assert.equal(result.assignments.get('3')?.topic, '影视');
 });
 
 test('置信度：两个主题分数太接近时归「其他」', () => {

@@ -5,7 +5,7 @@
  * 它是本项目的一个数据文件（能改、能评审、能测），不是某次模型输出的产物；
  * 某本书想用自己的规则，就把它放到那本书目录的 `_classify_rules.json` 里覆盖。
  *
- * 判定顺序：系列识别 → 关键词打分取最高 → 分数为 0 或低于 minScore 时归「其他」。
+ * 判定顺序：系列识别 → 标题句式 → 标题关键词为主、正文关键词为辅打分 → 低于门槛归「其他」。
  * 也可以用分类表（`_taxonomy.json`）整本接管分类，未被覆盖的仍按规则补齐。
  */
 import fs from 'node:fs';
@@ -18,8 +18,8 @@ import { discoverWords, type DiscoverOptions } from './discover.js';
 
 export const OTHER_TOPIC = '其他';
 export const SERIES_TOPIC = '系列专题';
-/** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀；4=单词主题 + 新词发现兜底；5=平台/写作分层 + 发现层标题准入；6=自动发现仅候选、人工表才建主题；7=语料 IDF 加权；8=标题句式规则 + 置信度门槛。 */
-export const CLASSIFIER_VERSION = 8;
+/** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀；4=单词主题 + 新词发现兜底；5=平台/写作分层 + 发现层标题准入；6=自动发现仅候选、人工表才建主题；7=语料 IDF 加权；8=标题句式规则 + 置信度门槛；9=标题专属词 + 正文降权/饱和计数，避免长回答里的顺带提及抢主题。 */
+export const CLASSIFIER_VERSION = 9;
 /** 归入具体主题所需的最低分（规则文件里的 `minScore` 才是权威值，这里只作默认）。 */
 export const MIN_SCORE = 3;
 
@@ -40,10 +40,20 @@ export interface ClassifyRules {
   minMargin?: number;
   titleWeight: number;
   bodyLimit: number;
+  /** 正文命中相对标题的权重倍数（默认 1；小于 1 表示标题优先）。 */
+  bodyWeight?: number;
+  /** 正文里同一个词最多计几次（默认 5；长回答反复提同一个词不该无限加分）。 */
+  bodyKeywordCap?: number;
+  /** 标题里没有任何主题信号、只靠正文时，正文得分要达到这个门槛（默认 0=不额外设限）。 */
+  bodyOnlyMinScore?: number;
   strongKeywords: string[];
   /** 标题句式规则：命中后优先于关键词打分，适合“如何评价作品”这类明确问法。 */
   titlePatterns?: Array<{ topic: string; match: string; priority?: number }>;
-  topics: Array<{ name: string; keywords: string[] }>;
+  /**
+   * keywords 同时用于标题与正文；titleOnly 只用于标题。
+   * 像「学习」「孩子」「关注」这类词放在正文里到处都是，只适合判断标题主题。
+   */
+  topics: Array<{ name: string; keywords: string[]; titleOnly?: string[] }>;
 }
 
 const RULES_FILE = 'classify-rules.json';
@@ -113,9 +123,12 @@ export function classifySignature(rules: ClassifyRules): string {
     minMargin: rules.minMargin ?? 0,
     titleWeight: rules.titleWeight,
     bodyLimit: rules.bodyLimit,
+    bodyWeight: rules.bodyWeight ?? 1,
+    bodyKeywordCap: rules.bodyKeywordCap ?? 5,
+    bodyOnlyMinScore: rules.bodyOnlyMinScore ?? 0,
     strongKeywords: rules.strongKeywords,
     titlePatterns: rules.titlePatterns ?? [],
-    topics: rules.topics.map(({ name, keywords }) => [name, keywords]),
+    topics: rules.topics.map(({ name, keywords, titleOnly }) => [name, keywords, titleOnly ?? []]),
   });
 }
 
@@ -132,13 +145,13 @@ export function resetClassifyRules(): void {
   cachedOverrideStamp = '';
 }
 
-function hits(text: string, keywords: string[], cap?: number): number {
+function hits(text: string, keywords: string[], cap?: number, perWordCap = 5): number {
   if (!text) return 0;
   let total = 0;
   for (const word of keywords) {
     if (!word) continue;
     const count = countOccurrences(text, word);
-    if (count) total += Math.min(count, 5);
+    if (count) total += Math.min(count, perWordCap);
   }
   return cap ? Math.min(total, cap) : total;
 }
@@ -174,7 +187,9 @@ interface CorpusStats {
 
 function buildCorpusStats(items: ItemRecord[], rules: ClassifyRules): CorpusStats {
   const words = new Set<string>();
-  for (const topic of rules.topics) for (const word of topic.keywords ?? []) if (word) words.add(word);
+  for (const topic of rules.topics) {
+    for (const word of [...(topic.keywords ?? []), ...(topic.titleOnly ?? [])]) if (word) words.add(word);
+  }
   for (const word of rules.strongKeywords ?? []) if (word) words.add(word);
 
   const total = items.length || 1;
@@ -197,7 +212,13 @@ function buildCorpusStats(items: ItemRecord[], rules: ClassifyRules): CorpusStat
   return { idf };
 }
 
-function weightedHits(text: string, keywords: string[], idf: Map<string, number>, cap?: number): number {
+function weightedHits(
+  text: string,
+  keywords: string[],
+  idf: Map<string, number>,
+  cap?: number,
+  perWordCap = 5,
+): number {
   if (!text) return 0;
   let total = 0;
   let raw = 0;
@@ -205,7 +226,7 @@ function weightedHits(text: string, keywords: string[], idf: Map<string, number>
     if (!word) continue;
     const count = countOccurrences(text, word);
     if (!count) continue;
-    const limited = Math.min(count, 5);
+    const limited = Math.min(count, perWordCap);
     total += limited * (idf.get(word) ?? 1);
     raw += limited;
     if (cap && raw >= cap) break;
@@ -213,19 +234,31 @@ function weightedHits(text: string, keywords: string[], idf: Map<string, number>
   return total;
 }
 
-/** 语料版打分：与 angleScores 同构，但每个关键词乘以它在当前语料里的 IDF。 */
-function angleScoresInCorpus(title: string, body: string, rules: ClassifyRules, stats: CorpusStats): Record<string, number> {
-  const scores: Record<string, number> = {};
+interface TopicEvidence {
+  /** 标题关键词（含标题专属词）+ 强信号加权。 */
+  title: number;
+  /** 正文关键词，已乘正文权重。 */
+  body: number;
+  total: number;
+}
+
+/** 语料版打分：每个关键词乘以它在当前语料里的 IDF，并把标题/正文证据分开记下。 */
+function evidenceInCorpus(title: string, body: string, rules: ClassifyRules, stats: CorpusStats): Record<string, TopicEvidence> {
+  const scores: Record<string, TopicEvidence> = {};
   const head = title ?? '';
   const tail = (body ?? '').slice(0, rules.bodyLimit || 6000);
   const strong = rules.strongKeywords ?? [];
+  const bodyWeight = rules.bodyWeight ?? 1;
+  const bodyKeywordCap = rules.bodyKeywordCap ?? 5;
   for (const topic of rules.topics) {
     const keywords = topic.keywords ?? [];
-    const headScore = weightedHits(head, keywords, stats.idf, 12) * (rules.titleWeight || 4);
-    const strongOfTopic = strong.filter((word) => keywords.includes(word));
+    const titleKeywords = [...keywords, ...(topic.titleOnly ?? [])];
+    const headScore = weightedHits(head, titleKeywords, stats.idf, 12) * (rules.titleWeight || 4);
+    const strongOfTopic = strong.filter((word) => titleKeywords.includes(word));
     const strongBoost = strongOfTopic.length ? weightedHits(head, strongOfTopic, stats.idf, 6) * 2 : 0;
-    const bodyScore = weightedHits(tail, keywords, stats.idf, 8);
-    scores[topic.name] = headScore + strongBoost + bodyScore;
+    const bodyScore = weightedHits(tail, keywords, stats.idf, 8, bodyKeywordCap) * bodyWeight;
+    const titleScore = headScore + strongBoost;
+    scores[topic.name] = { title: titleScore, body: bodyScore, total: titleScore + bodyScore };
   }
   return scores;
 }
@@ -237,50 +270,65 @@ function classifyTextInCorpus(
   rules: ClassifyRules,
   stats: CorpusStats,
 ): [string, number] {
-  const scores = angleScoresInCorpus(title, body, rules, stats);
+  const evidence = evidenceInCorpus(title, body, rules, stats);
   const floor = minScore ?? rules.minScore ?? 3;
   let bestName = OTHER_TOPIC;
   let bestScore = 0;
   let secondScore = 0;
+  let bestTitle = 0;
   for (const topic of rules.topics) {
-    const score = scores[topic.name] ?? 0;
+    const hit = evidence[topic.name] ?? { title: 0, body: 0, total: 0 };
+    const score = hit.total;
     if (score > bestScore) {
       secondScore = bestScore;
       bestName = topic.name;
       bestScore = score;
+      bestTitle = hit.title;
     } else if (score > secondScore) {
       secondScore = score;
     }
   }
   if (bestScore <= 0 || bestScore < floor) return [OTHER_TOPIC, bestScore];
+  // 标题完全没命中任何主题词时，正文必须给出足够强的证据；否则长回答里的顺带提及会把整篇带走。
+  if (bestTitle <= 0 && bestScore < (rules.bodyOnlyMinScore ?? 0)) return [OTHER_TOPIC, bestScore];
   if ((rules.minMargin ?? 0) > 0 && bestScore - secondScore < (rules.minMargin ?? 0)) {
     return [OTHER_TOPIC, bestScore];
   }
   return [bestName, bestScore];
 }
 
-/** 各主题的得分：标题命中权重更高，强信号词再额外 ×2，正文只取前 bodyLimit 字。 */
-export function angleScores(title: string, body: string, rules: ClassifyRules = loadClassifyRules()): Record<string, number> {
-  const scores: Record<string, number> = {};
+function evidenceRaw(title: string, body: string, rules: ClassifyRules): Record<string, TopicEvidence> {
+  const evidence: Record<string, TopicEvidence> = {};
   const head = title ?? '';
   const tail = (body ?? '').slice(0, rules.bodyLimit || 6000);
   const strong = rules.strongKeywords ?? [];
+  const bodyWeight = rules.bodyWeight ?? 1;
+  const bodyKeywordCap = rules.bodyKeywordCap ?? 5;
   for (const topic of rules.topics) {
     const keywords = topic.keywords ?? [];
-    const headHits = hits(head, keywords, 12);
-    const strongOfTopic = strong.filter((word) => keywords.includes(word));
+    const titleKeywords = [...keywords, ...(topic.titleOnly ?? [])];
+    const headHits = hits(head, titleKeywords, 12);
+    const strongOfTopic = strong.filter((word) => titleKeywords.includes(word));
     const strongBoost = strongOfTopic.length ? hits(head, strongOfTopic, 6) * 2 : 0;
-    scores[topic.name] = headHits * (rules.titleWeight || 4) + strongBoost + hits(tail, keywords, 8);
+    const titleScore = headHits * (rules.titleWeight || 4) + strongBoost;
+    const bodyScore = hits(tail, keywords, 8, bodyKeywordCap) * bodyWeight;
+    evidence[topic.name] = { title: titleScore, body: bodyScore, total: titleScore + bodyScore };
   }
-  return scores;
+  return evidence;
+}
+
+/** 各主题的得分：标题命中权重更高，强信号词再额外 ×2，正文只取前 bodyLimit 字。 */
+export function angleScores(title: string, body: string, rules: ClassifyRules = loadClassifyRules()): Record<string, number> {
+  const evidence = evidenceRaw(title, body, rules);
+  return Object.fromEntries(Object.entries(evidence).map(([name, hit]) => [name, hit.total]));
 }
 
 /**
  * 返回 [主题名, 分数]。
  *
- * 策略是「能归就归」：取得分最高的主题；分数为 0（一个词都没命中）或低于规则里的
- * `minScore` 才进「其他」。早期用死门槛 6，结果情感/口语类标题整批掉进「其他」，
- * 兜底分类反而成了最大分类（实测某本 24 篇里 19 篇）。
+ * 取得分最高的主题。标题命中是主证据；正文降权且同词饱和计数，避免长回答里顺带
+ * 提及的词抢走主题。分数低于 `minScore`、分差不足 `minMargin`，或标题完全零信号
+ * 且正文低于 `bodyOnlyMinScore` 时归「其他」——准确优先于硬归类。
  */
 export function classifyText(
   title: string,
@@ -288,18 +336,22 @@ export function classifyText(
   minScore?: number,
   rules: ClassifyRules = loadClassifyRules(),
 ): [string, number] {
-  const scores = angleScores(title, body, rules);
+  const evidence = evidenceRaw(title, body, rules);
   const floor = minScore ?? rules.minScore ?? 3;
   let bestName = OTHER_TOPIC;
   let bestScore = 0;
+  let bestTitle = 0;
   for (const topic of rules.topics) {
-    const score = scores[topic.name] ?? 0;
+    const hit = evidence[topic.name] ?? { title: 0, body: 0, total: 0 };
+    const score = hit.total;
     if (score > bestScore) {
       bestName = topic.name;
       bestScore = score;
+      bestTitle = hit.title;
     }
   }
   if (bestScore <= 0 || bestScore < floor) return [OTHER_TOPIC, bestScore];
+  if (bestTitle <= 0 && bestScore < (rules.bodyOnlyMinScore ?? 0)) return [OTHER_TOPIC, bestScore];
   return [bestName, bestScore];
 }
 
