@@ -44,6 +44,8 @@ const STOPWORDS = new Set([
   '都是', '意识', '人的', '那么', '只是', '了一', '一种', '一样', '这种', '那种',
   '是否', '而已', '并且', '以及', '但是', '的话', '觉得', '这个', '那个', '它们',
   '谁', '啥', '吗', '呢', '吧', '啊', '哦', '嗯', '哈',
+  // 韩立这批数据里出现的无意义高频词
+  '没有', '一下', '一个', '一样', '这种', '那种', '而已', '后来', '后来',
 ]);
 
 const RUN = /[\u4e00-\u9fa5a-z0-9]+/gi;
@@ -56,7 +58,9 @@ const FUNCTION_CHARS = new Set([
 ]);
 
 function looksLikeFragment(word: string): boolean {
-  return word.length <= 4 && [...word].some((char) => FUNCTION_CHARS.has(char));
+  // 自动候选只允许 2–4 个汉字；纯数字（20）、中英混排（b站）都不自动成候选。
+  if (!/^[\u4e00-\u9fa5]{2,4}$/.test(word)) return true;
+  return [...word].some((char) => FUNCTION_CHARS.has(char));
 }
 
 interface Gram {
@@ -177,7 +181,7 @@ export function discoverWords(items: ItemRecord[], options: DiscoverOptions = {}
 /** 发现层签名：改变参数就需要重算旧缓存。 */
 export function discoverySignature(options: DiscoverOptions = {}): string {
   return JSON.stringify({
-    discovery: 3,
+    discovery: 4,
     minDocs: options.minDocs ?? 4,
     minTitleDocs: options.minTitleDocs ?? 2,
     maxTopics: options.maxTopics ?? 6,

@@ -90,3 +90,17 @@ test('新词发现：正文反复出现但标题没出现的词不会成为主�
   const found = discoverWords(items);
   assert.equal(found.some((topic) => topic.name === '外星文明'), false, '标题没有出现时不应生成主题');
 });
+
+test('新词发现：纯数字和无意义虚词不会成为候选', () => {
+  const items = [
+    item('1', '2020 年的没有 一下', '20 没有 一下 20 没有 一下'),
+    item('2', '2021 年的没有 一下', '20 没有 一下 20 没有 一下'),
+    item('3', '2022 年的没有 一下', '20 没有 一下 20 没有 一下'),
+    item('4', '2023 年的没有 一下', '20 没有 一下 20 没有 一下'),
+  ];
+  const found = discoverWords(items);
+  const names = found.map((topic) => topic.name);
+  for (const bad of ['20', '没有', '一下']) {
+    assert.equal(names.includes(bad), false, `「${bad}」不应成为候选，实际 ${names.join(',')}`);
+  }
+});

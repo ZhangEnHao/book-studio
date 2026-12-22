@@ -52,7 +52,7 @@ test('新词发现：生成表只读输出，签名含发现层版本', { timeou
     assert.deepEqual(JSON.parse(discoveredRaw), {}, '已知领域里发现表应为空对象');
 
     const meta = await store.readTopicsMeta();
-    assert.ok(String(meta?.signature ?? '').includes('"discovery":3'), '分类签名应含发现层版本');
+    assert.ok(String(meta?.signature ?? '').includes('"discovery":4'), '分类签名应含发现层版本');
 
     // 生成表是只读输出：真正分类时会重算覆盖，且不会被当回人工表
     await fsp.writeFile(discoveredPath, JSON.stringify({ 了一: ['manual-1'] }, null, 2), 'utf8');

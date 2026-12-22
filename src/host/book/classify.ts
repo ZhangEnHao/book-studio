@@ -18,8 +18,8 @@ import { discoverWords, type DiscoverOptions } from './discover.js';
 
 export const OTHER_TOPIC = '其他';
 export const SERIES_TOPIC = '系列专题';
-/** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀；4=单词主题 + 新词发现兜底；5=平台/写作分层 + 发现层标题准入。 */
-export const CLASSIFIER_VERSION = 5;
+/** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀；4=单词主题 + 新词发现兜底；5=平台/写作分层 + 发现层标题准入；6=自动发现仅候选、人工表才建主题。 */
+export const CLASSIFIER_VERSION = 6;
 /** 归入具体主题所需的最低分（规则文件里的 `minScore` 才是权威值，这里只作默认）。 */
 export const MIN_SCORE = 3;
 
@@ -267,9 +267,9 @@ export interface ClassifyResult {
 
 /** buildTopics 的可选「新词发现」接入参数。 */
 export interface ClassifyDiscoverOptions {
-  /** 自动从「其他」里发现反复出现的词。 */
+  /** 自动从「其他」里发现候选词；只写入发现表，不创建正式主题。 */
   autoDiscover?: boolean;
-  /** 用户手改过的发现表（词 → 条目 id）：优先于自动发现，且不受最少三篇限制。 */
+  /** 用户手改过的发现表（词 → 条目 id）：唯一能创建正式主题的发现表。 */
   discoveredTopics?: Record<string, string[]>;
   /** 传给发现层的参数（最少篇数、最多主题数等）。 */
   discoverOptions?: DiscoverOptions;
@@ -314,9 +314,10 @@ export function buildTopics(
     byTopic.set(topic, bucket);
   }
 
-  // 新词发现：只处理规则分类后进「其他」的文章；系列文章不参与，避免拆散连载。
+  // 新词发现：自动结果只作为候选写入发现表，**不直接进入目录**。
+  // 只有人工表 _discovered_topics_manual.json 才允许创建正式主题。
+  // 原因：n-gram 会把「没有 / 一下 / 20」这类高频片段误判成主题，实测反复出现。
   const discovered: Record<string, string[]> = {};
-  const manualAssignments = new Set<string>();
   const knownWords = [
     ...rules.topics.flatMap((topic) => topic.keywords ?? []),
     ...(rules.strongKeywords ?? []),
@@ -329,16 +330,14 @@ export function buildTopics(
   }
   for (const [name, ids] of Object.entries(discovery.discoveredTopics ?? {})) {
     discovered[name] = ids.map(String);
-    for (const id of ids) manualAssignments.add(`${name}\u0000${String(id)}`);
   }
 
-  for (const [name, ids] of Object.entries(discovered)) {
+  // 只应用人工发现表：人工指定不受最少篇数限制，且可以覆盖规则分类。
+  for (const [name, ids] of Object.entries(discovery.discoveredTopics ?? {})) {
     const bucket = byTopic.get(name) ?? [];
     for (const id of ids) {
       const item = itemById.get(String(id));
       if (!item || item.series) continue;
-      const manual = manualAssignments.has(`${name}\u0000${String(id)}`);
-      if (!manual && item.topic !== OTHER_TOPIC) continue;
       for (const [oldName, oldIds] of byTopic) {
         if (oldIds.includes(String(id))) byTopic.set(oldName, oldIds.filter((entry) => entry !== String(id)));
       }
