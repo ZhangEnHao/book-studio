@@ -196,7 +196,7 @@ test('语料 IDF：多数文章都出现的泛词不再压过标题明确词', (
 });
 
 test('签名包含语料 IDF 算法版本', () => {
-  assert.match(classifySignature(loadClassifyRules()), /"classifier":7/);
+  assert.match(classifySignature(loadClassifyRules()), /"classifier":8/);
 });
 
 test('语料 IDF：单篇文章有明确标题时仍能归类', () => {
@@ -219,6 +219,56 @@ test('通用词表：常见主题词不依赖具体人名也能命中', () => {
   assert.equal(result.assignments.get('3')?.topic, '社会');
   assert.equal(result.assignments.get('4')?.topic, '心理');
   assert.equal(result.assignments.get('5')?.topic, '心理');
+});
+
+test('标题句式：如何评价作品类问题优先归影视', () => {
+  const items = [
+    item({ id: '1', title: '如何评价《某某作品》？', bodyMd: '爱情 情感 结婚 恋爱 生活 家庭' }),
+    item({ id: '2', title: '如何评价这部电视剧？', bodyMd: '爱情 情感 结婚 恋爱 生活 家庭' }),
+    item({ id: '3', title: '如何评价这个社会现象？', bodyMd: '随便写写' }),
+  ];
+  const result = buildTopics(items, undefined, loadClassifyRules());
+  assert.equal(result.assignments.get('1')?.topic, '影视', '标题句式应优先于正文情感词');
+  assert.equal(result.assignments.get('2')?.topic, '影视', '标题句式应优先于正文情感词');
+  assert.equal(result.assignments.get('3')?.topic, '社会', '社会现象不应被“如何评价”带去影视');
+});
+
+test('排除规则：标题明确是作品时，正文情感词不能抢主题', () => {
+  const items = [
+    item({ id: '1', title: '聊聊《某某作品》里的感情线', bodyMd: '爱情 情感 结婚 恋爱 生活 家庭' }),
+    item({ id: '2', title: '国漫里的爱情观', bodyMd: '爱情 情感 结婚 恋爱 生活 家庭' }),
+  ];
+  const result = buildTopics(items, undefined, loadClassifyRules());
+  assert.equal(result.assignments.get('1')?.topic, '影视');
+  assert.equal(result.assignments.get('2')?.topic, '影视');
+});
+
+test('置信度：两个主题分数太接近时归「其他」', () => {
+  const rules = {
+    ...loadClassifyRules(),
+    version: 99,
+    minScore: 0,
+    minMargin: 1,
+    titlePatterns: [],
+    strongKeywords: [],
+    topics: [
+      { name: '情感', keywords: ['爱情'] },
+      { name: '社会', keywords: ['社会'] },
+    ],
+  };
+  const items = [item({ id: '1', title: '爱情与社会', bodyMd: '' })];
+  const result = buildTopics(items, undefined, rules);
+  assert.equal(result.assignments.get('1')?.topic, '其他');
+});
+
+test('签名包含句式规则与置信度字段', () => {
+  const rules = loadClassifyRules();
+  const signature = classifySignature(rules);
+  assert.notEqual(
+    classifySignature({ ...rules, titlePatterns: [{ topic: '影视', match: '测试' }] }),
+    signature,
+  );
+  assert.notEqual(classifySignature({ ...rules, minMargin: 9 }), signature);
 });
 
 test('默认排序：评论数降序 → 点赞降序', () => {

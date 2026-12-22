@@ -18,8 +18,8 @@ import { discoverWords, type DiscoverOptions } from './discover.js';
 
 export const OTHER_TOPIC = '其他';
 export const SERIES_TOPIC = '系列专题';
-/** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀；4=单词主题 + 新词发现兜底；5=平台/写作分层 + 发现层标题准入；6=自动发现仅候选、人工表才建主题；7=语料 IDF 加权。 */
-export const CLASSIFIER_VERSION = 7;
+/** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀；4=单词主题 + 新词发现兜底；5=平台/写作分层 + 发现层标题准入；6=自动发现仅候选、人工表才建主题；7=语料 IDF 加权；8=标题句式规则 + 置信度门槛。 */
+export const CLASSIFIER_VERSION = 8;
 /** 归入具体主题所需的最低分（规则文件里的 `minScore` 才是权威值，这里只作默认）。 */
 export const MIN_SCORE = 3;
 
@@ -36,9 +36,13 @@ export interface ClassifyRules {
   version: number;
   description?: string;
   minScore: number;
+  /** Top1 与 Top2 的最小分差；小于它时归「其他」，避免勉强归类。 */
+  minMargin?: number;
   titleWeight: number;
   bodyLimit: number;
   strongKeywords: string[];
+  /** 标题句式规则：命中后优先于关键词打分，适合“如何评价作品”这类明确问法。 */
+  titlePatterns?: Array<{ topic: string; match: string; priority?: number }>;
   topics: Array<{ name: string; keywords: string[] }>;
 }
 
@@ -106,9 +110,11 @@ export function classifySignature(rules: ClassifyRules): string {
     classifier: CLASSIFIER_VERSION,
     rulesVersion: rules.version,
     minScore: rules.minScore,
+    minMargin: rules.minMargin ?? 0,
     titleWeight: rules.titleWeight,
     bodyLimit: rules.bodyLimit,
     strongKeywords: rules.strongKeywords,
+    titlePatterns: rules.titlePatterns ?? [],
     topics: rules.topics.map(({ name, keywords }) => [name, keywords]),
   });
 }
@@ -144,6 +150,21 @@ function strongHits(text: string, strong: string[]): number {
     if (countOccurrences(text, word)) total += 1;
   }
   return total;
+}
+
+/** 标题句式规则：命中后直接定主题，优先级高于关键词和语料 IDF。 */
+function matchTitlePattern(title: string, rules: ClassifyRules): string | null {
+  const patterns = [...(rules.titlePatterns ?? [])].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+  const known = new Set(rules.topics.map((topic) => topic.name));
+  for (const pattern of patterns) {
+    if (!pattern?.match || !known.has(pattern.topic)) continue;
+    try {
+      if (new RegExp(pattern.match, 'i').test(title ?? '')) return pattern.topic;
+    } catch {
+      // 规则里的坏正则不能让整轮任务失败，跳过即可。
+    }
+  }
+  return null;
 }
 
 /** 语料级 IDF：一个词出现在越多文章里，区分度越低。 */
@@ -220,14 +241,21 @@ function classifyTextInCorpus(
   const floor = minScore ?? rules.minScore ?? 3;
   let bestName = OTHER_TOPIC;
   let bestScore = 0;
+  let secondScore = 0;
   for (const topic of rules.topics) {
     const score = scores[topic.name] ?? 0;
     if (score > bestScore) {
+      secondScore = bestScore;
       bestName = topic.name;
       bestScore = score;
+    } else if (score > secondScore) {
+      secondScore = score;
     }
   }
   if (bestScore <= 0 || bestScore < floor) return [OTHER_TOPIC, bestScore];
+  if ((rules.minMargin ?? 0) > 0 && bestScore - secondScore < (rules.minMargin ?? 0)) {
+    return [OTHER_TOPIC, bestScore];
+  }
   return [bestName, bestScore];
 }
 
@@ -392,7 +420,10 @@ export function buildTopics(
       assignments.set(String(item.id), { topic: item.topic, score: 0, series: name });
       continue;
     }
-    const [topic, score] = classifyTextInCorpus(item.title ?? '', bodyOf(item), minScore, rules, corpus);
+    const patternTopic = matchTitlePattern(item.title ?? '', rules);
+    const [topic, score] = patternTopic
+      ? [patternTopic, minScore ?? rules.minScore ?? 4]
+      : classifyTextInCorpus(item.title ?? '', bodyOf(item), minScore, rules, corpus);
     item.topic = topic;
     assignments.set(String(item.id), { topic, score });
     const bucket = byTopic.get(topic) ?? [];
