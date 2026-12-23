@@ -77,15 +77,28 @@ function callOptions(hooks: StageHooks, idleTimeoutMs = engineIdleMs()): { signa
   return { signal: hooks.signal, idleTimeoutMs };
 }
 
-/** 引擎事件 → 日志/进度。引擎自己的日志文案原样保留 scope，界面能按来源过滤。 */
-function bindEngineEvents(state: BuildState, hooks: StageHooks, scope: string): (event: EngineEvent) => void {
+/**
+ * 引擎事件 → 日志/进度。引擎自己的日志文案原样保留 scope，界面能按来源过滤。
+ *
+ * `keepCounts`：正文/评论阶段引擎会吐「图片 1/5」这类篇内进度，
+ * 若直通 done/total 会把阶段的「第几篇 / 共几篇」冲成 1/5，进度条往回跳。
+ * 这类子进度只更新文案，篇数仍由阶段自己报。
+ */
+export function bindEngineEvents(
+  state: BuildState,
+  hooks: StageHooks,
+  scope: string,
+  keepCounts = false,
+): (event: EngineEvent) => void {
   return (event) => {
     if (event.t === 'log') {
       state.logger.write(event.level, event.msg, { scope: event.scope ?? scope, ...(event.extra ?? {}) });
       return;
     }
     if (event.t === 'progress') {
-      hooks.report('progress', { done: event.done, total: event.total, message: event.msg ?? '' });
+      hooks.report('progress', keepCounts
+        ? { message: event.msg ?? '' }
+        : { done: event.done, total: event.total, message: event.msg ?? '' });
     }
   };
 }
@@ -374,7 +387,7 @@ const detailStage: StageDef = {
 
       // 走到这里一定是联网模式（离线分支上面已经 return 了）
       const liveEngine = engine ?? requireEngine(state);
-      const onEvent = bindEngineEvents(state, hooks, `detail.${ref.kind}`);
+      const onEvent = bindEngineEvents(state, hooks, `detail.${ref.kind}`, true);
       const result = await liveEngine.call<{ item?: Partial<ItemRecord> }>('item.detail', {
         target: profile?.token ?? '',
         kind: ref.kind,
@@ -461,7 +474,9 @@ const commentsStage: StageDef = {
     let done = 0;
     hooks.report('progress', { done: 0, total, message: `开始抓评论区（${total} 篇）` });
 
-    await mapPool(targets, 1, async (item) => {
+    // 并发跟随设置（引擎当前仍是单工作线程串行，真正的并行要等引擎工作池化）
+    const concurrency = Math.max(1, state.settings.detailConcurrency || 1);
+    await mapPool(targets, concurrency, async (item) => {
       hooks.throwIfCancelled();
       const hasCached = (item.comments?.length ?? 0) > 0;
       if (hasCached && !task.force) {
@@ -469,7 +484,7 @@ const commentsStage: StageDef = {
         done += 1;
         return;
       }
-      const onEvent = bindEngineEvents(state, hooks, 'comments');
+      const onEvent = bindEngineEvents(state, hooks, 'comments', true);
       try {
         const result = await engine.call<{
           comments?: CommentNode[];
@@ -1007,8 +1022,8 @@ export const DEFAULT_STAGES: StageDef[] = [
   resolveStage,
   listStage,
   detailStage,
-  commentsStage,
   dedupeStage,
+  commentsStage,
   classifyStage,
   orderStage,
   coverStage,

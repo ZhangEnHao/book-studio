@@ -179,6 +179,8 @@ class Adapter:
         self.http = None
         self._image_pool = None
         self._image_pool_workers = 0
+        # auto+cookie 但没配签名器时，评论接口一定走不通；记住一次，别每篇都回落并刷一条 warn
+        self._http_comments_blocked = False
 
     # ------------------------------------------------------------ 驱动选择
     @staticmethod
@@ -716,17 +718,20 @@ class Adapter:
         replies = int(args.get("replies") if args.get("replies") is not None else skill_config.MAX_REPLIES)
 
         mode = self._want_mode(args)
-        if mode == "http":
+        if mode == "http" and not self._http_comments_blocked:
             driver = self._http()
             if driver is not None:
                 try:
                     return driver.comments(kind, item_id, scan=scan, top=top, replies=replies)
                 except Exception as error:  # noqa: BLE001
+                    self._http_comments_blocked = True
                     if self._forced_http(args):
                         raise
                     self.sink.log(
-                        "HTTP 模式抓评论失败（%s），回落到浏览器模式" % error, level="warn", scope="driver"
+                        "HTTP 模式抓评论失败（%s），后续评论直接走浏览器模式" % error, level="warn", scope="driver"
                     )
+        elif mode == "http":
+            self.sink.log("HTTP 模式评论接口不可用，评论继续走浏览器模式", level="debug", scope="driver")
 
         crawler = self._ensure_crawler()
         profile = self._profile(target) if target else {}

@@ -364,11 +364,16 @@ body {
   height: 4px;
   margin: 0;
 }
-/* 阶段标签行数按可用宽度预留空间；运行中追加耗时不会把卡片撑高。 */
-.task-row .stage-strip { min-height: var(--stage-min); align-content: center; }
+/* 阶段条跨整行：按钮再长也不该把 14 个节点挤成两行；行数按可用宽度预留。 */
+.task-row .stage-strip {
+  grid-column: 1 / -1;
+  min-height: var(--stage-min);
+  align-content: center;
+  margin-top: 6px;
+}
 .task-row .stage-chip { line-height: 18px; }
 .task-row .actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-@media (max-width: 1799px) {
+@media (max-width: 1499px) {
   .task-row { --stage-min: 58px; }
 }
 @media (max-width: 1200px) {

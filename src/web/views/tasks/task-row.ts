@@ -117,13 +117,14 @@ export function createTaskRow(model: TaskRowModel, handlers: TaskRowHandlers): T
     { class: 'task-row', 'data-task': id },
     el(
       'div',
-      {},
+      { class: 'task-main' },
       el('div', { class: 'title' }, titleText, statusChip, kindChip, commentChip, flatChip, offlineChip),
       targetLine,
       barWrap,
-      stageStrip.root,
     ),
     actions,
+    // 阶段条占满整张卡片宽度（跨两列），14 个节点在一行放得下就不该被按钮列挤成两行
+    stageStrip.root,
   );
 
   // 只有「开始」和「取消」两个按钮会随运行状态互换，其余按钮保持引用不变（避免闪烁与误点）

@@ -66,4 +66,5 @@ test('样式不变量：任务行运行信息不新增占位，运行与普通�
 
   const stages = block('.task-row .stage-strip {');
   assert.match(stages, /min-height:\s*var\(--stage-min\)/, '阶段标签区要预留固定高度，追加耗时不增加行数高度');
+  assert.match(stages, /grid-column:\s*1\s*\/\s*-1/, '阶段条要跨满整行，不能被右侧按钮列挤成两行');
 });

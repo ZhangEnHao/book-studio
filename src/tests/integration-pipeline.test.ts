@@ -84,6 +84,18 @@ test('完整流水线：抓取 → 分类 → 排序 → 三种产物', { timeou
       '至少有一个阶段耗时大于 0（否则界面又会显示成「0 秒」）',
     );
     assert.equal(stages.find((stage) => stage.stage === 'report')?.status, 'success', '收尾阶段也应有进度记录');
+    const dedupeIndex = stages.findIndex((stage) => stage.stage === 'dedupe');
+    const commentsIndex = stages.findIndex((stage) => stage.stage === 'comments');
+    assert.ok(
+      dedupeIndex >= 0 && commentsIndex > dedupeIndex,
+      `除重必须排在抓评论之前，否则会给将要丢弃的重复内容白抓评论：${stages.map((s) => s.stage).join(' → ')}`,
+    );
+    // 12 条样例里有 1 条重复且带评论数；除重后只剩 11 条，评论请求也应只有 11 次
+    assert.equal(
+      runtime.result?.metrics?.byCmd?.['comments.fetch'],
+      11,
+      '重复条目不应触发评论区抓取',
+    );
 
     const store = await harness.tasks.workspaceFor(task.id);
     assert.ok(store, '应该能找到工作区');
