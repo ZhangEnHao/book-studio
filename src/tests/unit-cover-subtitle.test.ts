@@ -66,6 +66,7 @@ function makeMeta(overrides: Partial<BookMeta> = {}): BookMeta {
 
 const hooks: StageHooks = {
   report: () => undefined,
+  signal: new AbortController().signal,
   isCancelled: () => false,
   throwIfCancelled: () => undefined,
 };

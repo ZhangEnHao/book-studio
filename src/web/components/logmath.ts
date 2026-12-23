@@ -17,6 +17,7 @@ export function matchesFilter(entry: LogEntry, filter: LogFilter): boolean {
       if (!(filter.source === 'engine' && entry.source.startsWith('engine'))) return false;
     }
   }
+  if (filter.taskId && entry.taskId !== filter.taskId) return false;
   if (filter.text) {
     const needle = filter.text.toLowerCase();
     const haystack = `${entry.msg} ${entry.source} ${entry.scope ?? ''} ${entry.itemId ?? ''}`.toLowerCase();

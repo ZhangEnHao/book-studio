@@ -195,6 +195,45 @@ test('浏览器模式一次只运行一个联网任务', { timeout: 60000 }, asy
   }
 });
 
+test('同一本书（同一作者同一来源）不能同时跑两个任务', { timeout: 60000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zhihu-studio-parallel-samebook-'));
+  const gateFile = path.join(dir, 'gate.open');
+  const { logs, events, tasks } = makeTaskManager(dir, gateFile, 'author-a');
+  try {
+    const a = await addTask(tasks, 'author-a');
+    const same = await tasks.save({
+      target: 'https://www.zhihu.com/people/author-a/',
+      name: '同一个作者 A',
+      kinds: ['answer'],
+      imageMode: 'none',
+      withComments: false,
+    });
+    const sameOffline = await tasks.save({
+      target: 'https://www.zhihu.com/people/author-a',
+      name: '离线重排同一个作者 A',
+      kinds: ['answer'],
+      imageMode: 'none',
+      withComments: false,
+    });
+    const other = await addTask(tasks, 'author-b');
+
+    await tasks.start(a.id);
+    await assert.rejects(() => tasks.start(same.id), /这本书已经在生成中/);
+    await assert.rejects(() => tasks.start(sameOffline.id, { offline: true }), /这本书已经在生成中/);
+    // 不同作者仍可同时跑
+    await tasks.start(other.id);
+    assert.equal(tasks.runtimeOf(other.id).status, 'running');
+    fs.writeFileSync(gateFile, 'open', 'utf8');
+    assert.equal(await waitTerminal(tasks, a.id), 'success');
+    assert.equal(await waitTerminal(tasks, other.id), 'success');
+  } finally {
+    await tasks.shutdown();
+    logs.close();
+    events.close();
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
 test('导入登录凭据不掐断正在运行的任务', { timeout: 60000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zhihu-studio-parallel-auth-'));
   const gateFile = path.join(dir, 'gate.open');

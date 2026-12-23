@@ -33,7 +33,7 @@ function entry(seq: number, patch: Partial<LogEntry> = {}): LogEntry {
   };
 }
 
-const baseFilter: LogFilter = { minLevel: 'info', source: '', text: '', followCurrent: false };
+const baseFilter: LogFilter = { minLevel: 'info', source: '', text: '', taskId: '', followCurrent: false };
 
 test('日志过滤：级别门槛', () => {
   const entries = [
@@ -57,6 +57,23 @@ test('日志过滤：来源与聚合项 engine', () => {
   assert.equal(filterEntries(entries, { ...baseFilter, source: 'engine:zhihu-spyder' }).length, 1);
   assert.equal(filterEntries(entries, { ...baseFilter, source: 'engine' }).length, 2);
   assert.equal(filterEntries(entries, { ...baseFilter, source: 'pipeline' }).length, 1);
+});
+
+test('日志过滤：按任务只看某个任务的日志', () => {
+  const entries = [
+    entry(1, { taskId: 'task-a', msg: 'A 开始' }),
+    entry(2, { taskId: 'task-b', msg: 'B 开始' }),
+    entry(3, { msg: '宿主日志（无任务）' }),
+  ];
+  assert.deepEqual(
+    filterEntries(entries, { ...baseFilter, taskId: 'task-a' }).map((item) => item.seq),
+    [1],
+  );
+  assert.deepEqual(
+    filterEntries(entries, { ...baseFilter, taskId: 'task-b' }).map((item) => item.seq),
+    [2],
+  );
+  assert.equal(filterEntries(entries, baseFilter).length, 3);
 });
 
 test('日志过滤：关键字命中正文/来源/条目 id', () => {

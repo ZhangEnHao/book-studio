@@ -44,6 +44,7 @@ function makeHooks(reports: Report[]): StageHooks {
     report: (status, options = {}) => {
       reports.push({ status, elapsedMs: options.elapsedMs, message: options.message });
     },
+    signal: new AbortController().signal,
     isCancelled: () => false,
     throwIfCancelled: () => undefined,
   };

@@ -57,6 +57,7 @@ export function mountLogsView(ctx: ViewContext): ViewInstance {
 
   let lastSummaryKey = '';
   let lastFilterKey = JSON.stringify(store.state.filter);
+  let lastTasksKey = '';
 
   return {
     root,
@@ -66,6 +67,15 @@ export function mountLogsView(ctx: ViewContext): ViewInstance {
       if (filterKey !== lastFilterKey) {
         lastFilterKey = filterKey;
         console.setFilter(state.filter);
+      }
+      const tasksKey = JSON.stringify(state.tasks.tasks.map((entry) => [entry.config.id, entry.config.name, entry.config.target]));
+      if (tasksKey !== lastTasksKey) {
+        lastTasksKey = tasksKey;
+        console.setTasks(state.tasks.tasks.map((entry) => ({
+          id: entry.config.id,
+          name: entry.config.name ?? '',
+          target: entry.config.target ?? '',
+        })));
       }
       const activeRuns = state.tasks.activeRuns;
       const runs = activeRuns.map((run) => {

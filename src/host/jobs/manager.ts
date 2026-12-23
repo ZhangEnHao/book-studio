@@ -46,6 +46,18 @@ interface ActiveRun extends ActiveRunRef {
   controller: AbortController;
   offline: boolean;
   browser: boolean;
+  /** 归一化后的「作者 + 来源」：同一本书不能同时跑两个任务，否则写同一个工作区。 */
+  workspaceKey: string;
+}
+
+/** 把「链接 / url_token / 昵称」归一成同一个键，拦住指向同一作者的重复任务。 */
+function workspaceKeyOf(task: TaskConfig): string {
+  const target = (task.target ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\/(www\.)?zhihu\.com\/people\//, '')
+    .replace(/[/?#].*$/, '');
+  return `${task.source === 'liked' ? 'liked' : 'authored'}|${target}`;
 }
 
 /** 同时运行的联网任务上限；离线重排版不联网，不占这个名额。 */
@@ -365,9 +377,13 @@ export class TaskManager {
     this.tasks[bumpedIndex] = bumped;
     await this.persist();
     const task = createTask({ ...bumped, ...overrides, id: base.id }, settings);
+    const workspaceKey = workspaceKeyOf(task);
+    if ([...this.activeRuns.values()].some((run) => run.workspaceKey === workspaceKey)) {
+      throw new Error('这本书已经在生成中（另一个任务指向同一作者），请等它结束或先取消');
+    }
     const runId = newId('run');
     const controller = new AbortController();
-    this.activeRuns.set(taskId, { taskId, runId, controller, offline, browser });
+    this.activeRuns.set(taskId, { taskId, runId, controller, offline, browser, workspaceKey });
     const startedAt = Date.now();
     this.setRuntime(taskId, { taskId, status: 'running', runId, startedAt, message: '开始运行' });
     this.emitState();
@@ -445,6 +461,7 @@ export class TaskManager {
           );
         }
       },
+      signal: controller.signal,
       isCancelled: () => controller.signal.aborted,
       throwIfCancelled: () => {
         if (controller.signal.aborted) throw new CancelledError();

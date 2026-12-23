@@ -26,6 +26,8 @@ export class LogConsole {
   private content: HTMLElement;
   private detail: HTMLElement;
   private statusBar: HTMLElement;
+  private taskSelect: HTMLSelectElement;
+  private taskOptions: Array<{ id: string; label: string }> = [];
   private entries: LogEntry[] = [];
   private visible: LogEntry[] = [];
   private filter: LogFilter;
@@ -60,6 +62,10 @@ export class LogConsole {
     );
     on(sourceSelect, 'change', () => this.options.onFilterChange({ source: sourceSelect.value }));
 
+    this.taskSelect = el('select', { class: 'select sm', title: '按任务过滤' }) as HTMLSelectElement;
+    this.syncTaskOptions();
+    on(this.taskSelect, 'change', () => this.options.onFilterChange({ taskId: this.taskSelect.value }));
+
     const search = el('input', {
       class: 'input sm',
       placeholder: '过滤关键字（标题/id/错误码）',
@@ -79,7 +85,7 @@ export class LogConsole {
     const toolbar = el(
       'div',
       { class: 'log-toolbar' },
-      el('div', { class: 'log-toolbar-left' }, levelSelect, sourceSelect, search),
+      el('div', { class: 'log-toolbar-left' }, levelSelect, sourceSelect, this.taskSelect, search),
       el(
         'div',
         { class: 'log-toolbar-right' },
@@ -110,8 +116,27 @@ export class LogConsole {
     this.render();
   }
 
+  /** 更新「按任务过滤」下拉项（任务列表变化时由日志页同步）。 */
+  setTasks(tasks: Array<{ id: string; name: string; target: string }>): void {
+    this.taskOptions = tasks.map((task) => ({ id: task.id, label: task.name || task.target || task.id }));
+    this.syncTaskOptions();
+  }
+
+  private syncTaskOptions(): void {
+    const current = this.filter.taskId ?? '';
+    const options = [
+      el('option', { value: '' }, '全部任务'),
+      ...this.taskOptions.map((task) =>
+        el('option', { value: task.id, selected: task.id === current }, task.label),
+      ),
+    ];
+    this.taskSelect.replaceChildren(...options);
+    this.taskSelect.value = current;
+  }
+
   setFilter(filter: LogFilter): void {
     this.filter = filter;
+    this.syncTaskOptions();
     this.recompute();
   }
 

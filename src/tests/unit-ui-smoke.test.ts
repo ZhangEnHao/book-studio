@@ -1082,7 +1082,7 @@ test('日志视图：控制台渲染 + 过滤 + 清空', async () => {
 
 test('日志控制台：追加大量日志只渲染可见窗口', () => {
   const console = new views.logconsole.LogConsole(
-    { minLevel: 'debug', source: '', text: '', followCurrent: false },
+    { minLevel: 'debug', source: '', text: '', taskId: '', followCurrent: false },
     {
       onClear: () => undefined,
       onOpenOutputDir: () => undefined,
@@ -1107,7 +1107,7 @@ test('日志控制台：追加大量日志只渲染可见窗口', () => {
 
 test('日志控制台：详情能收起，点同一行也能收起', () => {
   const console = new views.logconsole.LogConsole(
-    { minLevel: 'debug', source: '', text: '', followCurrent: false },
+    { minLevel: 'debug', source: '', text: '', taskId: '', followCurrent: false },
     {
       onClear: () => undefined,
       onOpenOutputDir: () => undefined,
@@ -1425,4 +1425,128 @@ test('API 客户端：成功与失败分支', async () => {
     () => views.api.api.selftest(),
     (error: unknown) => (error as Error).name === 'ApiError',
   );
+});
+
+// ---------------------------------------------------------------- 多任务同时运行
+function multiTask(id: string, name: string) {
+  return {
+    config: {
+      ...(taskSnapshot.tasks[0]!.config as Record<string, unknown>),
+      id,
+      name,
+      target: `https://www.zhihu.com/people/${id}`,
+    },
+    runtime: { taskId: id, status: 'running' },
+  };
+}
+
+function multiProgress(taskId: string, runId: string, done: number) {
+  return {
+    runId, taskId, stage: 'detail', stageTitle: '取正文', status: 'progress',
+    done, total: 10, message: `抓取中 ${done}`, updatedAt: Date.now(),
+  };
+}
+
+test('store：两个任务可同时处于运行态，进度互不覆盖', () => {
+  const s = store as unknown as {
+    setTasks: (snapshot: unknown) => void;
+    setProgress: (taskId: string, progress: unknown) => void;
+    isRunning: (taskId: string) => boolean;
+    state: { progress: Map<string, { done: number }> };
+  };
+  const tasks = [multiTask('task-a', '作者 A'), multiTask('task-b', '作者 B')];
+  store.setTasks({ tasks, activeRuns: [
+    { taskId: 'task-a', runId: 'run-a1' },
+    { taskId: 'task-b', runId: 'run-b1' },
+  ] } as never);
+  assert.equal(s.isRunning('task-a'), true);
+  assert.equal(s.isRunning('task-b'), true);
+
+  s.setProgress('task-a', multiProgress('task-a', 'run-a1', 3));
+  s.setProgress('task-b', multiProgress('task-b', 'run-b1', 7));
+  assert.equal(s.state.progress.get('task-a')?.done, 3);
+  assert.equal(s.state.progress.get('task-b')?.done, 7);
+
+  // A 进入新一轮，只清 A 的旧进度，B 不受影响
+  s.setTasks({ tasks, activeRuns: [
+    { taskId: 'task-a', runId: 'run-a2' },
+    { taskId: 'task-b', runId: 'run-b1' },
+  ] });
+  assert.equal(s.state.progress.get('task-a'), undefined, 'A 新一轮应从 0 开始');
+  assert.equal(s.state.progress.get('task-b')?.done, 7, 'B 的进度不应被 A 的新一轮清掉');
+  store.setTasks(taskSnapshot as never);
+});
+
+test('任务页：两行同时显示运行中进度，卡片头显示 2 个任务在运行', () => {
+  const tasks = [multiTask('task-a', '作者 A'), multiTask('task-b', '作者 B')];
+  store.setTasks({ tasks, activeRuns: [
+    { taskId: 'task-a', runId: 'run-a1' },
+    { taskId: 'task-b', runId: 'run-b1' },
+  ] } as never);
+  store.setProgress('task-a', multiProgress('task-a', 'run-a1', 3) as never);
+  store.setProgress('task-b', multiProgress('task-b', 'run-b1', 7) as never);
+
+  const view = views.tasks.mountTasksView(ctx as never);
+  view.update((store as unknown as { state: never }).state);
+  const root = asElement(view.root);
+  assert.match(root.querySelector('.card-head')?.textContent ?? '', /有 2 个任务在运行/);
+  const rows = root.querySelectorAll('.task-row');
+  assert.equal(rows.length, 2);
+  for (const row of rows) {
+    assert.notEqual(row.querySelector('.progress')?.style.display, 'none', '两行都应显示进度条');
+    assert.match(row.querySelector('.chip')?.textContent ?? '', /运行中/);
+  }
+  assert.equal(root.querySelector('[data-bar="task-a"]')?.style.width, '30%');
+  assert.equal(root.querySelector('[data-bar="task-b"]')?.style.width, '70%');
+  view.destroy?.();
+  store.setTasks(taskSnapshot as never);
+});
+
+test('日志页：可以按任务筛选日志', async () => {
+  const tasks = [multiTask('task-a', '作者 A'), multiTask('task-b', '作者 B')];
+  store.setTasks({ tasks, activeRuns: [] } as never);
+  store.setFilter({ minLevel: 'info', source: '', text: '', taskId: '', followCurrent: false } as never);
+
+  const view = views.logs.mountLogsView(ctx as never);
+  view.update((store as unknown as { state: never }).state);
+  await sleep(10);
+  store.appendLogs([
+    { seq: 100, at: Date.now(), level: 'info', source: 'pipeline', msg: 'A 日志', taskId: 'task-a' },
+    { seq: 101, at: Date.now(), level: 'info', source: 'pipeline', msg: 'B 日志', taskId: 'task-b' },
+  ] as never);
+  const root = asElement(view.root);
+  const taskSelect = root.querySelectorAll('select').find((node) => node.getAttribute('title') === '按任务过滤');
+  assert.ok(taskSelect, '工具栏应有按任务过滤的下拉框');
+  assert.equal(taskSelect?.querySelectorAll('option').length, 3, '全部任务 + 两个任务');
+
+  (taskSelect as unknown as HTMLSelectElement).value = 'task-a';
+  taskSelect!.fire('change');
+  await sleep(10);
+  const text = root.textContent ?? '';
+  assert.match(text, /A 日志/);
+  assert.doesNotMatch(text, /B 日志/);
+  view.destroy?.();
+  store.setFilter({ minLevel: 'info', source: '', text: '', taskId: '', followCurrent: false } as never);
+  store.setTasks(taskSnapshot as never);
+});
+
+test('日志页：同时呈现两个运行中任务的阶段进度', async () => {
+  const tasks = [multiTask('task-a', '作者 A'), multiTask('task-b', '作者 B')];
+  store.setTasks({ tasks, activeRuns: [
+    { taskId: 'task-a', runId: 'run-a1' },
+    { taskId: 'task-b', runId: 'run-b1' },
+  ] } as never);
+  store.setProgress('task-a', multiProgress('task-a', 'run-a1', 3) as never, [multiProgress('task-a', 'run-a1', 3) as never]);
+  store.setProgress('task-b', multiProgress('task-b', 'run-b1', 7) as never, [multiProgress('task-b', 'run-b1', 7) as never]);
+
+  const view = views.logs.mountLogsView(ctx as never);
+  view.update((store as unknown as { state: never }).state);
+  await sleep(10);
+  const root = asElement(view.root);
+  const blocks = root.querySelectorAll('.log-run-block');
+  assert.equal(blocks.length, 2, '两个运行各占一块汇总');
+  assert.match(blocks[0]?.textContent ?? '', /作者 A/);
+  assert.match(blocks[1]?.textContent ?? '', /作者 B/);
+  view.destroy?.();
+  store.setTasks(taskSnapshot as never);
 });

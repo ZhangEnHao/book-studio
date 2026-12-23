@@ -15,6 +15,7 @@ const PORT_FILE = process.env.ZHIHU_STUDIO_PORTFILE ?? '';
 const TOKEN = process.env.ZHIHU_STUDIO_TOKEN ?? '';
 const GATE_FILE = process.env.ZHIHU_STUDIO_GATE_FILE ?? '';
 const GATE_TARGET = process.env.ZHIHU_STUDIO_GATE_TARGET ?? '';
+const SILENT_CMD = process.env.ZHIHU_STUDIO_SILENT_CMD ?? '';
 
 function send(socket, payload) {
   socket.write(`${JSON.stringify(payload)}\n`);
@@ -60,6 +61,11 @@ async function waitForGate() {
 async function handle(socket, request) {
   const { id, cmd, args = {} } = request;
   try {
+    if (SILENT_CMD && cmd === SILENT_CMD) {
+      // 模拟引擎收到命令后既不回事件也不回结果；靠客户端空闲超时或取消断开
+      await new Promise((resolve) => setTimeout(resolve, 120000));
+      return;
+    }
     if (cmd === 'hello') {
       send(socket, {
         id,

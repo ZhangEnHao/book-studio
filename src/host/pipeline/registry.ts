@@ -54,7 +54,8 @@ export interface StageHooks {
     status: StageStatus,
     options?: { done?: number; total?: number; message?: string; elapsedMs?: number },
   ): void;
-  /** 取消信号（用户点「取消」）。 */
+  /** 取消信号（用户点「取消」），要传给引擎连接以便立即断开卡住的命令。 */
+  readonly signal: AbortSignal;
   isCancelled(): boolean;
   throwIfCancelled(): void;
 }

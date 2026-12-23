@@ -5,6 +5,8 @@ import type { TaskSnapshot } from './api.js';
 export interface LogFilter {
   minLevel: 'debug' | 'info' | 'warn' | 'error';
   source: string;
+  /** 只看某个任务的日志（含引擎侧带 taskId 的日志）；空串表示全部。 */
+  taskId: string;
   text: string;
   followCurrent: boolean;
 }
@@ -34,7 +36,7 @@ export class Store {
     logs: [],
     logCounts: { debug: 0, info: 0, warn: 0, error: 0 },
     connected: false,
-    filter: { minLevel: 'info', source: '', text: '', followCurrent: false },
+    filter: { minLevel: 'info', source: '', text: '', taskId: '', followCurrent: false },
     lastSeq: 0,
     busy: false,
   };

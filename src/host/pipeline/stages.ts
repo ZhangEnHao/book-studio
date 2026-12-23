@@ -62,6 +62,21 @@ function requireEngine(state: BuildState): NonNullable<BuildState['engine']> {
   return state.engine;
 }
 
+/**
+ * 引擎命令空闲超时：连续这么久没有任何事件（日志/进度/统计/结果）就判为无响应。
+ * 正常长任务会持续吐日志与进度，idle 计时器每条事件都会重置，不会误伤。
+ * 可用环境变量缩短（测试用），默认 90 秒。
+ */
+function engineIdleMs(): number {
+  const raw = Number(process.env.ZHIHU_STUDIO_ENGINE_IDLE_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : 90000;
+}
+
+/** 给所有引擎调用统一挂上取消信号与空闲超时。 */
+function callOptions(hooks: StageHooks, idleTimeoutMs = engineIdleMs()): { signal: AbortSignal; idleTimeoutMs: number } {
+  return { signal: hooks.signal, idleTimeoutMs };
+}
+
 /** 引擎事件 → 日志/进度。引擎自己的日志文案原样保留 scope，界面能按来源过滤。 */
 function bindEngineEvents(state: BuildState, hooks: StageHooks, scope: string): (event: EngineEvent) => void {
   return (event) => {
@@ -177,7 +192,7 @@ const resolveStage: StageDef = {
     const profile = await engine.call<{ profile?: AuthorProfile } | AuthorProfile>('profile.resolve', {
       target: task.target,
       driver: task.fetchDriver ?? state.settings.fetchDriver,
-    });
+    }, callOptions(hooks));
     const resolved = (profile as { profile?: AuthorProfile }).profile ?? (profile as AuthorProfile);
     if (!resolved?.token) throw new Error('引擎没能解析出作者（检查链接是否有效、是否已登录）');
     const store = new WorkspaceStore(
@@ -260,7 +275,7 @@ const listStage: StageDef = {
           stopOnKnownPage: state.task.incremental && !task.full,
         },
         {
-          signal: undefined,
+          ...callOptions(hooks),
           onEvent,
         },
       );
@@ -372,7 +387,7 @@ const detailStage: StageDef = {
         imageConcurrency: state.settings.imageConcurrency,
         assetsDir: store.assetsDir,
         driver: task.fetchDriver ?? state.settings.fetchDriver,
-      }, {});
+      }, callOptions(hooks));
       const payload = (result?.item ?? {}) as Partial<ItemRecord>;
       const liked = task.source === 'liked';
       const record: ItemRecord = {
@@ -472,7 +487,7 @@ const commentsStage: StageDef = {
           top: task.commentTop,
           replies: task.commentReplies,
           driver: task.fetchDriver ?? state.settings.fetchDriver,
-        }, {});
+        }, callOptions(hooks));
         item.comments = sanitizeComments(result?.comments ?? []);
         item.commentsKept = item.comments.length;
         item.commentNote = result?.note ?? buildCommentNote(result);
@@ -812,7 +827,7 @@ const coverStage: StageDef = {
             dir: store.assetsDir,
             name: AVATAR_FILE,
             referer: profile.profileUrl,
-          });
+          }, callOptions(hooks));
           state.logger.info('封面头像已下载');
         } catch (error) {
           state.logger.warn(`头像下载失败（不影响成书）：${(error as Error).message}`);
@@ -861,7 +876,7 @@ const coverStage: StageDef = {
           subtitle: coverSubtitle(state.meta),
           style: 'blur',
         },
-        { idleTimeoutMs: 60000 },
+        { idleTimeoutMs: 60000, signal: hooks.signal },
       );
       state.logger.info(
         `封面已合成：${info.width}×${info.height}（${info.style}，书名 ${info.titleSize}px / 副标题 ${info.subtitleSize}px）`,
