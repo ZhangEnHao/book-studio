@@ -130,7 +130,9 @@ test('自定义产物目录后，整条流水线真的写在那里', { timeout: 
     const bookRoot = path.join(resolvedOut, entries[0] as string);
     const store = new WorkspaceStore(bookRoot);
     assert.ok(fs.existsSync(path.join(bookRoot, '00_目录.md')), 'Markdown 目录应在自定义目录里');
-    assert.ok(fs.existsSync(path.join(bookRoot, 'html', 'index.html')), 'HTML 应在自定义目录里');
+    const singleFiles = fs.readdirSync(path.join(bookRoot, '单文件版'));
+    assert.equal(singleFiles.length, 1, '单文件版 HTML 应在自定义目录里');
+    assert.equal(fs.existsSync(path.join(bookRoot, 'html')), false, '不应生成多页 html/ 目录');
     const epubs = fs.readdirSync(bookRoot).filter((name) => name.endsWith('.epub'));
     assert.equal(epubs.length, 1, 'EPUB 应在自定义目录里');
 

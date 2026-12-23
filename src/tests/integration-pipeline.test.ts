@@ -123,8 +123,8 @@ test('完整流水线：抓取 → 分类 → 排序 → 三种产物', { timeou
     );
     assert.equal(sectionHeads.length, topicCount, '每个主题一个章节页');
 
-    // HTML：多页 + 单文件版
-    assert.ok(fs.existsSync(path.join(root, 'html', 'index.html')));
+    // 只保留单文件版 HTML，不再生成多页 html/ 目录
+    assert.equal(fs.existsSync(path.join(root, 'html')), false, '不应生成多页 html/ 目录');
     const singleFiles = fs.readdirSync(path.join(root, '单文件版'));
     assert.equal(singleFiles.length, 1);
 

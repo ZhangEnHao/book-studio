@@ -13,7 +13,7 @@
  * ├── _discovered_topics.json            # 新词发现的单词主题（只读输出）
  * ├── _discovered_topics_manual.json     # 用户手改的发现主题（优先于自动发现）
  * ├── _meta.json / _state.json
- * └── 00_目录.md + 主题目录/*.md + html/ + <书名>.epub
+ * └── 00_目录.md + 主题目录/*.md + 单文件版/<书名>.html + <书名>.epub
  * ```
  */
 import path from 'node:path';

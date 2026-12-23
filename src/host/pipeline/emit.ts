@@ -1,6 +1,6 @@
 /**
  * 成书落盘，拆成两个可独立替换的阶段：
- * - `emitText`：Markdown 目录树 + 多页 HTML + 单文件 HTML
+ * - `emitText`：Markdown 目录树 + 单文件 HTML
  * - `emitEpub`：EPUB3 打包与结构自检
  *
  * 分卷计划只在 `emitText` 里算一次，结果通过 EmitContext 传给 `emitEpub`，
@@ -12,7 +12,7 @@ import fsp from 'node:fs/promises';
 import type { BookMeta, ItemRecord, RankRow, TaskConfig } from '../../shared/contracts.js';
 import type { TopicDraft } from '../book/classify.js';
 import { buildRanking } from '../book/order.js';
-import { articleMarkdown, buildHtmlPages, buildSingleFileHtml, indexMarkdown, type HtmlPage, type RenderContext } from '../book/render.js';
+import { articleMarkdown, buildSingleFileHtml, indexMarkdown, type RenderContext } from '../book/render.js';
 import { buildEpubBuffer, checkEpubBuffer, type EpubImage } from '../book/epub.js';
 import { prepareEpubImages, type EpubImagePlan } from '../book/epub-images.js';
 import { ensureDir, writeBufferAtomic, writeTextAtomic } from '../util/fsx.js';
@@ -42,7 +42,6 @@ export interface VolumeOutput {
   dir: string;
   relPaths: Map<string, string>;
   indexMd: string;
-  htmlPages: string[];
 }
 
 export interface EmitContext {
@@ -149,7 +148,7 @@ export async function emitText(run: EmitRun): Promise<EmitTextResult> {
   let bytes = 0;
   let done = 0;
   const totalItems = plans.reduce((sum, plan) => sum + plan.items.length, 0);
-  const totalWork = totalItems * 2 + plans.length * 3;
+  const totalWork = totalItems + plans.length * 2;
 
   for (const plan of plans) {
     const meta = makeVolumeMeta(run.meta, plan, itemsById);
@@ -210,18 +209,6 @@ export async function emitText(run: EmitRun): Promise<EmitTextResult> {
     if (plan.index === 1) markdownIndex = indexPath;
     done += 1;
 
-    const htmlDir = ensureDir(path.join(dir, 'html'));
-    const assetsPrefix = `${path.relative(htmlDir, store.assetsDir).split(path.sep).join('/')}/`;
-    const pages: HtmlPage[] = buildHtmlPages(renderCtx, assetsPrefix);
-    for (const page of pages) {
-      const target = path.join(htmlDir, page.file);
-      await writeTextAtomic(target, page.html);
-      bytes += Buffer.byteLength(page.html, 'utf8');
-      done += 0.2;
-    }
-    htmlPaths.push(path.join(htmlDir, 'index.html'));
-    done += 1;
-
     const single = buildSingleFileHtml(renderCtx, dataUrls);
     const singleDir = ensureDir(path.join(dir, '单文件版'));
     const singlePath = path.join(singleDir, `${sanitizeComponent(meta.bookTitle, 60)}.html`);
@@ -229,11 +216,11 @@ export async function emitText(run: EmitRun): Promise<EmitTextResult> {
     bytes += Buffer.byteLength(single, 'utf8');
     htmlPaths.push(singlePath);
     done += 1;
-    run.onProgress?.(Math.round(done), totalWork, `HTML ${pages.length + 1} 页`);
+    run.onProgress?.(Math.round(done), totalWork, '单文件版 HTML 完成');
 
-    volumes.push({ plan, meta, renderCtx, dir, relPaths, indexMd: indexPath, htmlPages: htmlPaths.slice() });
+    volumes.push({ plan, meta, renderCtx, dir, relPaths, indexMd: indexPath });
     logger.info(
-      `第 ${plan.index}/${plan.count} 卷：${plan.items.length} 篇 · ${plan.topics.length} 个主题 · Markdown + HTML 完成`,
+      `第 ${plan.index}/${plan.count} 卷：${plan.items.length} 篇 · ${plan.topics.length} 个主题 · Markdown + 单文件版 HTML 完成`,
       { volume: plan.index },
     );
   }

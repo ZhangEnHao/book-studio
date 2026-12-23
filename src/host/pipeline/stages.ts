@@ -933,7 +933,7 @@ const renderStage: StageDef = {
     hooks.report('success', {
       done: total,
       total,
-      message: `Markdown + HTML 完成（${result.html.length} 个入口页）`,
+      message: `Markdown + 单文件版 HTML 完成（${result.html.length} 个入口）`,
     });
   },
 };

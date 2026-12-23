@@ -1,5 +1,5 @@
 /**
- * 书籍渲染（纯函数，不碰磁盘）：Markdown 单篇 / 目录、HTML 多页与单文件版、EPUB 各部件。
+ * 书籍渲染（纯函数，不碰磁盘）：Markdown 单篇 / 目录、单文件版 HTML、EPUB 各部件。
  *
  * 与 zhihu-spyder 的 preset 保持一致：单篇 Markdown 的 front matter、评论区引用块、
  * 目录里的按赞排行、EPUB 的「主题 → 章节页 → 正文」两级结构都照原样保留。
@@ -494,15 +494,7 @@ export function stylesheet(): string {
   return DEFAULT_CSS;
 }
 
-// ---------------------------------------------------------------- HTML 输出
-export interface HtmlPage {
-  /** 相对 `html/` 的文件名。 */
-  file: string;
-  title: string;
-  /** 完整 HTML 文本。 */
-  html: string;
-}
-
+// ---------------------------------------------------------------- 单文件版 HTML 输出
 /** 侧栏里的一个可收起主题：标题本身仍可跳转主题页，右侧箭头只负责展开/收起篇目。 */
 function tocTopicHtml(index: number, topicName: string, href: string, rows: string): string {
   const name = escapeAttr(topicName);
@@ -513,107 +505,6 @@ function tocTopicHtml(index: number, topicName: string, href: string, rows: stri
   </div>
   <ul class="toc-items" id="toc-items-${index}">${rows}</ul>
 </li>`;
-}
-
-/**
- * 多页 HTML：`html/index.html` 是带侧栏目录的信息页，其余是正文页。
- * 检查抓取完整性时用它最快（浏览器打开就能点着看）。
- */
-export function buildHtmlPages(ctx: RenderContext, assetsPrefix = '../_assets/'): HtmlPage[] {
-  const pages: HtmlPage[] = [];
-  const toc = ctx.topics
-    .map((topic, index) => {
-      const rows = topic.items
-        .map((id) => {
-          const item = ctx.itemsById.get(id);
-          if (!item) return '';
-          return `<li><a href="${escapeAttr(pageHrefFor(ctx, topic, id))}" data-page>${escapeHtml(
-            item.title,
-          )}</a><span class="meta">${Number(item.voteup ?? 0)} 赞</span></li>`;
-        })
-        .join('');
-      return tocTopicHtml(index + 1, topic.name, `sec-${index + 1}.html`, rows);
-    })
-    .join('');
-
-  const ranking = (ctx.meta.ranking ?? [])
-    .slice(0, 30)
-    .map(
-      (row) =>
-        `<tr><td>${row.rank}</td><td><a href="${escapeAttr(
-          row.relPath.replace(/^html\//, ''),
-        )}" data-page>${escapeHtml(row.title)}</a></td><td>${row.voteup}</td><td>${row.comments}</td></tr>`,
-    )
-    .join('');
-
-  pages.push({
-    file: 'index.html',
-    title: ctx.meta.bookTitle,
-    html: htmlShell({
-      title: ctx.meta.bookTitle,
-      toc,
-      body: `<section class="info">
-  <h1>${escapeHtml(ctx.meta.bookTitle)}</h1>
-  <p class="meta">作者：${escapeHtml(ctx.meta.screenName)}　·　${ctx.meta.articleCount} 篇　·　${
-        ctx.meta.topicCount
-      } 个主题　·　${escapeHtml(ctx.meta.sortLabel)}</p>
-  <p class="meta">最新一篇：${escapeHtml(ctx.meta.latestLabel)}　·　归档时间：${escapeHtml(
-        ctx.meta.archivedAt,
-      )}</p>
-  <p class="meta">累计赞同 ${ctx.meta.totalVoteup}　·　评论 ${ctx.meta.totalComments}（保留 ${
-        ctx.meta.keptComments
-      } 条）</p>
-  ${ctx.meta.headline ? `<blockquote>${escapeHtml(ctx.meta.headline)}</blockquote>` : ''}
-  <h2>按赞同排行</h2>
-  <table class="rank"><thead><tr><th>#</th><th>标题</th><th>赞同</th><th>评论</th></tr></thead><tbody>${ranking}</tbody></table>
-</section>`,
-    }),
-  });
-
-  ctx.topics.forEach((topic, index) => {
-    const rows = topic.items
-      .map((id) => {
-        const item = ctx.itemsById.get(id);
-        if (!item) return '';
-        return `<li><a href="${escapeAttr(pageHrefFor(ctx, topic, id))}" data-page>${escapeHtml(
-          item.title,
-        )}</a><span class="meta">${Number(item.voteup ?? 0)} 赞 · ${Number(item.commentCount ?? 0)} 评论</span></li>`;
-      })
-      .join('');
-    pages.push({
-      file: `sec-${index + 1}.html`,
-      title: topic.name,
-      html: htmlShell({
-        title: topic.name,
-        toc,
-        body: `<section class="section"><h1>${escapeHtml(topic.name)}</h1><p class="meta">${
-          topic.items.length
-        } 篇</p><ol class="toc-list">${rows}</ol></section>`,
-      }),
-    });
-  });
-
-  for (const topic of ctx.topics) {
-    for (const id of topic.items) {
-      const item = ctx.itemsById.get(id);
-      if (!item) continue;
-      const xhtml = articleXhtml(item, {
-        keepImages: ctx.keepImages,
-        imagePrefix: assetsPrefix,
-      });
-      pages.push({
-        file: pageHrefFor(ctx, topic, id),
-        title: item.title,
-        html: htmlShell({
-          title: item.title,
-          toc,
-          body: stripXhtmlEnvelope(xhtml),
-          assetsPrefix,
-        }),
-      });
-    }
-  }
-  return pages;
 }
 
 /** 单文件版：把目录 + 全部正文塞进一个 HTML，图片用 data URI 内嵌。 */
@@ -667,22 +558,7 @@ ${item.url ? `<p class="source"><a href="${escapeAttr(item.url)}">原文链接</
       ctx.meta.sortLabel,
     )}　·　最新一篇 ${escapeHtml(ctx.meta.latestLabel)}</p></section>
 ${sections.join('\n')}`,
-    singleFile: true,
   });
-}
-
-function pageHrefFor(ctx: RenderContext, topic: TopicDraft, itemId: string): string {
-  const item = ctx.itemsById.get(itemId);
-  const number = topic.items.indexOf(itemId) + 1;
-  void item;
-  return `a-${String(ctx.topics.indexOf(topic) + 1).padStart(2, '0')}-${String(number).padStart(3, '0')}.html`;
-}
-
-function stripXhtmlEnvelope(xhtml: string): string {
-  const start = xhtml.indexOf('<body>');
-  const end = xhtml.lastIndexOf('</body>');
-  if (start === -1 || end === -1) return xhtml;
-  return xhtml.slice(start + '<body>'.length, end).trim();
 }
 
 const HTML_CSS = `:root { color-scheme: light dark; }
@@ -773,8 +649,6 @@ table { border-collapse: collapse; table-layout: fixed; width: 100%; max-width: 
 th, td { border: 1px solid #e5e7eb; padding: 6px 10px; text-align: left; vertical-align: top; font-size: 14px; overflow-wrap: anywhere; word-break: break-word; }
 .article, .section, .info, .content { min-width: 0; max-width: 100%; }
 .article, .section, .info { background: #ffffff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 24px clamp(16px, 3vw, 36px); margin-bottom: 20px; }
-.toc-list li { margin: 4px 0; }
-table.rank th:first-child, table.rank td:first-child { width: 48px; color: #6b7280; }
 @media (max-width: 900px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
   .sidebar { position: static; height: auto; overflow: hidden; border-right: none; border-bottom: 1px solid #e5e7eb; }
@@ -788,10 +662,7 @@ function htmlShell(options: {
   title: string;
   toc: string;
   body: string;
-  assetsPrefix?: string;
-  singleFile?: boolean;
 }): string {
-  const prefix = options.assetsPrefix ?? '';
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -801,7 +672,7 @@ function htmlShell(options: {
 <style>${HTML_CSS}</style>
 </head>
 <body>
-<div class="${options.singleFile ? 'layout single-file' : 'layout'}">
+<div class="layout single-file">
 <aside class="sidebar">
 <h2>目录</h2>
 <ul>${options.toc}</ul>
@@ -811,15 +682,6 @@ ${options.body}
 </main>
 </div>
 <script>
-// 侧栏跳转统一走整页导航（单文件版走锚点），不依赖任何前端框架
-document.addEventListener('click', (event) => {
-  const target = event.target instanceof Element ? event.target.closest('a[data-page]') : null;
-  if (!target) return;
-  const href = target.getAttribute('href') || '';
-  if (!href || href.startsWith('#') || href.startsWith('http')) return;
-  event.preventDefault();
-  window.location.href = '${prefix}' + href;
-});
 // 左侧目录：每个主题可收起/展开；记住收起状态（file:// 下存储不可用时仍可正常折叠）
 (function initTocTopics() {
   var topics = document.querySelectorAll('.toc-topic');

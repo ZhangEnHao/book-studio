@@ -90,7 +90,8 @@ test('HTTP 模式全链路出书：1200 条 → 去掉重复 → 三种产物', 
     assert.equal(index.length, 1200);
     assert.ok(index.every((row) => Boolean(row.topic)), '每条都应有主题');
     assert.ok(fs.existsSync(path.join(store.root, '00_目录.md')));
-    assert.ok(fs.existsSync(path.join(store.root, 'html', 'index.html')));
+    assert.equal(fs.readdirSync(path.join(store.root, '单文件版')).length, 1, '单文件版 HTML 应存在');
+    assert.equal(fs.existsSync(path.join(store.root, 'html')), false, '不应生成多页 html/ 目录');
   } finally {
     await tasks.shutdown();
     logs.close();
