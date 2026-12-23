@@ -18,8 +18,13 @@ import { kindLabel } from '../../../shared/naming.js';
 import { api } from '../../api.js';
 import { createButton } from '../../components/button.js';
 import { createDrawer, type DrawerHandle } from '../../components/drawer.js';
-import { el, fill } from '../../dom.js';
-import { summarizeTaskStates } from '../../task-presentation.js';
+import { el, fill, on } from '../../dom.js';
+import {
+  filterTaskEntries,
+  summarizeTaskStates,
+  type ActiveRunRefLike,
+  type TaskFilterKey,
+} from '../../task-presentation.js';
 import type { AppState } from '../../store.js';
 import { store } from '../../store.js';
 import type { ViewContext, ViewInstance } from '../../main.js';
@@ -37,6 +42,8 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
   let editor: TaskEditorView | null = null;
   let drawer: DrawerHandle | null = null;
   let busy = false;
+  /** 卡片头状态标签的当前筛选；「all」显示全部任务。 */
+  let activeFilter: TaskFilterKey = 'all';
 
   /** 行视图按 task.id 复用（性能：进度事件不会重建列表）。 */
   const rows = new Map<string, TaskRowView>();
@@ -335,9 +342,10 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
     }));
   }
 
-  function renderRows(models: TaskRowModel[]): void {
+  function renderRows(models: TaskRowModel[], activeRuns: ActiveRunRefLike[] = currentState()?.tasks.activeRuns ?? []): void {
+    const visible = filterTaskEntries({ tasks: models, activeRuns, filter: activeFilter });
     const signature = JSON.stringify(
-      models.map((model) => [
+      [activeFilter, visible.map((model) => [
         model.config.id,
         model.config.name,
         model.config.target,
@@ -357,7 +365,7 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
         model.runtime?.finishedAt,
         model.runtime?.mode,
         model.editing,
-      ]),
+      ])],
     );
     const bodySelector = listCard.querySelector('.task-list');
     const body = bodySelector instanceof HTMLElement ? bodySelector : null;
@@ -371,7 +379,7 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
     listSignature = signature;
 
     const seen = new Set<string>();
-    for (const model of models) {
+    for (const model of visible) {
       seen.add(model.config.id);
       const existing = rows.get(model.config.id);
       if (existing) {
@@ -389,12 +397,37 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
     }
     // 顺序若有变化（服务端重排）按新顺序摆放，未变化时这一步是空操作
     rowOrder.length = 0;
-    for (const model of models) {
+    for (const model of visible) {
       rowOrder.push(model.config.id);
       const view = rows.get(model.config.id);
       if (view) body.append(view.root);
     }
-    applyProgress(models);
+    applyProgress(visible);
+  }
+
+  /** 点标签只改选中态与可见行，不重建卡片头（保住键盘焦点）。 */
+  function syncFilterUi(state: AppState): void {
+    const summary = listCard.querySelector('.task-summary');
+    if (!(summary instanceof HTMLElement)) return;
+    for (const button of summary.querySelectorAll('button[data-filter]')) {
+      if (!(button instanceof HTMLElement)) continue;
+      const active = button.getAttribute('data-filter') === activeFilter;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    const existing = listCard.querySelector('.filter-count');
+    if (activeFilter === 'all') {
+      existing?.remove();
+      return;
+    }
+    const shown = filterTaskEntries({
+      tasks: state.tasks.tasks,
+      activeRuns: state.tasks.activeRuns,
+      filter: activeFilter,
+    }).length;
+    const label = `显示 ${shown} / ${state.tasks.tasks.length}`;
+    if (existing instanceof HTMLElement) existing.textContent = label;
+    else summary.append(el('span', { class: 'filter-count' }, label));
   }
 
   function applyProgress(models: TaskRowModel[]): void {
@@ -412,6 +445,9 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
     const previousList = listCard.querySelector('.task-list');
     const previousScrollTop = previousList instanceof HTMLElement ? previousList.scrollTop : 0;
     const summary = summarizeTaskStates(state.tasks.tasks, state.tasks.activeRuns);
+    // 选中的分类在某个任务状态变化后归零时自动回到「全部」，不让用户对着空列表发懵
+    if (activeFilter !== 'all' && !summary.some((item) => item.key === activeFilter)) activeFilter = 'all';
+    const chips = [{ key: 'all' as TaskFilterKey, label: '全部', count: state.tasks.tasks.length, tone: '', pulse: false }, ...summary];
     const head = el(
       'div',
       { class: 'card-head' },
@@ -419,14 +455,33 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
       el(
         'div',
         { class: 'task-summary' },
-        ...summary.map((item) =>
-          el(
-            'span',
-            { class: `chip ${item.tone}`.trim() },
+        ...chips.map((item) => {
+          const active = activeFilter === item.key;
+          const button = el(
+            'button',
+            {
+              type: 'button',
+              class: `chip filter-chip ${item.tone}${active ? ' active' : ''}`.trim(),
+              'data-filter': item.key,
+              'aria-pressed': active ? 'true' : 'false',
+              title: item.key === 'all'
+                ? '显示全部任务'
+                : `只看「${item.label}」的任务（运行中的任务始终保留）`,
+            },
             el('i', { class: `chip-dot${item.pulse ? ' pulse' : ''}` }),
             `${item.label} ${item.count}`,
-          ),
-        ),
+          );
+          on(button, 'click', () => {
+            const next: TaskFilterKey = activeFilter === item.key ? 'all' : item.key;
+            if (next === activeFilter) return;
+            activeFilter = next;
+            const current = currentState();
+            if (!current) return;
+            syncFilterUi(current);
+            renderRows(currentTasks(current), current.tasks.activeRuns);
+          });
+          return button;
+        }),
       ),
       el('div', { class: 'spacer' }),
       createButton('新建任务', {
@@ -440,7 +495,8 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
     }
     fill(listCard, head, body);
     listSignature = '';
-    renderRows(currentTasks(state));
+    syncFilterUi(state);
+    renderRows(currentTasks(state), state.tasks.activeRuns);
     const nextList = listCard.querySelector('.task-list');
     if (nextList instanceof HTMLElement) nextList.scrollTop = previousScrollTop;
   }
@@ -465,7 +521,7 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
         renderShell(state);
         return;
       }
-      renderRows(currentTasks(state));
+      renderRows(currentTasks(state), state.tasks.activeRuns);
     },
     destroy() {
       drawer?.destroy();

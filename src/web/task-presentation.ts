@@ -139,6 +139,23 @@ export interface TaskSummaryChip {
   pulse?: boolean;
 }
 
+export type TaskStateKey = TaskSummaryChip['key'];
+export type TaskFilterKey = 'all' | TaskStateKey;
+
+/** 一个任务在卡片头总览里属于哪一格（以 activeRuns 为准，进程重启后的旧 running 也算运行中）。 */
+export function taskStateKey(entry: TaskEntryLike, activeIds: ReadonlySet<string>): TaskStateKey {
+  if (activeIds.has(entry.config.id)) return 'running';
+  switch (entry.runtime?.status) {
+    case 'running': return 'running';
+    case 'success': return 'success';
+    case 'partial': return 'partial';
+    case 'failure': return 'failure';
+    case 'cancelled':
+    case 'interrupted': return 'unfinished';
+    default: return 'idle';
+  }
+}
+
 /** 卡片头的一眼总览：运行中 / 已完成 / 部分完成 / 失败 / 未完成 / 未开始。 */
 export function summarizeTaskStates(
   tasks: TaskEntryLike[],
@@ -149,19 +166,7 @@ export function summarizeTaskStates(
   const known = new Set<string>();
   for (const entry of tasks) {
     known.add(entry.config.id);
-    if (activeIds.has(entry.config.id)) {
-      counts.running += 1;
-      continue;
-    }
-    switch (entry.runtime?.status) {
-      case 'running': counts.running += 1; break;
-      case 'success': counts.success += 1; break;
-      case 'partial': counts.partial += 1; break;
-      case 'failure': counts.failure += 1; break;
-      case 'cancelled':
-      case 'interrupted': counts.unfinished += 1; break;
-      default: counts.idle += 1;
-    }
+    counts[taskStateKey(entry, activeIds)] += 1;
   }
   for (const taskId of activeIds) {
     if (!known.has(taskId)) counts.running += 1;
@@ -174,6 +179,31 @@ export function summarizeTaskStates(
   if (counts.unfinished) chips.push({ key: 'unfinished', label: '未完成', count: counts.unfinished, tone: 'warn' });
   if (counts.idle) chips.push({ key: 'idle', label: '未开始', count: counts.idle, tone: '' });
   return chips;
+}
+
+export interface TaskFilterInput<T extends TaskEntryLike> {
+  tasks: T[];
+  activeRuns: ActiveRunRefLike[];
+  filter: TaskFilterKey;
+}
+
+/**
+ * 卡片头标签筛选：按选中状态挑出任务，运行中任务在任何筛选下都保留并置顶，
+ * 免得点一下「已完成」就把正在出书的进度藏起来或挤到后面。
+ * 「全部」保持服务端顺序，仅把运行中移到最前。
+ */
+export function filterTaskEntries<T extends TaskEntryLike>(input: TaskFilterInput<T>): T[] {
+  const activeIds = new Set(input.activeRuns.map((run) => run.taskId));
+  const isRunning = (entry: T): boolean => activeIds.has(entry.config.id) || entry.runtime?.status === 'running';
+  const running = input.tasks.filter(isRunning);
+  if (input.filter === 'all') {
+    return [...running, ...input.tasks.filter((entry) => !isRunning(entry))];
+  }
+  if (input.filter === 'running') return running;
+  const matched = input.tasks.filter(
+    (entry) => !isRunning(entry) && taskStateKey(entry, activeIds) === input.filter,
+  );
+  return [...running, ...matched];
 }
 
 export function hasRunHistory(config: TaskConfig, runtime?: TaskRuntime): boolean {

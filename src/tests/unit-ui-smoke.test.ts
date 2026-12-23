@@ -1606,6 +1606,68 @@ test('任务页：两行同时显示运行中进度，卡片头总览显示运�
   store.setTasks(taskSnapshot as never);
 });
 
+test('任务页：卡片头标签可筛选，运行中始终置顶，点「全部」或再点一次恢复', () => {
+  const base = taskSnapshot.tasks[0]!.config;
+  const tasks = [
+    { config: { ...base, id: 'done-1', name: '已完成一' }, runtime: { taskId: 'done-1', status: 'success' } },
+    { config: { ...base, id: 'failed', name: '失败的书' }, runtime: { taskId: 'failed', status: 'failure' } },
+    { config: { ...base, id: 'running', name: '正在跑的书' }, runtime: { taskId: 'running', status: 'idle' } },
+    { config: { ...base, id: 'done-2', name: '已完成二' }, runtime: { taskId: 'done-2', status: 'success' } },
+  ];
+  const activeRuns = [{ taskId: 'running', runId: 'r-run' }];
+  store.setTasks({ tasks, activeRuns } as never);
+  const view = views.tasks.mountTasksView(ctx as never);
+  const root = asElement(view.root);
+  view.update((store as unknown as { state: never }).state);
+
+  const chips = (): StubElement[] => root.querySelectorAll('.task-summary button[data-filter]');
+  const chipOf = (key: string): StubElement => {
+    const chip = chips().find((item) => item.getAttribute('data-filter') === key);
+    assert.ok(chip, `应有筛选标签 ${key}`);
+    return chip;
+  };
+  const rowIds = (): Array<string | null> =>
+    root.querySelectorAll('.task-row').map((row) => row.getAttribute('data-task'));
+
+  assert.deepEqual(chips().map((chip) => chip.getAttribute('data-filter')), ['all', 'running', 'success', 'failure']);
+  assert.equal(chipOf('all').textContent, '全部 4');
+  assert.equal(chipOf('all').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(rowIds(), ['running', 'done-1', 'failed', 'done-2']);
+
+  chipOf('failure').fire('click');
+  assert.equal(chipOf('failure').getAttribute('aria-pressed'), 'true');
+  assert.equal(chipOf('all').getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(rowIds(), ['running', 'failed'], '筛选失败时运行中任务仍置顶可见');
+  assert.equal(root.querySelector('.filter-count')?.textContent, '显示 2 / 4');
+
+  store.setTasks({
+    tasks: [...tasks, { config: { ...base, id: 'done-3', name: '已完成三' }, runtime: { taskId: 'done-3', status: 'success' } }],
+    activeRuns,
+  } as never);
+  view.update((store as unknown as { state: never }).state);
+  assert.deepEqual(rowIds(), ['running', 'failed'], '数据刷新不应悄悄清掉筛选');
+  assert.equal(root.querySelector('.filter-count')?.textContent, '显示 2 / 5');
+
+  chipOf('failure').fire('click');
+  assert.equal(chipOf('all').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(rowIds(), ['running', 'done-1', 'failed', 'done-2', 'done-3']);
+  assert.equal(root.querySelector('.filter-count'), null);
+
+  chipOf('success').fire('click');
+  assert.deepEqual(rowIds(), ['running', 'done-1', 'done-2', 'done-3']);
+  chipOf('all').fire('click');
+  assert.equal(chipOf('all').getAttribute('aria-pressed'), 'true');
+
+  chipOf('success').fire('click');
+  store.setTasks({ tasks: [tasks[2]!], activeRuns } as never);
+  view.update((store as unknown as { state: never }).state);
+  assert.equal(chipOf('all').getAttribute('aria-pressed'), 'true', '选中的分类不再有任务时自动回到全部');
+  assert.deepEqual(rowIds(), ['running']);
+
+  view.destroy?.();
+  store.setTasks(taskSnapshot as never);
+});
+
 test('日志页：可以按任务筛选日志', async () => {
   const tasks = [multiTask('task-a', '作者 A'), multiTask('task-b', '作者 B')];
   store.setTasks({ tasks, activeRuns: [] } as never);

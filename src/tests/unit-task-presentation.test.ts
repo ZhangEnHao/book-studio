@@ -4,10 +4,12 @@ import test from 'node:test';
 import type { RunProgress, TaskConfig, TaskRuntime } from '../shared/contracts.js';
 import {
   describeActiveRuns,
+  filterTaskEntries,
   formatWhen,
   primaryAction,
   summarizeTaskStates,
   taskDisplayName,
+  taskStateKey,
 } from '../web/task-presentation.js';
 
 function config(overrides: Partial<TaskConfig> = {}): TaskConfig {
@@ -162,4 +164,32 @@ test('卡片头总览：按状态分类计数，重启后仍能一眼看出已�
 
   const idle = summarizeTaskStates([{ config: config({ id: 'x' }), runtime: runtime('idle') }], []);
   assert.deepEqual(idle.map((chip) => [chip.key, chip.label, chip.count]), [['idle', '未开始', 1]]);
+});
+
+test('卡片头标签筛选：按状态分类，运行中始终保留并排在最前', () => {
+  const tasks = [
+    { config: config({ id: 'done-old' }), runtime: runtime('success', { taskId: 'done-old' }) },
+    { config: config({ id: 'failed' }), runtime: runtime('failure', { taskId: 'failed' }) },
+    { config: config({ id: 'int' }), runtime: runtime('interrupted', { taskId: 'int' }) },
+    { config: config({ id: 'running' }), runtime: runtime('idle', { taskId: 'running' }) },
+    { config: config({ id: 'done-new' }), runtime: runtime('success', { taskId: 'done-new' }) },
+  ];
+  const activeRuns = [{ taskId: 'running', runId: 'r1' }];
+  const activeIds = new Set(['running']);
+  assert.equal(taskStateKey(tasks[3]!, activeIds), 'running', 'activeRuns 里的任务归为运行中');
+  assert.equal(taskStateKey(tasks[1]!, activeIds), 'failure');
+  assert.equal(taskStateKey(tasks[2]!, activeIds), 'unfinished');
+
+  const ids = (filter: Parameters<typeof filterTaskEntries>[0]['filter']): string[] =>
+    filterTaskEntries({ tasks, activeRuns, filter }).map((entry) => entry.config.id);
+
+  // 全部：保留原顺序，但运行中置顶，不让筛选/刷新把正在出书的任务压到后面
+  assert.deepEqual(ids('all'), ['running', 'done-old', 'failed', 'int', 'done-new']);
+  // 点「失败」：只看失败的那一条 + 正在跑的那一条（运行中不被藏起来）
+  assert.deepEqual(ids('failure'), ['running', 'failed']);
+  assert.deepEqual(ids('unfinished'), ['running', 'int']);
+  assert.deepEqual(ids('success'), ['running', 'done-old', 'done-new']);
+  assert.deepEqual(ids('running'), ['running']);
+  // 即使某一类当前为 0 条，正在跑的任务也不会从列表里消失
+  assert.deepEqual(ids('idle'), ['running']);
 });
