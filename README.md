@@ -1,67 +1,48 @@
 # 知乎文集工作台（zhihu-studio）
 
-把知乎作者的回答 / 文章，以及该用户赞同过的回答与文章抓下来，自动分类、排序，产出 **Markdown + 多页 HTML + 单文件 HTML + EPUB3** 的本地工具。
+把知乎作者的回答 / 文章，以及该用户赞同过的回答与文章抓下来，自动分类、排序，产出 **Markdown + 单文件 HTML + EPUB3** 的本地工具。
 带图形界面，抓取 / 分类 / 排序 / 成书一条流水线跑完。
 
-- **本地跑，数据在自己机器上**：产物就是一堆 `.md` / `.html` / `.epub`，没有云端账号
+- **本地跑，数据在自己机器上**：产物就是 `.md` / `.html` / `.epub`，没有云端账号
 - **纯 Web 界面**：本机起一个服务、浏览器打开即用，不依赖桌面客户端
-- **不用装 Chrome**：HTTP + Cookie 模式即可跑通全流程，浏览器只是可选项
+- **扫码登录一次就够**：登录后自动记住凭据，HTTP 模式不需要一直开着 Chrome
 - **抓取引擎可整包替换**：知乎改版时换掉 `packs/` 里一个包即可，界面与成书流程不用动
 - **运行期零 npm 依赖**：ZIP / Markdown→XHTML / 分类 / EPUB 都是自己实现的
 
-> 变更历史见 [CHANGELOG.md](CHANGELOG.md)；架构与设计取舍见 [docs/](docs/)。
+> 变更历史见 [CHANGELOG.md](CHANGELOG.md)；架构边界见 [docs/architecture.md](docs/architecture.md)。
 
 ---
 
 ## 1. 快速开始
 
-### 启动服务（浏览器访问）
-
 环境：**Node 20+**（自带 Corepack）、**pnpm 12**。
 
 ```bash
 cd zhihu-studio
-corepack enable         # 一次性：启用 pnpm（也可以 pnpm install -g pnpm@12）
+corepack enable         # 一次性：启用 pnpm
 pnpm install            # 只装开发依赖（运行期零依赖）
 pnpm run build          # 编译 TS + 拷贝前端资源
 pnpm start              # 启动本地服务并自动打开浏览器
 ```
 
-打开后进入「设置」页：
+打开后：
 
-1. **抓取方式** 选「HTTP + Cookie（完全免 Chrome）」
-2. 把知乎网页的 Cookie 粘进「知乎 Cookie」框（F12 → Network → 任意请求 → Request Headers → `cookie`，需含 `z_c0`、`d_c0`）
-3. 回到「任务管理」→ 新建任务 → 粘贴作者主页链接 → 识别链接 → 开始
+1. 进「设置」→ 点「登录知乎」扫码，登录一次即可一直用
+2. 回「任务管理」→ 新建任务 → 粘贴作者主页链接 → 识别链接 → 开始
 
-> 界面就是一个普通网页（`src/web/`，无框架、无打包器）。服务默认只监听
-> `127.0.0.1`，即「只给本机用」；部署到自有域名时的鉴权与反向代理尚未实现。
+> 服务默认只监听 `127.0.0.1`，即「只给本机用」；部署到自有域名时的鉴权与反向代理尚未实现。
 
-### 数据与产物目录（都可自定义）
+### 数据与产物目录
 
-设置页顶部有两个目录项，各带「检查」（验证可写）与「打开」按钮：
+设置页「作品目录」带「检查」（验证可写）与「打开」按钮，改动立即生效；保存时会校验可写，不可写会明确报错且不改动现有配置。默认 `<数据目录>/output`。
 
-| 项 | 默认 | 改动后 |
-|---|---|---|
-| **应用数据目录** | `%LOCALAPPDATA%\zhihu-studio`（macOS：`~/Library/Application Support/zhihu-studio`） | **需重启**；保存时会把 `settings.json` 与 `tasks.json` 预写到新目录，重启后配置照旧 |
-| **作品目录**（书 + 抓取缓存） | `<数据目录>/output` | **立即生效**；自动建目录并校验可写，不可写会明确报错且不改动现有配置 |
+应用数据目录默认 `%LOCALAPPDATA%\zhihu-studio`（macOS：`~/Library/Application Support/zhihu-studio`），改动**需重启**；保存时会把 `settings.json` 与 `tasks.json` 预写到新目录，重启后配置照旧。也可用启动参数直接指定（优先级最高）：
 
 ```bash
-# 也可以用启动参数直接指定数据目录（优先级最高）
 pnpm start -- --data-dir D:\zhihu-data
 ```
 
-每本书在作品目录下是一个独立文件夹（作者原创文集在 `<作者昵称>/`，赞同合集单独在 `<作者昵称>的赞同/`，互不覆盖）：
-
-```
-<作品目录>/<作者昵称>/
-├── 00_目录.md            按赞排行 + 主题分组
-├── 01_主题名/*.md        每篇一个 Markdown
-├── html/                 多页 HTML（含 index.html）
-├── 单文件版/<书名>.html
-├── <书名>.epub
-├── _assets/              头像与正文图片
-└── _store/               抓取缓存与索引（增量续爬靠它）
-```
+每本书在作品目录下是一个独立文件夹（原创文集在 `<作者昵称>/`，赞同合集单独在 `<作者昵称>的赞同/`，互不覆盖），含 `00_目录.md`、按主题分的 Markdown、`单文件版/<书名>.html`、`<书名>.epub`、`_assets/`、`_store/`。
 
 ---
 
@@ -69,54 +50,39 @@ pnpm start -- --data-dir D:\zhihu-data
 
 | 页面 | 作用 |
 |---|---|
-| 任务管理 | 填链接、识别作者、预览清单、配参数（内容类型/排序/Top/评论/图片/分卷/抓取方式）、开始/取消/离线重排/打开产物目录 |
-| 运行日志 | 阶段进度条 + 结构化日志控制台（级别/来源/关键字过滤、跟随最新、导出诊断） |
-| 数据浏览 | 概览统计、内容列表（搜索/筛选/排序/分页）、正文预览、分类表编辑（保存后可一键重排） |
+| 任务管理 | 填链接、识别作者、预览清单、配参数、开始/取消/离线重排/打开产物目录 |
+| 运行日志 | 阶段进度条 + 结构化日志（级别/来源/关键字过滤、跟随最新） |
+| 数据浏览 | 概览统计、内容列表（搜索/筛选/排序/分页）、正文预览、分类表编辑 |
 | 输出历史 | 书库与历次产物并排展示，直接打开目录 |
-| 设置 | Python / Chrome / 抓取方式 / Cookie / 签名器 / 间隔 / 并发 / 主题 / 引擎包选择 / 登录与自检 |
-
-内容类型、书名默认规则、分类规则、增量续爬等**行为细节**见 [docs/design-notes.md](docs/design-notes.md)。
+| 设置 | 登录与自检、作品目录、图片档位、界面主题、抓取引擎 |
 
 ---
 
 ## 3. 命令
 
 ```bash
-pnpm run build       # 编译 TS + 拷贝前端资源到 dist/web
+pnpm run build       # 编译 TS + 拷贝前端资源
 pnpm start           # 启动本地服务（--port / --data-dir / --no-open）
 pnpm run dev         # 启动但不自动开浏览器
-pnpm test            # 全部单测 + 集成测试（126 项）
-pnpm run verify      # build + test
+pnpm test            # 全部单测 + 集成测试
+pnpm run verify      # clean + build + check:pacing + check:docs + test:only
 pnpm run clean       # 清理构建产物
-pnpm run favicon     # 重新生成页签图标（改了设计才需要跑，需 Python + Pillow）
+pnpm run favicon     # 重新生成页签图标（需 Python + Pillow）
 ```
 
-常用参数：
-
-```bash
-node dist/host/main.js --port 8791 --data-dir D:\zhihu-data --no-open
-```
+常用参数：`node dist/host/main.js --port 8791 --data-dir D:\zhihu-data --no-open`
 
 ---
 
 ## 4. 常见问题
 
 **`pnpm install` 报 `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`**
-pnpm 12 默认拒绝安装「发布不满 24 小时」的包，而锁文件里的 `@types/node` 恰好属于这种。
-`.npmrc` 已针对这一个包做豁免（`minimum-release-age-exclude[]`，纯类型依赖、零运行期风险），
-其余包仍受策略保护。**如果仍报错**，说明还有别的包触发策略，按提示的包名追加一行豁免即可：
-
-```ini
-minimum-release-age-exclude[] = <包名>
-```
+pnpm 12 默认拒绝安装「发布不满 24 小时」的包，而锁文件里的 `@types/node` 恰好属于这种。`.npmrc` 已针对这一个包做豁免；**如果仍报错**，按提示的包名在 `.npmrc` 追加一行 `minimum-release-age-exclude[] = <包名>`。
 
 **`ELOOP: too many symbolic links encountered`**
-`node_modules` 被不同版本的 pnpm（或 npm）交替写过，junction 变成了自指环。
-删掉 `node_modules` 用同一个 pnpm 重装；本项目已用 `node-linker=hoisted` 规避这类问题。
+`node_modules` 被不同版本的 pnpm（或 npm）交替写过，junction 变成了自指环。删掉 `node_modules` 用同一个 pnpm 重装；本项目已用 `node-linker=hoisted` 规避这类问题。
 
-**别混用 pnpm 版本，也别混用 npm。** `package.json` 的 `packageManager` 与
-`pnpm-lock.yaml` 的 `packageManagerDependencies` 是同一份约定，锁文件被哪个 pnpm
-写过就继续用那个大版本。
+**别混用 pnpm 版本，也别混用 npm。** `package.json` 的 `packageManager` 与 `pnpm-lock.yaml` 的 `packageManagerDependencies` 是同一份约定，锁文件被哪个 pnpm 写过就继续用那个大版本。
 
 ---
 
@@ -125,10 +91,11 @@ minimum-release-age-exclude[] = <包名>
 | 文档 | 内容 |
 |---|---|
 | [CHANGELOG.md](CHANGELOG.md) | 每次改动：改了什么 / 为什么 / 怎么验证 |
-| [docs/architecture.md](docs/architecture.md) | 三层解耦架构、引擎协议、阶段注册表、如何新增引擎包 |
-| [docs/design-notes.md](docs/design-notes.md) | 内容类型口径、书名规则、分类规则、增量续爬、抓取驱动对比、日志布局不变量、跨平台与验证状态 |
-| [docs/zhihuhelp-1000-answers-fix.md](docs/zhihuhelp-1000-answers-fix.md) | 「超过 1000 条回答就失败」的根因与修复 |
-| [docs/push-to-github.md](docs/push-to-github.md) | 推送到 GitHub 的操作步骤 |
+| [docs/architecture.md](docs/architecture.md) | 架构取舍与不可变的语义边界 |
+| [docs/design-notes.md](docs/design-notes.md) | 部署边界 |
+| [rules/README.md](rules/README.md) | 分类词表的编辑判断 |
+| [packs/zhihu-spyder/PACK.md](packs/zhihu-spyder/PACK.md) | 引擎包依赖与知乎外部事实 |
+| [docs/agents/handoff.md](docs/agents/handoff.md) | 交接：代码里查不到的事实 |
 
 ---
 

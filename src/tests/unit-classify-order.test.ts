@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   applyTaxonomy,
@@ -138,6 +139,26 @@ test('单词主题：主题名是一个词语，内容词不跨主题重复', ()
   for (const word of rules.strongKeywords) {
     assert.ok(seen.has(word.toLowerCase()), `强信号词「${word}」必须属于某个主题的标题词表`);
   }
+});
+
+test('标题句式规则：不把通用词或裸书名号当强规则', () => {
+  const rules = loadClassifyRules();
+  const probes = ['推荐', '关注', '《金阁寺》', '《都柏林人》'];
+  for (const pattern of rules.titlePatterns ?? []) {
+    const re = new RegExp(pattern.match, 'i');
+    for (const title of probes) {
+      assert.equal(re.test(title), false, `句式「${pattern.match}」(${pattern.topic}) 不该命中「${title}」`);
+    }
+  }
+});
+
+test('分类规则文件：运行期只读不写', () => {
+  const file = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'rules', 'classify-rules.json');
+  const before = fs.readFileSync(file);
+  resetClassifyRules();
+  const rules = loadClassifyRules();
+  buildTopics([item({ id: '1', title: '如何评价电影《流浪地球》？', bodyMd: '' })], undefined, rules);
+  assert.deepEqual(fs.readFileSync(file), before, '分类不得改写 rules/classify-rules.json');
 });
 
 test('单词主题：黑社会命中法律，不会进其他或社会', () => {

@@ -10,17 +10,8 @@
 例子：抓取先支持知乎回答与专栏文章，之后要支持知乎想法，再之后要抓雪球；
 分类、排序、成书也会按需求迭代。
 
-核对源码后的现状（2026-12-14）：
-
-| 轴 | 现状 | 关键证据 |
-|---|---|---|
-| 抓取 | 文件级可换：`<dataDir>/packs/<id>/pack.json` + 进程，NDJSON 协议，portfile 握手 | `src/host/config.ts:58-59`、`src/host/engine/packs.ts:126-146` |
-| 分类 | 数据可换（`rules/classify-rules.json` + 每本 `_classify_rules.json` + `_taxonomy.json`），算法不可换 | `src/host/book/classify.ts:67-87`、`src/host/book/classify.ts:102-133` |
-| 排序 | 纯配置：`SortField` 是闭合字面量联合，主题次序靠写死词表 | `src/shared/contracts.ts:102`、`src/host/book/order.ts:63-106` |
-| 成书 | 只有源码级 seam：`StageRegistry.replace/insertAfter/setEnabled` 全仓无调用处 | `src/host/pipeline/registry.ts:84-119`、`src/host/jobs/manager.ts:324` |
-
-也就是说：文档里「想换分类策略就 `registry.replace`」（`src/host/pipeline/registry.ts:5`）目前只是注释，
-不是可用的扩展点。四轴中只有抓取真正满足「换实现不动别人」。
+核对源码后的现状（2026-12-14）：抓取轴文件级可换（包清单 + 进程 + NDJSON + portfile 握手）；分类轴数据可换、算法不可换；排序轴纯配置；成书轴只有源码级 seam，`StageRegistry.replace/insertAfter/setEnabled` 全仓无调用处。
+文档里「想换分类策略就 `registry.replace`」目前只是注释，不是可用的扩展点。四轴中只有抓取真正满足「换实现不动别人」。
 
 ## 术语
 
@@ -40,15 +31,13 @@
    不把「第三方靠放文件接入」当作所有轴的通用线：抓取已经做到，其余三轴按各自形态实现。
 
 2. **抓取轴：站点 = 包。** 新增知乎想法、新增雪球，都通过新增/扩展引擎包完成；
-   宿主代码里**不得出现站点名与站点专属分支**。现状有两处违规，必须清掉：
-   `packs/zhihu-spyder` 硬编码（`src/host/pipeline/stages.ts:662-693`）与 `ZHIHU_*` 环境变量（`src/host/engine/supervisor.ts:122-135`）。
+   宿主代码里**不得出现站点名与站点专属分支**。现状的 `packs/zhihu-spyder` 硬编码与 `ZHIHU_*` 环境变量必须清掉。
 
-3. **抓取轴：协议版本显式协商。** 包的 `protocol` 与宿主不匹配时必须**明确报错**（现状是静默跳过，`src/host/engine/packs.ts:141`），
+3. **抓取轴：协议版本显式协商。** 包的 `protocol` 与宿主不匹配时必须**明确报错**（现状是静默跳过），
    否则「换包」失败会表现为「找不到引擎」，排查成本高。语义对齐插件协议的主/次版本约定：次版本向后兼容、主版本不兼容。
 
 4. **抓取轴：能力声明必须被消费。** `capabilities.sources/features` 决定宿主调不调某条命令、界面显不显示某个入口，
-   而不是仅回显（现状见 `src/host/engine/supervisor.ts:207-210`）。预检也不能要求「所有包都需要 Python 和 Chrome」
-   （现状 `src/host/engine/packs.ts:150-153` 会把纯 Node 的演示包判为不可用）。
+   而不是仅回显。预检也不能要求「所有包都需要 Python 和 Chrome」（会把纯 Node 的演示包判为不可用）。
 
 5. **分类轴：规则与算法分离。** 规则继续是仓库里的数据文件；**算法经注册表可换**（内置规则式为默认实现），
    分类器接口固定为「`ItemRecord[]` + 规则 → 每篇的主题与分数」。不引入 LLM、不联网。
@@ -58,7 +47,7 @@
    先做会变成没人用的抽象。
 
 7. **数据模型是唯一跨轴契约。** 新来源带来新字段/新内容类型时，扩展 `ItemRecord` / `ItemKind` 并保持旧字段可选；
-   下游必须容忍缺失字段（已有先例：`kind !== 'article'` 一律按回答处理，见 `src/host/book/order.ts:144-154`）。
+   下游必须容忍缺失字段（已有先例：`kind !== 'article'` 一律按回答处理）。
 
 ## 后果
 

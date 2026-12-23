@@ -7,8 +7,7 @@ Read before work:
 - `docs/agents/handoff.md` — facts not derivable from code or tests.
 - `docs/product/ui-principles.md` — before any user-facing change.
 - `docs/agents/issue-tracker.md` — only when creating or reading tickets.
-
-Issues live in `ZhangEnHao/zhihu-studio`. Never file into `mattpocock/skills`. If a `GLOSSARY.md` exists, use its terms; if a decision contradicts `docs/adr/`, say so explicitly.
+- `docs/agents/domain.md` — glossary and ADR discipline when changing domain concepts.
 
 Rules that no check can express:
 

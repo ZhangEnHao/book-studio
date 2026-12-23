@@ -4,11 +4,11 @@
 
 See `proposal.md — Why`. Constraints that shape the approach:
 
-- 宿主零运行期依赖（`docs/design-notes.md:111`），所以协商、重启、参数透传都必须是纯 Node 标准库实现。
-- 握手是 portfile + loopback TCP（`src/host/engine/supervisor.ts:1-8`），不能用子进程管道传数据，参数也只能走环境变量。
+- 宿主零运行期依赖，所以协商、重启、参数透传都必须是纯 Node 标准库实现。
+- 握手是 portfile + loopback TCP，不能用子进程管道传数据，参数也只能走环境变量。
 - 现有包清单只有 `protocol: 1` 一个数字（`packs/*/pack.json`），两份包已在用，不能一次打断。
-- 现有预检把 Python 与 Chrome 视为所有包的共同前提（`src/host/engine/packs.ts:148-171`），这是可用性误判的直接原因。
-- 离线重排版路径绕过协议直接调用 `packs/zhihu-spyder/cover.py`（`src/host/pipeline/stages.ts:662-693`），是宿主里最硬的站点耦合。
+- 现有预检把 Python 与 Chrome 视为所有包的共同前提，这是可用性误判的直接原因。
+- 离线重排版路径绕过协议直接调用 `packs/zhihu-spyder/cover.py`，是宿主里最硬的站点耦合。
 
 ## Goals / Non-Goals
 
@@ -42,7 +42,7 @@ See `proposal.md — Why`. Constraints that shape the approach:
 
 ### D3 能力门控放在宿主一处，用 `supports(feature)`
 
-`EngineSupervisor` 已经记下 `hello` 返回的能力（`supervisor.ts:207-210`）；补一个 `supports(feature: EngineFeature): boolean`，由流水线阶段与界面共用。
+`EngineSupervisor` 已经记下 `hello` 返回的能力；补一个 `supports(feature: EngineFeature): boolean`，由流水线阶段与界面共用。
 
 - 评论阶段：`supports('comments')` 为假则整段跳过并记「该包不支持评论」，任务不失败。
 - 图片下载：`supports('images')` 为假则不请求 `asset.fetch`，条目保留原始 URL。

@@ -54,7 +54,7 @@ git push -u origin main
 
 ```bash
 pnpm run build
-pnpm test                       # 86 项应全绿
+pnpm test                       # 全部测试应全绿
 node scripts/check-standalone.mjs   # 确认不依赖 zhihuhelp/
 ```
 
