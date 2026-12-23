@@ -23,6 +23,8 @@ export interface Paths {
   dataDir: string;
   settingsFile: string;
   tasksFile: string;
+  /** 每个任务上一次运行的快照（结果/耗时/阶段），重启后任务面板靠它恢复。 */
+  runsFile: string;
   outputDir: string;
   logsDir: string;
   packsDir: string;
@@ -52,6 +54,7 @@ export function resolvePaths(dataDir: string, outputDir?: string): Paths {
     dataDir: root,
     settingsFile: path.join(root, 'settings.json'),
     tasksFile: path.join(root, 'tasks.json'),
+    runsFile: path.join(root, 'task-runs.json'),
     outputDir: outputDir && outputDir.trim() ? path.resolve(outputDir.trim()) : path.join(root, 'output'),
     logsDir: path.join(root, 'logs'),
     runDir: path.join(root, 'runtime'),
@@ -200,6 +203,14 @@ export class ConfigStore {
       if (!fs.existsSync(targetTasksFile) && fs.existsSync(this.paths.tasksFile)) {
         try {
           fs.copyFileSync(this.paths.tasksFile, targetTasksFile);
+        } catch {
+          /* 复制失败不阻塞保存 */
+        }
+      }
+      const targetRunsFile = path.join(resolved, 'task-runs.json');
+      if (!fs.existsSync(targetRunsFile) && fs.existsSync(this.paths.runsFile)) {
+        try {
+          fs.copyFileSync(this.paths.runsFile, targetRunsFile);
         } catch {
           /* 复制失败不阻塞保存 */
         }

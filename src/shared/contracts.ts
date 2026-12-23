@@ -211,12 +211,19 @@ export type TaskStatus =
   | 'success'
   | 'partial'
   | 'failure'
-  | 'cancelled';
+  | 'cancelled'
+  /** 上次运行被关闭或异常退出截断：缓存还在，下次按增量继续。 */
+  | 'interrupted';
+
+/** 本轮运行方式：只用于把「首次运行 / 增量更新 / 全量重抓」说清楚。 */
+export type RunMode = 'initial' | 'incremental' | 'refresh' | 'full' | 'offline';
 
 export interface TaskRuntime {
   taskId: string;
   status: TaskStatus;
   runId?: string;
+  /** 本轮运行方式；旧记录没有该字段，界面按普通运行展示。 */
+  mode?: RunMode;
   startedAt?: number;
   finishedAt?: number;
   message?: string;

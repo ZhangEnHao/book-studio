@@ -19,6 +19,7 @@ import { api } from '../../api.js';
 import { createButton } from '../../components/button.js';
 import { createDrawer, type DrawerHandle } from '../../components/drawer.js';
 import { el, fill } from '../../dom.js';
+import { summarizeTaskStates } from '../../task-presentation.js';
 import type { AppState } from '../../store.js';
 import { store } from '../../store.js';
 import type { ViewContext, ViewInstance } from '../../main.js';
@@ -340,9 +341,21 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
         model.config.id,
         model.config.name,
         model.config.target,
+        model.config.authorName,
         model.config.kinds,
+        model.config.source,
+        model.config.withComments,
+        model.config.flat,
+        model.config.offline,
+        model.config.incremental,
+        model.config.full,
+        model.config.force,
+        model.config.lastRunAt,
         model.running,
         model.runtime?.status,
+        model.runtime?.message,
+        model.runtime?.finishedAt,
+        model.runtime?.mode,
         model.editing,
       ]),
     );
@@ -398,14 +411,22 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
     // 不让「某个任务开始运行」把正在看的任务列表突然拉回顶部。
     const previousList = listCard.querySelector('.task-list');
     const previousScrollTop = previousList instanceof HTMLElement ? previousList.scrollTop : 0;
+    const summary = summarizeTaskStates(state.tasks.tasks, state.tasks.activeRuns);
     const head = el(
       'div',
       { class: 'card-head' },
       el('h2', {}, `任务（${state.tasks.tasks.length}）`),
       el(
-        'span',
-        { class: 'chip' },
-        state.tasks.activeRuns.length ? `有 ${state.tasks.activeRuns.length} 个任务在运行` : '空闲',
+        'div',
+        { class: 'task-summary' },
+        ...summary.map((item) =>
+          el(
+            'span',
+            { class: `chip ${item.tone}`.trim() },
+            el('i', { class: `chip-dot${item.pulse ? ' pulse' : ''}` }),
+            `${item.label} ${item.count}`,
+          ),
+        ),
       ),
       el('div', { class: 'spacer' }),
       createButton('新建任务', {
@@ -429,9 +450,15 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
   return {
     root,
     update(state) {
+      // 总览计数也要参与 shell 签名：任务极快失败时状态推送可能只留下终态（activeRuns 前后都为空），
+      // 只盯 activeRuns 会让卡片头的「运行中/已完成/失败」停在旧数字。
+      const summaryKey = summarizeTaskStates(state.tasks.tasks, state.tasks.activeRuns)
+        .map((item) => `${item.key}:${item.count}`)
+        .join(',');
       const nextShell = JSON.stringify({
         count: state.tasks.tasks.length,
         active: state.tasks.activeRuns.map((run) => `${run.taskId}:${run.runId}`).join(','),
+        summary: summaryKey,
       });
       if (nextShell !== shellSignature) {
         shellSignature = nextShell;

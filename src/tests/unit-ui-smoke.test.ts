@@ -414,6 +414,7 @@ test('任务视图：新建任务里填的链接会被保存（回归：识别�
 });
 
 test('任务视图：重跑旧任务也会回到顶部', async () => {
+  store.setTasks(taskSnapshot as never);
   const view = views.tasks.mountTasksView(ctx as never);
   const element = asElement(view.root);
   view.update((store as unknown as { state: never }).state);
@@ -422,8 +423,8 @@ test('任务视图：重跑旧任务也会回到顶部', async () => {
   assert.ok(list, '应有任务列表');
   list!.scrollTop = 500;
   requested.length = 0;
-  const runButton = element.querySelectorAll('button').find((button) => button.textContent === '开始');
-  assert.ok(runButton, '任务行应有「开始」按钮');
+  const runButton = element.querySelectorAll('button').find((button) => button.textContent === '增量更新');
+  assert.ok(runButton, '跑过的任务主按钮应写「增量更新」而不是「开始」');
   runButton!.fire('click');
   await sleep(20);
   assert.ok(requested.some((key) => /\/run$/.test(key)), '应发出运行请求');
@@ -799,6 +800,107 @@ test('任务行：运行态与普通态共用一行信息，进度和耗时不�
   assert.match(runningInfo!.textContent ?? '', /已运行\s*1m5s/, '运行耗时并入同一行右侧，不新增高度');
   assert.doesNotMatch(runningRow.querySelector('.title')?.textContent ?? '', /已运行/, '标题行不显示耗时，避免换行撑高卡片');
   assert.notEqual(runningRow.querySelector('.progress')?.style.display, 'none', '运行中显示贴在底边的进度条');
+
+  store.setTasks(taskSnapshot as never);
+});
+
+test('任务列表：重启后已完成/已中断与未开始一眼可分，主按钮分别是增量更新与开始', () => {
+  const now = Date.now();
+  const base = taskSnapshot.tasks[0]!.config;
+  const doneConfig = { ...base, id: 'task-done', name: '跑完的书', lastRunAt: now - 60000 };
+  const interruptedConfig = { ...base, id: 'task-int', name: '上次跑一半的书', lastRunAt: now - 100000 };
+  const freshConfig = { ...base, id: 'task-fresh', name: '没跑过的新书' };
+  const doneStages = [
+    {
+      runId: 'r-done', taskId: 'task-done', stage: 'config', stageTitle: '配置',
+      status: 'success', done: 0, total: 0, message: '', updatedAt: now, elapsedMs: 3,
+    },
+    {
+      runId: 'r-done', taskId: 'task-done', stage: 'render', stageTitle: '写 Markdown',
+      status: 'success', done: 524, total: 524, message: '', updatedAt: now, elapsedMs: 2900,
+    },
+  ];
+  store.setTasks({
+    tasks: [
+      {
+        config: doneConfig,
+        runtime: {
+          taskId: 'task-done', status: 'success', runId: 'r-done',
+          startedAt: now - 60000, finishedAt: now - 1000,
+          message: '完成：524 篇 / 1 卷', stages: doneStages, result: { durationMs: 59000 },
+        },
+      },
+      {
+        config: interruptedConfig,
+        runtime: {
+          taskId: 'task-int', status: 'interrupted', runId: 'r-int',
+          startedAt: now - 100000,
+          message: '上次运行未完成成书（已缓存 3120 篇），缓存保留，可继续增量更新',
+        },
+      },
+      {
+        config: freshConfig,
+        runtime: { taskId: 'task-fresh', status: 'idle' },
+      },
+    ],
+    activeRuns: [],
+  } as never);
+
+  const view = views.tasks.mountTasksView(ctx as never);
+  const element = asElement(view.root);
+  view.update((store as unknown as { state: never }).state);
+  const rowOf = (id: string): StubElement => {
+    const row = element.querySelectorAll('.task-row').find((item) => item.getAttribute('data-task') === id);
+    assert.ok(row, `应有任务行 ${id}`);
+    return row;
+  };
+  const buttonTexts = (row: StubElement): string[] => row.querySelectorAll('button').map((button) => button.textContent);
+
+  // 卡片头：用分类总数替代干巴巴的「有 N 个任务在运行 / 空闲」
+  const summary = element.querySelector('.task-summary');
+  assert.ok(summary, '卡片头应有状态总览');
+  const summaryText = summary!.textContent ?? '';
+  assert.match(summaryText, /已完成\s*1/);
+  assert.match(summaryText, /未完成\s*1/);
+  assert.match(summaryText, /未开始\s*1/);
+  assert.doesNotMatch(element.querySelector('.card-head')?.textContent ?? '', /空闲|有 \d+ 个任务在运行/);
+
+  const doneRow = rowOf('task-done');
+  assert.equal(doneRow.querySelector('.chip')?.textContent, '已完成', '跑过的任务应显示已完成而不是未开始');
+  assert.match(doneRow.querySelector('.task-info')?.textContent ?? '', /完成：524 篇 \/ 1 卷/);
+  assert.match(doneRow.querySelector('.task-info')?.textContent ?? '', /今天 \d\d:\d\d/, '应标出上次跑完的时间');
+  assert.match(doneRow.querySelector('.task-info')?.textContent ?? '', /总用时\s*59\.0s/);
+  assert.ok(buttonTexts(doneRow).includes('增量更新'), '跑过的任务主按钮应说增量更新');
+  assert.ok(!buttonTexts(doneRow).includes('开始'), '跑过的任务不该还写开始');
+  assert.notEqual(doneRow.querySelector('.stage-strip')?.style.display, 'none', '有阶段快照的任务保留各阶段耗时');
+
+  const intRow = rowOf('task-int');
+  assert.equal(intRow.querySelector('.chip')?.textContent, '已中断');
+  assert.match(intRow.querySelector('.task-info')?.textContent ?? '', /已缓存 3120 篇/);
+  assert.match(intRow.querySelector('.task-info')?.textContent ?? '', /缓存保留/);
+  assert.ok(buttonTexts(intRow).includes('增量更新'), '中断的任务缓存还在，再跑是增量继续');
+  assert.equal(intRow.querySelector('.stage-strip')?.style.display, 'none', '没有阶段快照的老任务不显示一排灰色未开始');
+
+  const freshRow = rowOf('task-fresh');
+  assert.equal(freshRow.querySelector('.chip')?.textContent, '未开始');
+  assert.ok(buttonTexts(freshRow).includes('开始'), '真正没跑过的任务主按钮才是开始');
+  assert.ok(!buttonTexts(freshRow).includes('增量更新'));
+  assert.equal(freshRow.querySelector('.stage-strip')?.style.display, 'none', '没跑过的任务不占一排阶段标签');
+
+  // 极快失败时 SSE 可能只推到终态（前后 activeRuns 都为空）：总览数字也必须跟着刷新
+  store.setTasks({
+    tasks: [{
+      config: doneConfig,
+      runtime: { taskId: 'task-done', status: 'failure', message: 'HTTP 403：被风控拦截' },
+    }],
+    activeRuns: [],
+  } as never);
+  view.update((store as unknown as { state: never }).state);
+  assert.match(element.querySelector('.task-summary')?.textContent ?? '', /失败\s*1/);
+  const failedRow = rowOf('task-done');
+  assert.equal(failedRow.querySelector('.chip')?.textContent, '失败');
+  assert.match(failedRow.querySelector('.task-info')?.textContent ?? '', /失败：HTTP 403/);
+  assert.ok(buttonTexts(failedRow).includes('增量更新'), '失败过的任务再跑仍沿用缓存（增量更新）');
 
   store.setTasks(taskSnapshot as never);
 });
@@ -1477,7 +1579,7 @@ test('store：两个任务可同时处于运行态，进度互不覆盖', () => 
   store.setTasks(taskSnapshot as never);
 });
 
-test('任务页：两行同时显示运行中进度，卡片头显示 2 个任务在运行', () => {
+test('任务页：两行同时显示运行中进度，卡片头总览显示运行中 2', () => {
   const tasks = [multiTask('task-a', '作者 A'), multiTask('task-b', '作者 B')];
   store.setTasks({ tasks, activeRuns: [
     { taskId: 'task-a', runId: 'run-a1' },
@@ -1489,7 +1591,9 @@ test('任务页：两行同时显示运行中进度，卡片头显示 2 个任�
   const view = views.tasks.mountTasksView(ctx as never);
   view.update((store as unknown as { state: never }).state);
   const root = asElement(view.root);
-  assert.match(root.querySelector('.card-head')?.textContent ?? '', /有 2 个任务在运行/);
+  const headText = root.querySelector('.card-head')?.textContent ?? '';
+  assert.match(headText, /运行中\s*2/, `卡片头应显示运行中数量，实际：${headText}`);
+  assert.doesNotMatch(headText, /有 2 个任务在运行/);
   const rows = root.querySelectorAll('.task-row');
   assert.equal(rows.length, 2);
   for (const row of rows) {

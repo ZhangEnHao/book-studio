@@ -15,6 +15,7 @@ import type { RunProgress, TaskConfig, TaskRuntime } from '../../../shared/contr
 import { contentTypeLabel, normalizeBookName } from '../../../shared/naming.js';
 import { el, fmtDuration } from '../../dom.js';
 import { createStageStrip } from '../../components/stagestrip.js';
+import { formatWhen, primaryAction, runModePrefix } from '../../task-presentation.js';
 
 export interface TaskRowModel {
   config: TaskConfig;
@@ -36,6 +37,7 @@ export function statusLabel(status: string): string {
       partial: '部分完成',
       failure: '失败',
       cancelled: '已取消',
+      interrupted: '已中断',
     } as Record<string, string>
   )[status] ?? status;
 }
@@ -44,7 +46,8 @@ export function statusClass(status: string): string {
   if (status === 'running') return 'accent';
   if (status === 'success') return 'ok';
   if (status === 'partial') return 'warn';
-  if (status === 'failure' || status === 'cancelled') return 'error';
+  if (status === 'failure') return 'error';
+  if (status === 'cancelled' || status === 'interrupted') return 'warn';
   return '';
 }
 
@@ -97,7 +100,9 @@ export function createTaskRow(model: TaskRowModel, handlers: TaskRowHandlers): T
     return node;
   };
 
-  const runButton = button('开始', 'primary', () => handlers.onRun(config));
+  const initialAction = primaryAction(config, model.runtime);
+  const runButton = button(initialAction.label, 'primary', () => handlers.onRun(config));
+  runButton.title = initialAction.hint;
   const cancelButton = button('取消', 'danger', () => handlers.onCancel(config));
 
   const actions = el(
@@ -137,6 +142,9 @@ export function createTaskRow(model: TaskRowModel, handlers: TaskRowHandlers): T
     flatChip.style.display = next.config.flat ? '' : 'none';
     offlineChip.style.display = next.config.offline ? '' : 'none';
     root.classList.toggle('selected', Boolean(next.editing));
+    const action = primaryAction(next.config, next.runtime);
+    runButton.textContent = action.label;
+    runButton.title = action.hint;
     patchLive(next);
   }
 
@@ -165,7 +173,12 @@ export function createTaskRow(model: TaskRowModel, handlers: TaskRowHandlers): T
       : 0;
     bar.style.width = `${percent}%`;
 
-    stageStrip.update(stagesFor(next));
+    // 阶段条只在「正在跑」或「有阶段快照」时出现：
+    // 从没跑过的任务和只有结果没有阶段明细的老任务不占一排「未开始」灰标签。
+    const stages = stagesFor(next);
+    const showStages = next.running || stages.length > 0;
+    stageStrip.root.style.display = showStages ? '' : 'none';
+    if (showStages) stageStrip.update(stages);
 
     const wanted = next.running ? cancelButton : runButton;
     if (wanted !== currentRunButton) {
@@ -200,11 +213,21 @@ function rowMessage(model: TaskRowModel): string {
   if (model.running) {
     const message = model.progress?.message ?? model.runtime?.message ?? '';
     const stageTitle = model.progress?.stageTitle ?? '';
-    return message ? (stageTitle ? `${stageTitle}：${message}` : message) : '';
+    const body = message ? (stageTitle ? `${stageTitle}：${message}` : message) : stageTitle;
+    const prefix = runModePrefix(model.runtime?.mode);
+    return [prefix, body].filter(Boolean).join(' · ');
   }
   const status = model.runtime?.status ?? 'idle';
-  if (status === 'success' || status === 'partial' || status === 'failure' || status === 'cancelled') {
-    return model.runtime?.message ?? '';
+  if (status === 'success' || status === 'partial' || status === 'failure' || status === 'cancelled' || status === 'interrupted') {
+    const raw = (model.runtime?.message ?? '').trim();
+    let text = raw;
+    if (status === 'success') text = raw || '已完成';
+    else if (status === 'partial') text = raw ? raw.replace(/^完成：/, '部分完成：') : '部分完成';
+    else if (status === 'failure') text = raw ? (/^失败/.test(raw) ? raw : `失败：${raw}`) : '运行失败';
+    else if (status === 'cancelled') text = raw || '已取消，已抓到的缓存保留';
+    else if (status === 'interrupted') text = raw || '上次运行未完成，缓存保留';
+    const when = formatWhen(model.runtime?.finishedAt);
+    return when ? `${text} · ${when}` : text;
   }
   return model.progress?.message ?? model.runtime?.message ?? '';
 }

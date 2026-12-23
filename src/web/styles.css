@@ -113,6 +113,43 @@ body {
 .topbar .brand small { color: var(--text-dim); font-weight: 400; margin-left: 6px; }
 .topbar .spacer { flex: 1; }
 .topbar .status { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); }
+/* 顶栏运行提示：把「正在增量更新哪本书、跑到哪一步」做成可点的胶囊，不再显示裸链接 */
+.topbar-run {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: min(720px, 48vw);
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: var(--accent-weak);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: border-color 0.12s ease;
+}
+.topbar-run:hover { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.topbar-run:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; }
+.topbar-run .run-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar-run .run-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: run-breathe 1.6s ease-in-out infinite;
+}
+@keyframes run-breathe {
+  0%, 100% { opacity: 0.55; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent); }
+  50% { opacity: 1; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 8%, transparent); }
+}
+@media (max-width: 720px) {
+  .topbar .brand small { display: none; }
+  .topbar-run { max-width: 42vw; }
+}
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--err); }
 .dot.on { background: var(--ok); }
 
@@ -318,6 +355,16 @@ body {
 .chip.accent { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); }
 /* 空内容的 chip / 按钮不渲染成「空心框」：没有文字就没有存在的必要 */
 .chip:empty, .btn:empty { display: none; }
+.task-summary { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.chip-dot { width: 6px; height: 6px; flex: 0 0 auto; border-radius: 50%; background: currentColor; opacity: 0.8; }
+.chip-dot.pulse { animation: chip-breathe 1.4s ease-in-out infinite; }
+@keyframes chip-breathe {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .topbar-run .run-dot, .chip-dot.pulse { animation: none; }
+}
 
 .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
 .stat {

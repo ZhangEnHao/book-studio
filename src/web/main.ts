@@ -7,6 +7,7 @@
 import { api, subscribeEvents } from './api.js';
 import { el, on } from './dom.js';
 import { store, type AppState } from './store.js';
+import { describeActiveRuns } from './task-presentation.js';
 import { mountTasksView } from './views/tasks/index.js';
 import { mountLogsView } from './views/logs.js';
 import { mountDataView } from './views/data.js';
@@ -51,13 +52,21 @@ class App {
   private unsubscribeTheme?: () => void;
   private navItems = new Map<RouteId, HTMLElement>();
   private connectionDot: HTMLElement;
-  private activeLabel: HTMLElement;
+  /** 顶栏正在运行提示（可点回任务页：书名 + 当前阶段/进度）。 */
+  private runIndicator: HTMLElement;
+  private runLabel: HTMLElement;
   private toastRoot: HTMLElement;
 
   constructor() {
     this.toastRoot = document.getElementById('toast-root') as HTMLElement;
     this.connectionDot = el('span', { class: 'dot' });
-    this.activeLabel = el('span', { class: 'small muted' }, '');
+    this.runLabel = el('span', { class: 'run-text' });
+    this.runIndicator = el(
+      'a',
+      { class: 'topbar-run', href: '#/tasks', style: 'display:none' },
+      el('i', { class: 'run-dot' }),
+      this.runLabel,
+    );
 
     const topNav = el('nav', { class: 'topnav' });
     for (const route of ROUTES) {
@@ -77,7 +86,7 @@ class App {
       'header',
       { class: 'topbar' },
       el('div', { class: 'brand' }, '知乎文集工作台', el('small', {}, 'zhihu-studio')),
-      this.activeLabel,
+      this.runIndicator,
       el('div', { class: 'spacer' }),
       el('div', { class: 'status' }, this.connectionDot, el('span', { id: 'conn-label' }, '连接中…')),
       buildTopButton('打开输出目录', () => this.openOutputDir()),
@@ -148,10 +157,20 @@ class App {
     this.connectionDot.classList.toggle('on', connected);
     const label = document.getElementById('conn-label');
     if (label) label.textContent = connected ? '已连接' : '重连中…';
-    const activeRuns = store.state.tasks.activeRuns;
-    this.activeLabel.textContent = activeRuns.length
-      ? `运行中：${activeRuns.map((run) => store.taskConfig(run.taskId)?.target ?? run.taskId).join('、')}`
-      : '';
+    const runInfo = describeActiveRuns({
+      tasks: store.state.tasks.tasks,
+      activeRuns: store.state.tasks.activeRuns,
+      progress: store.state.progress,
+    });
+    if (runInfo) {
+      this.runIndicator.style.display = '';
+      this.runLabel.textContent = runInfo.text;
+      this.runIndicator.title = runInfo.detail;
+    } else {
+      this.runIndicator.style.display = 'none';
+      this.runLabel.textContent = '';
+      this.runIndicator.removeAttribute('title');
+    }
   }
 
   private renderRoute(): void {

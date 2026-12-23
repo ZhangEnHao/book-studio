@@ -4,8 +4,6 @@
  * 多个任务可以同时运行，但联网任务有同时上限（默认 2），离线重排版不占名额：
  * 每个任务写各自工作区，互不踩；联网任务各自持有独立引擎与运行统计。
  */
-import fsp from 'node:fs/promises';
-
 import type {
   AppSettings,
   AuthorProfile,
@@ -13,6 +11,7 @@ import type {
   ItemRef,
   LogLevel,
   OutputRecord,
+  RunMode,
   RunProgress,
   TaskConfig,
   TaskRuntime,
@@ -29,9 +28,10 @@ import { WorkspaceStore, bookRootFor, findWorkspaceByTarget, newBuildId } from '
 import { EngineSupervisor, EngineError } from '../engine/supervisor.js';
 import { RequestCoordinator } from '../engine/coordinator.js';
 import { loadPacks, probePack, type PackSource } from '../engine/packs.js';
-import { ensureDir, exists, readJsonSync, writeJsonAtomic } from '../util/fsx.js';
+import { ensureDir, exists, readJsonSync, writeJsonAtomic, writeJsonAtomicSync } from '../util/fsx.js';
 import { newId } from '../util/text.js';
 import path from 'node:path';
+import { inferLegacyRuntime, normalizeStoredRuntime, scanLegacyHistory } from './run-history.js';
 
 export interface TaskView {
   config: TaskConfig;
@@ -104,10 +104,23 @@ export function taskOrderKey(task: TaskConfig): number {
   return Math.max(task.createdAt ?? 0, task.lastRunAt ?? 0);
 }
 
+/** 本轮到底算首次、增量、全量还是刷新正文：用于运行中提示与按钮文案。 */
+function runModeOf(task: TaskConfig, offline: boolean, hadRunBefore: boolean): RunMode {
+  if (offline) return 'offline';
+  if (!hadRunBefore) return 'initial';
+  if (task.full || !task.incremental) return 'full';
+  if (task.force) return 'refresh';
+  return 'incremental';
+}
+
 export class TaskManager {
   private tasks: TaskConfig[] = [];
   private runtimes = new Map<string, TaskRuntime>();
   private activeRuns = new Map<string, ActiveRun>();
+  /** 每个任务本轮 execute 的完成信号：关闭工作台时等收尾把「已中断」落盘。 */
+  private executions = new Map<string, Promise<void>>();
+  /** 运行快照串行落盘，避免两个任务同时结束时互相覆盖。 */
+  private runsWrite: Promise<void> = Promise.resolve();
   /** 登录/识别/预览用的共享引擎；与运行中的任务引擎分开，导入凭据时不掐断在跑任务。 */
   private authSupervisor: EngineSupervisor | null = null;
   private authSupervisorPackId = '';
@@ -122,10 +135,78 @@ export class TaskManager {
     private readonly events: EventBus,
   ) {
     this.tasks = readJsonSync<TaskConfig[]>(this.config.paths.tasksFile, []).map((task) => createTask(task, this.config.get()));
+    this.restoreRuntimes();
     for (const task of this.tasks) {
-      this.runtimes.set(task.id, { taskId: task.id, status: 'idle' });
+      if (!this.runtimes.has(task.id)) this.runtimes.set(task.id, { taskId: task.id, status: 'idle' });
     }
     this.logBus.subscribe((entries) => this.events.log(entries));
+  }
+
+  /**
+   * 恢复上次运行结果（重启后不再整屏「未开始」）。
+   *
+   * 1. 优先读 `task-runs.json`（新版本落盘的终态/结果/阶段耗时）；
+   * 2. 没有快照的老任务，从输出目录回填「已完成 / 未完成」；
+   * 3. 落盘时还是 running 的（上次异常退出）改成 interrupted，缓存保留可增量继续。
+   */
+  private restoreRuntimes(): void {
+    const raw = readJsonSync<Record<string, unknown>>(this.config.paths.runsFile, {});
+    const saved = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    const needsScan = this.tasks.some((task) => {
+      const entry = saved[task.id];
+      return !entry || typeof entry !== 'object' || (entry as { status?: unknown }).status === 'running';
+    });
+    const history = needsScan ? scanLegacyHistory(this.config.paths.outputDir) : null;
+    let restored = 0;
+    for (const task of this.tasks) {
+      const loaded = normalizeStoredRuntime(task.id, saved[task.id], {
+        cachedItems: history?.workspaces.get(task.id)?.items,
+      });
+      if (loaded) {
+        this.runtimes.set(task.id, loaded);
+        restored += 1;
+        continue;
+      }
+      const inferred = history ? inferLegacyRuntime(task, history) : null;
+      if (inferred) {
+        this.runtimes.set(task.id, inferred);
+        restored += 1;
+      }
+    }
+    if (restored) {
+      try {
+        writeJsonAtomicSync(this.config.paths.runsFile, this.runtimeSnapshot(), 2);
+      } catch (error) {
+        this.logBus.append('warn', `保存任务运行状态失败：${(error as Error).message}`, { source: 'host' });
+      }
+    }
+  }
+
+  /** 只保留仍然存在的任务、且真正跑过一次的运行快照。 */
+  private runtimeSnapshot(): Record<string, TaskRuntime> {
+    const out: Record<string, TaskRuntime> = {};
+    for (const task of this.tasks) {
+      const runtime = this.runtimes.get(task.id);
+      if (!runtime || runtime.status === 'idle') continue;
+      out[task.id] = runtime;
+    }
+    return out;
+  }
+
+  private persistRuns(): Promise<void> {
+    let payload: Record<string, TaskRuntime>;
+    try {
+      payload = JSON.parse(JSON.stringify(this.runtimeSnapshot())) as Record<string, TaskRuntime>;
+    } catch {
+      payload = {};
+    }
+    const write = this.runsWrite
+      .then(() => writeJsonAtomic(this.config.paths.runsFile, payload, 2))
+      .catch((error: unknown) => {
+        this.logBus.append('warn', `保存任务运行状态失败：${(error as Error).message}`, { source: 'host' });
+      });
+    this.runsWrite = write;
+    return write;
   }
 
   // ---------------------------------------------------------------- 任务 CRUD
@@ -172,6 +253,7 @@ export class TaskManager {
     this.tasks = this.tasks.filter((task) => task.id !== taskId);
     this.runtimes.delete(taskId);
     await this.persist();
+    await this.persistRuns();
     this.emitState();
   }
 
@@ -393,11 +475,13 @@ export class TaskManager {
     }
     // 重新运行的任务回到列表最前（和新建任务一样），并落盘：重启后顺序还在。
     // 只记「最近运行时间」，不动 createdAt，也不把 overrides 里的临时参数写进配置。
+    const hadRunBefore = this.runtimeOf(taskId).status !== 'idle' || Boolean(base.lastRunAt);
     const bumped: TaskConfig = { ...base, lastRunAt: Date.now() };
     const bumpedIndex = this.tasks.findIndex((task) => task.id === taskId);
     this.tasks[bumpedIndex] = bumped;
     await this.persist();
     const task = createTask({ ...bumped, ...overrides, id: base.id }, settings);
+    const mode = runModeOf(task, offline, hadRunBefore);
     const workspaceKey = workspaceKeyOf(task);
     if ([...this.activeRuns.values()].some((run) => run.workspaceKey === workspaceKey)) {
       throw new Error('这本书已经在生成中（另一个任务指向同一作者），请等它结束或先取消');
@@ -406,14 +490,20 @@ export class TaskManager {
     const controller = new AbortController();
     this.activeRuns.set(taskId, { taskId, runId, controller, offline, browser, workspaceKey });
     const startedAt = Date.now();
-    this.setRuntime(taskId, { taskId, status: 'running', runId, startedAt, message: '开始运行' });
+    this.setRuntime(taskId, { taskId, status: 'running', runId, mode, startedAt, message: '开始运行' });
+    await this.persistRuns();
     this.emitState();
 
     // 后台跑，立即返回 runId，界面用 SSE 看进度
-    void this.execute(task, runId, controller, startedAt).catch((error) => {
-      const message = error instanceof Error ? error.message : String(error);
-      this.logBus.append('error', `任务执行异常：${message}`, { source: 'pipeline', runId, taskId });
-    });
+    const execution = this.execute(task, runId, controller, startedAt)
+      .catch((error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        this.logBus.append('error', `任务执行异常：${message}`, { source: 'pipeline', runId, taskId });
+      })
+      .finally(() => {
+        if (this.runtimes.get(taskId)?.status !== 'running') this.executions.delete(taskId);
+      });
+    this.executions.set(taskId, execution);
 
     return { runId };
   }
@@ -425,6 +515,7 @@ export class TaskManager {
     startedAt: number,
   ): Promise<void> {
     const settings = this.config.get();
+    const mode = this.runtimeOf(task.id).mode;
     const logger = new ScopedLogger(this.logBus, { source: 'pipeline', runId, taskId: task.id }, false);
     const progressByStage = new Map<string, RunProgress>();
     let currentStage = 'config';
@@ -572,6 +663,7 @@ export class TaskManager {
         taskId: task.id,
         status: state.warnings.length ? 'partial' : 'success',
         runId,
+        mode,
         startedAt,
         finishedAt,
         message: `完成：${summary.itemCount} 篇 / ${summary.volumes} 卷`,
@@ -579,6 +671,7 @@ export class TaskManager {
         progress: progressByStage.get('report') ?? progressByStage.get(currentStage as never),
         stages: [...progressByStage.values()],
       });
+      await this.persistRuns();
       logger.info(
         `✅ 完成：${summary.itemCount} 篇 · ${summary.topicCount} 个主题 · ${summary.volumes} 卷 · ${Math.round(
           (finishedAt - startedAt) / 1000,
@@ -592,19 +685,27 @@ export class TaskManager {
       }
     } catch (error) {
       const cancelled = error instanceof CancelledError || controller.signal.aborted;
+      const interrupted = cancelled && controller.signal.reason === 'shutdown';
       const message = error instanceof Error ? error.message : String(error);
-      const status: TaskStatus = cancelled ? 'cancelled' : 'failure';
+      const status: TaskStatus = interrupted ? 'interrupted' : cancelled ? 'cancelled' : 'failure';
       this.setRuntime(task.id, {
         taskId: task.id,
         status,
         runId,
+        mode,
         startedAt,
         finishedAt: Date.now(),
-        message: cancelled ? '已取消' : message,
+        message: interrupted
+          ? '上次运行被中断（工作台已关闭），已抓到的缓存保留，可继续增量更新'
+          : cancelled
+            ? '已取消，已抓到的缓存保留'
+            : message,
         progress: progressByStage.get(currentStage as never),
         stages: [...progressByStage.values()],
       });
-      if (cancelled) logger.warn('任务已取消（缓存保留，下次接着跑）');
+      await this.persistRuns();
+      if (interrupted) logger.warn('任务已中断（工作台关闭，缓存保留，下次接着跑）');
+      else if (cancelled) logger.warn('任务已取消（缓存保留，下次接着跑）');
       else logger.error(`❌ 任务失败：${message}`);
     } finally {
       this.activeRuns.delete(task.id);
@@ -625,7 +726,7 @@ export class TaskManager {
   cancel(taskId: string): boolean {
     const active = this.activeRuns.get(taskId);
     if (!active) return false;
-    active.controller.abort();
+    active.controller.abort('cancelled');
     this.logBus.append('warn', '收到取消请求，正在收尾…', {
       source: 'pipeline',
       taskId,
@@ -673,7 +774,11 @@ export class TaskManager {
   }
 
   async shutdown(): Promise<void> {
-    for (const active of this.activeRuns.values()) active.controller.abort();
+    // 先中止并把每个运行的终态（「已中断」）落盘，再停引擎：否则 process.exit 会抢在 catch 之前，
+    // 下次启动会看到上次仍是「运行中」。最多等 4 秒，引擎卡死也不能拖住退出。
+    for (const active of this.activeRuns.values()) active.controller.abort('shutdown');
+    await waitForExecutions([...this.executions.values()], 4000);
+    this.executions.clear();
     await Promise.all([...this.runSupervisors.values()].map((supervisor) => supervisor.stop()));
     this.runSupervisors.clear();
     await this.authSupervisor?.stop();
@@ -681,6 +786,22 @@ export class TaskManager {
     await this.coordinator?.close();
     this.coordinator = null;
   }
+}
+
+async function waitForExecutions(executions: Promise<void>[], timeoutMs: number): Promise<void> {
+  if (!executions.length) return;
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    timer.unref?.();
+    Promise.allSettled(executions).then(finish, finish);
+  });
 }
 
 /**
