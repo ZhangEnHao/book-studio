@@ -131,7 +131,7 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
 
   function buildFooter(): HTMLElement[] {
     if (!draft) return [];
-    // 识别/保存进行中：按钮禁用，避免连点重复请求（识别本身要打知乎接口）
+    // 识别/保存进行中：按钮禁用，避免连点重复请求（识别本身要请求抓取引擎）
     return [
       createButton('识别链接', { variant: 'ghost', disabled: busy, onClick: () => void recognize() }),
       createButton('保存', { variant: 'primary', disabled: busy, onClick: () => void save() }),
@@ -157,7 +157,7 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
     // 没识别过（书名为空）就先识别：否则会存下一个没有书名的任务，列表只能显示「未命名」
     const needsRecognize = !draft.displayName && Boolean((draft.config.target ?? '').trim());
     if (!draft.displayName && !(draft.config.target ?? '').trim()) {
-      ctx.toast('先填知乎链接或昵称，再保存', 'warn');
+      ctx.toast('先填作者链接或昵称，再保存', 'warn');
       return;
     }
     if (needsRecognize) {
@@ -199,7 +199,7 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
     if (!draft || busy) return false;
     const target = (draft.config.target ?? '').trim();
     if (!target) {
-      ctx.toast('先填知乎链接或昵称，再点「识别链接」', 'warn');
+      ctx.toast('先填作者链接或昵称，再点「识别链接」', 'warn');
       return false;
     }
     busy = true;
@@ -491,7 +491,7 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
     );
     const body = el('div', { class: 'task-list' });
     if (!state.tasks.tasks.length) {
-      body.append(el('div', { class: 'empty' }, '还没有任务。点右上角「新建任务」，把知乎主页链接粘进来。'));
+      body.append(el('div', { class: 'empty' }, '还没有任务。点右上角「新建任务」，把作者主页链接粘进来。'));
     }
     fill(listCard, head, body);
     listSignature = '';

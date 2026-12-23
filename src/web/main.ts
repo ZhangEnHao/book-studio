@@ -85,7 +85,7 @@ class App {
     const topbar = el(
       'header',
       { class: 'topbar' },
-      el('div', { class: 'brand' }, '知乎文集工作台', el('small', {}, 'zhihu-studio')),
+      el('div', { class: 'brand' }, '文集工作台', el('small', {}, 'book-studio')),
       this.runIndicator,
       el('div', { class: 'spacer' }),
       el('div', { class: 'status' }, this.connectionDot, el('span', { id: 'conn-label' }, '连接中…')),

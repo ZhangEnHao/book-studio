@@ -28,11 +28,20 @@ export function taskDisplayName(config: TaskConfig | undefined): string {
   if (author) return defaultBookTitle(author, config.kinds, config.source);
   const target = (config.target ?? '').trim();
   if (!target) return '未命名任务';
-  const token = target
-    .replace(/^https?:\/\/(?:www\.)?zhihu\.com\/people\//i, '')
-    .replace(/[/?#].*$/, '')
-    .trim();
-  return token ? `知乎作者 ${token}` : '未命名任务';
+  // 不认站点：任何作者主页链接都取路径里最后一个标识段作兜底，忽略 common 视图后缀
+  const VIEW_SUFFIX = new Set(['answers', 'articles', 'posts', 'pins', 'likes', 'columns', 'feed', 'about']);
+  let token = target;
+  if (/^https?:\/\//i.test(token)) {
+    const pathPart = token.replace(/^https?:\/\/[^/]+\/?/i, '').split(/[?#]/)[0] ?? '';
+    const segments = pathPart.split('/').filter(Boolean);
+    while (segments.length > 1 && VIEW_SUFFIX.has((segments[segments.length - 1] ?? '').toLowerCase())) {
+      segments.pop();
+    }
+    token = segments[segments.length - 1] ?? '';
+  } else {
+    token = token.replace(/[/?#].*$/, '');
+  }
+  return token.trim() ? `作者 ${token.trim()}` : '未命名任务';
 }
 
 /** 结束时间用「今天 / 昨天 / 几月几日」说人话，重启后一眼知道是哪次跑的。 */

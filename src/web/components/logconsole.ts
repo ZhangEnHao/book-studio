@@ -5,7 +5,7 @@
  * 控制台自己是一个 grid（工具栏 / 列表 / 详情），列表在中间那一行内部滚动，
  * 所以工具栏永远贴在可见区域里，日志再多也不会改变窗口高度。
  */
-import type { LogEntry, LogLevel } from '../../shared/contracts.js';
+import type { LogEntry, LogLevel, PackInfo } from '../../shared/contracts.js';
 import { el, fmtClock, on } from '../dom.js';
 import type { LogFilter } from '../store.js';
 import { countByLevel, filterEntries, matchesFilter, shouldFollow, trimLogs, visibleRange } from './logmath.js';
@@ -31,6 +31,9 @@ export class LogConsole {
   private entries: LogEntry[] = [];
   private visible: LogEntry[] = [];
   private filter: LogFilter;
+  private sourceSelect: HTMLSelectElement;
+  private enginePacks: PackInfo[] = [];
+  private engineSignature = '[]';
   private selected?: LogEntry;
   private pinned = true;
   private frame = 0;
@@ -57,9 +60,9 @@ export class LogConsole {
       el('option', { value: 'host' }, '宿主'),
       el('option', { value: 'http' }, '接口'),
       el('option', { value: 'ui' }, '界面'),
-      el('option', { value: 'engine:zhihu-spyder' }, '爬取引擎'),
       el('option', { value: 'engine' }, '引擎（其它）'),
     );
+    this.sourceSelect = sourceSelect as HTMLSelectElement;
     on(sourceSelect, 'change', () => this.options.onFilterChange({ source: sourceSelect.value }));
 
     this.taskSelect = el('select', { class: 'select sm', title: '按任务过滤' }) as HTMLSelectElement;
@@ -120,6 +123,26 @@ export class LogConsole {
   setTasks(tasks: Array<{ id: string; name: string; target: string }>): void {
     this.taskOptions = tasks.map((task) => ({ id: task.id, label: task.name || task.target || task.id }));
     this.syncTaskOptions();
+  }
+
+  /** 按已发现的引擎包动态生成「按来源过滤」里的引擎项，不写死任何站点。 */
+  setEnginePacks(packs: PackInfo[]): void {
+    const signature = JSON.stringify(packs.map((pack) => [pack.id, pack.name]));
+    if (signature === this.engineSignature) return;
+    this.engineSignature = signature;
+    this.enginePacks = packs;
+    const current = this.filter.source ?? '';
+    const anchor = this.sourceSelect.querySelector('option[value="engine"]');
+    const engineOptions = this.enginePacks.map((pack) =>
+      el('option', { value: `engine:${pack.id}`, selected: current === `engine:${pack.id}` }, pack.name),
+    );
+    const rest = Array.from(this.sourceSelect.children).filter(
+      (node) => !(node.getAttribute?.('value') ?? '').startsWith('engine:'),
+    );
+    const insertAt = anchor ? rest.indexOf(anchor) : rest.length;
+    rest.splice(insertAt, 0, ...engineOptions);
+    this.sourceSelect.replaceChildren(...rest);
+    this.sourceSelect.value = current;
   }
 
   private syncTaskOptions(): void {

@@ -6,7 +6,7 @@
  * 结构性变更（增删排序规则）才重建那一小块，其余只更新值。
  */
 import type { SortField, TaskConfig } from '../../../shared/contracts.js';
-import { CONTENT_TYPES, PENDING_CONTENT_TYPES, contentTypeId, contentTypeSuffix, defaultBookTitle } from '../../../shared/naming.js';
+import { CONTENT_TYPES, contentTypeId, contentTypeSuffix, defaultBookTitle } from '../../../shared/naming.js';
 import { checkboxField, selectField, textField, type FieldHandle } from '../../components/field.js';
 import { createButton } from '../../components/button.js';
 import { el, fill } from '../../dom.js';
@@ -54,7 +54,7 @@ export function createTaskEditor(draft: TaskDraft, handlers: TaskEditorHandlers)
     textField({
       label: '目标（链接 / url_token / 昵称）',
       value: draft.config.target,
-      placeholder: 'https://www.zhihu.com/people/xxx 或 url_token / 昵称',
+      placeholder: '粘贴作者主页链接，或填标识 / 昵称',
       field: 'target',
       onChange: (value) => {
         draft.patch({ target: value });
@@ -95,7 +95,7 @@ export function createTaskEditor(draft: TaskDraft, handlers: TaskEditorHandlers)
     selectField(
       CONTENT_TYPES.map((option) => ({ value: option.id, label: `${option.label}（${option.taskType}）` })),
       {
-        label: '内容类型（对齐知乎助手任务类型）',
+        label: '内容类型',
         field: 'contentType',
         selected: contentTypeId(draft.config.kinds, draft.config.source),
         onChange: (value) => {
@@ -109,7 +109,7 @@ export function createTaskEditor(draft: TaskDraft, handlers: TaskEditorHandlers)
   const typeHint = el('span', { class: 'hint' });
   typeField.root.append(typeHint);
   function syncTypeHint(): void {
-    typeHint.textContent = `书名后缀：${contentTypeSuffix(draft.config.kinds, draft.config.source)}；暂未支持：${PENDING_CONTENT_TYPES.map((item) => item.label).join('、')}`;
+    typeHint.textContent = `书名后缀：${contentTypeSuffix(draft.config.kinds, draft.config.source)}`;
   }
   syncTypeHint();
 

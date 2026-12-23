@@ -480,6 +480,10 @@ export interface PackManifest {
   name: string;
   version: string;
   description?: string;
+  /** 图标文件名（相对包目录，如 icon.svg）；界面在引擎卡片里展示。 */
+  icon?: string;
+  /** 登录按钮文案（如「登录知乎」）；不填时界面显示「登录当前引擎」。 */
+  loginLabel?: string;
   /** 协议版本，当前只支持 1。 */
   protocol: 1;
   runtime: PackRuntime;
@@ -519,6 +523,8 @@ export interface PackParamField {
 export interface PackInfo extends PackManifest {
   available: boolean;
   dir: string;
+  /** 由 icon 文件生成的 data URL；没有图标时为空。 */
+  iconUrl?: string;
   /** 运行环境探测结果（缺 Python / 缺 Chrome 等）。 */
   probe: {
     ok: boolean;

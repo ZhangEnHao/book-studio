@@ -139,8 +139,8 @@ test('HTTP 模式抓赞同：活动流分页 → 混合回答文章 → 原作�
     assert.ok(server.requests.some((url) => url.includes('/api/v3/moments/fake-author/activities?offset=2')), '应跟随下一页分页');
 
     const meta = await workspace.readMeta<{ bookTitle: string }>({ bookTitle: '' });
-    assert.equal(meta.bookTitle, '压力测试作者的知乎赞同合集');
-    const epubPath = path.join(workspace.root, '压力测试作者的知乎赞同合集.epub');
+    assert.equal(meta.bookTitle, '压力测试作者的赞同合集');
+    const epubPath = path.join(workspace.root, '压力测试作者的赞同合集.epub');
     assert.ok(fs.existsSync(epubPath));
     assert.deepEqual(checkEpubBuffer(fs.readFileSync(epubPath)).problems, []);
     const markdown = fs

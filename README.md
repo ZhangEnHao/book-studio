@@ -1,12 +1,12 @@
-# 知乎文集工作台（zhihu-studio）
+# 文集工作台（book-studio）
 
-把知乎作者的回答 / 文章，以及该用户赞同过的回答与文章抓下来，自动分类、排序，产出 **Markdown + 单文件 HTML + EPUB3** 的本地工具。
+把各平台作者的公开内容抓下来，自动分类、排序，产出 **Markdown + 单文件 HTML + EPUB3** 的本地工具。
 带图形界面，抓取 / 分类 / 排序 / 成书一条流水线跑完。
 
 - **本地跑，数据在自己机器上**：产物就是 `.md` / `.html` / `.epub`，没有云端账号
 - **纯 Web 界面**：本机起一个服务、浏览器打开即用，不依赖桌面客户端
-- **扫码登录一次就够**：登录后自动记住凭据，HTTP 模式不需要一直开着 Chrome
-- **抓取引擎可整包替换**：知乎改版时换掉 `packs/` 里一个包即可，界面与成书流程不用动
+- **登录一次就够**：按当前引擎登录并记住凭据，之后不用反复登录
+- **抓取引擎可整包替换**：站点改版或新增站点（如雪球）时，只需在 `packs/` 里增删包；每个包自带图标与登录文案，界面与成书流程不用动
 - **运行期零 npm 依赖**：ZIP / Markdown→XHTML / 分类 / EPUB 都是自己实现的
 
 > 变更历史见 [CHANGELOG.md](CHANGELOG.md)；架构边界见 [docs/architecture.md](docs/architecture.md)。
@@ -27,7 +27,7 @@ pnpm start              # 启动本地服务并自动打开浏览器
 
 打开后：
 
-1. 进「设置」→ 点「登录知乎」扫码，登录一次即可一直用
+1. 进「设置」→ 用当前引擎的按钮登录一次即可一直用
 2. 回「任务管理」→ 新建任务 → 粘贴作者主页链接 → 识别链接 → 开始
 
 > 服务默认只监听 `127.0.0.1`，即「只给本机用」；部署到自有域名时的鉴权与反向代理尚未实现。
@@ -36,7 +36,7 @@ pnpm start              # 启动本地服务并自动打开浏览器
 
 设置页「作品目录」带「检查」（验证可写）与「打开」按钮，改动立即生效；保存时会校验可写，不可写会明确报错且不改动现有配置。默认 `<数据目录>/output`。
 
-应用数据目录默认 `%LOCALAPPDATA%\zhihu-studio`（macOS：`~/Library/Application Support/zhihu-studio`），改动**需重启**；保存时会把 `settings.json` 与 `tasks.json` 预写到新目录，重启后配置照旧。也可用启动参数直接指定（优先级最高）：
+应用数据目录沿用旧位置 `%LOCALAPPDATA%\zhihu-studio`（macOS：`~/Library/Application Support/zhihu-studio`），这样改名后原有任务、作品与主题设置不会丢；改动**需重启**，保存时会把 `settings.json` 与 `tasks.json` 预写到新目录，重启后配置照旧。也可用启动参数直接指定（优先级最高）：
 
 ```bash
 pnpm start -- --data-dir D:\zhihu-data
@@ -94,9 +94,9 @@ pnpm 12 默认拒绝安装「发布不满 24 小时」的包，而锁文件里�
 | [docs/architecture.md](docs/architecture.md) | 架构取舍与不可变的语义边界 |
 | [docs/design-notes.md](docs/design-notes.md) | 部署边界 |
 | [rules/README.md](rules/README.md) | 分类词表的编辑判断 |
-| [packs/zhihu-spyder/PACK.md](packs/zhihu-spyder/PACK.md) | 引擎包依赖与知乎外部事实 |
+| [packs/zhihu-spyder/PACK.md](packs/zhihu-spyder/PACK.md) | 知乎引擎包依赖与外部事实 |
 | [docs/agents/handoff.md](docs/agents/handoff.md) | 交接：代码里查不到的事实 |
 
 ---
 
-仅供个人学习与技术研究使用；请遵守知乎的用户协议与相关法律法规，不要用于未授权的传播或商业用途。
+仅供个人学习与技术研究使用；请遵守各来源站点的用户协议与相关法律法规，不要用于未授权的传播或商业用途。

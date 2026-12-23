@@ -3,6 +3,7 @@
   "name": "离线演示引擎（demo-offline）",
   "version": "1.0.0",
   "description": "不联网、不登录、不需要 Chrome 的演示引擎：用内置样例数据走完整条流水线，用来验证分类/排序/成书/界面是否正常。",
+  "icon": "icon.svg",
   "protocol": 1,
   "runtime": {
     "command": ["{node}", "engine.mjs"],

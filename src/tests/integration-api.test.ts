@@ -72,7 +72,7 @@ test('HTTP API 全流程：信息 → 任务 → 运行 → 数据 → 产物 �
     const indexResponse = await realFetch(`${base}/`);
     assert.equal(indexResponse.status, 200);
     const indexHtml = await indexResponse.text();
-    assert.match(indexHtml, /知乎文集工作台/);
+    assert.match(indexHtml, /<title>文集工作台<\/title>/);
     const jsResponse = await realFetch(`${base}/main.js`);
     assert.equal(jsResponse.status, 200);
     assert.match(jsResponse.headers.get('content-type') ?? '', /javascript/);

@@ -1,14 +1,11 @@
 /**
  * 内容类型与书名命名规则（宿主与界面共用，单一事实来源）。
  *
- * 「内容类型」刻意对齐 zhihuhelp（知乎助手）的任务类型叫法：
- * 用户的所有回答 / 用户发布的所有文章 / 混合类型。
- * 当前引擎包 `packs/zhihu-spyder` 支持回答、文章，以及该用户赞同过的回答/文章（来源 liked），
- * 想法 / 提问 / 收藏夹 / 专栏 / 话题先登记在 PENDING_CONTENT_TYPES 里，
- * 等引擎补上能力再放开——界面上明确提示，避免「选了跑不动」。
+ * 「内容类型」按用户能看懂的说法命名：回答 / 文章 / 混合文集 / 赞同合集。
+ * 文案刻意不带平台名，方便以后切换或新增抓取引擎（如雪球）时沿用同一套界面。
  *
- * 书名默认值 = 「（昵称）的知乎（内容类型合集 / 多种类型用文集）」，
- * 例如 `Solana的知乎回答合集`、`Solana的知乎文章合集`、`Solana的知乎文集`、`Solana的知乎赞同合集`。
+ * 书名默认值 = 「（昵称）的（回答合集 / 文章合集 / 文集 / 赞同合集）」，
+ * 例如 `Solana的回答合集`、`Solana的文章合集`、`Solana的文集`、`Solana的赞同合集`。
  */
 import type { ContentSource, TaskConfig } from './contracts.js';
 
@@ -23,7 +20,7 @@ export interface ContentTypeOption {
   id: ContentTypeId;
   /** 界面简名（回答 / 文章 / 文集 / 赞同）。 */
   label: string;
-  /** 对齐 zhihuhelp 的任务类型名。 */
+  /** 下拉框里的说明（不带平台名）。 */
   taskType: string;
   kinds: readonly ContentKind[];
   /** 该内容类型对应的抓取来源。 */
@@ -33,26 +30,17 @@ export interface ContentTypeOption {
 }
 
 export const CONTENT_TYPES: readonly ContentTypeOption[] = [
-  { id: 'answer', label: '回答', taskType: '用户的所有回答', kinds: ['answer'], source: 'authored', suffix: '回答合集' },
-  { id: 'article', label: '文章', taskType: '用户发布的所有文章', kinds: ['article'], source: 'authored', suffix: '文章合集' },
-  { id: 'mix', label: '文集', taskType: '混合类型（回答 + 文章）', kinds: ['answer', 'article'], source: 'authored', suffix: '文集' },
+  { id: 'answer', label: '回答', taskType: '作者的全部回答', kinds: ['answer'], source: 'authored', suffix: '回答合集' },
+  { id: 'article', label: '文章', taskType: '作者的全部文章', kinds: ['article'], source: 'authored', suffix: '文章合集' },
+  { id: 'mix', label: '文集', taskType: '回答 + 文章', kinds: ['answer', 'article'], source: 'authored', suffix: '文集' },
   {
     id: 'liked',
     label: '赞同',
-    taskType: '用户赞同过的回答 / 文章',
+    taskType: '作者赞过的回答 / 文章',
     kinds: ['answer', 'article'],
     source: 'liked',
     suffix: '赞同合集',
   },
-];
-
-/** zhihuhelp 里有、本仓库引擎包还没有的任务类型（界面上只做提示，不让选）。 */
-export const PENDING_CONTENT_TYPES: ReadonlyArray<{ label: string; taskType: string }> = [
-  { label: '想法', taskType: '用户发布的所有想法' },
-  { label: '提问', taskType: '用户提问过的所有问题' },
-  { label: '收藏夹', taskType: '收藏夹' },
-  { label: '专栏', taskType: '专栏' },
-  { label: '话题', taskType: '话题' },
 ];
 
 const KIND_LABEL: Record<string, string> = {
@@ -136,7 +124,7 @@ export function normalizeBookName(name: string | null | undefined): string {
 }
 
 /**
- * 书名默认值：`（昵称）的知乎（回答合集 / 文章合集 / 文集）`。
+ * 书名默认值：`（昵称）的（回答合集 / 文章合集 / 文集 / 赞同合集）`。
  * 多种作者原创类型用「文集」，单一类型用「回答合集 / 文章合集」；赞同用「赞同合集」。
  */
 export function defaultBookTitle(
@@ -144,6 +132,6 @@ export function defaultBookTitle(
   kinds: readonly string[] | undefined | null,
   source: ContentSource = 'authored',
 ): string {
-  const nickname = (screenName ?? '').trim() || '知乎用户';
-  return `${nickname}的知乎${contentTypeSuffix(kinds, source)}`;
+  const nickname = (screenName ?? '').trim() || '用户';
+  return `${nickname}的${contentTypeSuffix(kinds, source)}`;
 }

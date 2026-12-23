@@ -129,7 +129,7 @@ export function buildRouter(deps: ApiDeps): Router {
     const task = tasks.get(ctx.params.id as string);
     const body = await ctx.json<{ target?: string }>();
     const target = body?.target ?? task?.target ?? '';
-    if (!target) return fail('BAD_TARGET', '请先填写知乎链接或昵称');
+    if (!target) return fail('BAD_TARGET', '请先填写作者链接或昵称');
     const profile = await tasks.recognize(target);
     return ok(profile);
   });

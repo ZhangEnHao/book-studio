@@ -2,6 +2,8 @@
 
 结构、环境变量、NDJSON 协议、命令、封面与图片压缩参数以 `pack.json`、`engine.py`、`adapter.py`、`cover.py`、`imageopt.py` 和 `requirements.txt` 为准。依赖 `playwright` / `markdown` / `Pillow`，`selftest` 会检查三者。
 
+界面展示：`pack.json` 的 `icon`（`icon.svg`）是设置页里本引擎的图标，`loginLabel`（「登录知乎」）是当前引擎的登录按钮文案；新增其它站点引擎时照此声明即可，宿主按包读取，不写死站点名。
+
 ## 代码与测试查不到的外部事实
 
 - **赞同列表**：个人主页 `/likes` 实测 404（不要照猜 `/members/<token>/likes`）；真实入口是 `/api/v3/moments/<url_token>/activities`，跟随 `paging.next`、`paging.is_end`。活动流每页约 7 条，混有 `MEMBER_CREATE_PIN` / `MEMBER_VOTE_PIN` / `MEMBER_FOLLOW_*` / `feed` 等动作；本人赞同会标「仅自己可见」，看别人只能取到对方公开的赞同。

@@ -62,6 +62,7 @@ export function mountLogsView(ctx: ViewContext): ViewInstance {
   return {
     root,
     update(state: AppState) {
+      console.setEnginePacks(state.info?.packs ?? []);
       // 过滤条件可能被外部（快捷键/持久化设置）改掉，这里以 store 为准同步一次
       const filterKey = JSON.stringify(state.filter);
       if (filterKey !== lastFilterKey) {

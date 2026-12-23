@@ -75,11 +75,16 @@ test('任务名称：书名优先，其次由昵称生成默认书名，再退�
   assert.equal(taskDisplayName(config()), '演示文集');
   assert.equal(
     taskDisplayName(config({ name: '', authorName: '张三', kinds: ['answer'], source: 'authored' })),
-    '张三的知乎回答合集',
+    '张三的回答合集',
   );
   assert.equal(
     taskDisplayName(config({ name: '  ', authorName: '', target: 'https://www.zhihu.com/people/demo-author/answers' })),
-    '知乎作者 demo-author',
+    '作者 demo-author',
+  );
+  // 新引擎（如雪球）的链接也按同一规则取标识，不带站点名
+  assert.equal(
+    taskDisplayName(config({ name: '  ', authorName: '', target: 'https://xueqiu.com/u/123456' })),
+    '作者 123456',
   );
 });
 

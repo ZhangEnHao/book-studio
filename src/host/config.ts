@@ -7,6 +7,10 @@ import { fileURLToPath } from 'node:url';
 import type { AppSettings } from '../shared/contracts.js';
 import { ensureDir, readJsonSync, writeJsonAtomicSync } from './util/fsx.js';
 
+/**
+ * 数据目录沿用旧名：用户已保存的任务、作品和深色主题都在 %LOCALAPPDATA%\zhihu-studio，
+ * 改目录名会让现有配置看起来「全部消失」。界面/包名已改叫 book-studio（文集工作台）。
+ */
 export const APP_NAME = 'zhihu-studio';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -34,7 +38,7 @@ export interface Paths {
 }
 
 export function defaultDataDir(): string {
-  const fromEnv = process.env.ZHIHU_STUDIO_DATA;
+  const fromEnv = process.env.BOOK_STUDIO_DATA || process.env.ZHIHU_STUDIO_DATA;
   if (fromEnv && fromEnv.trim()) return path.resolve(fromEnv.trim());
   const platform = process.platform;
   if (platform === 'win32') {
@@ -115,7 +119,7 @@ export class ConfigStore {
   private settings: AppSettings;
 
   constructor(dataDir?: string) {
-    const initialDataDir = dataDir ?? process.env.ZHIHU_STUDIO_DATA ?? defaultDataDir();
+    const initialDataDir = dataDir ?? process.env.BOOK_STUDIO_DATA ?? process.env.ZHIHU_STUDIO_DATA ?? defaultDataDir();
     const stored = readJsonSync<Partial<AppSettings>>(path.join(path.resolve(initialDataDir), 'settings.json'), {});
     // 产物目录可以在设置里自定义；数据目录以启动参数/环境变量为准
     this.paths = resolvePaths(initialDataDir, stored.outputDir);

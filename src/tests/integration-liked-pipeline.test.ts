@@ -4,7 +4,7 @@
  * 锁住用户可观察的行为：
  * - 「赞同」是独立来源，输出到 <昵称>的赞同/，不覆盖同一作者的原创文集；
  * - 列表是回答 + 文章混合，单篇保留原作者；
- * - 书名默认是「<昵称>的知乎赞同合集」，成书后能离线重排版。
+ * - 书名默认是「<昵称>的赞同合集」，成书后能离线重排版。
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -97,8 +97,8 @@ test('赞同合集：混合回答文章、原作者署名、独立目录、不�
     assert.equal((await store!.loadList('answer')).length, 0, '赞同工作区不写原创 answer 缓存');
 
     const meta = await store!.readMeta<{ bookTitle: string }>({ bookTitle: '' });
-    assert.equal(meta.bookTitle, '示例作者的知乎赞同合集');
-    const epubPath = path.join(store!.root, '示例作者的知乎赞同合集.epub');
+    assert.equal(meta.bookTitle, '示例作者的赞同合集');
+    const epubPath = path.join(store!.root, '示例作者的赞同合集.epub');
     assert.ok(fs.existsSync(epubPath), `应生成赞同一书：${epubPath}`);
     assert.deepEqual(checkEpubBuffer(fs.readFileSync(epubPath)).problems, []);
 
@@ -119,7 +119,7 @@ test('赞同合集：混合回答文章、原作者署名、独立目录、不�
 
     assert.deepEqual(await authoredStore.loadList('answer'), authoredAnswers, '原创文集清单保持原样');
     const authoredMeta = await authoredStore.readMeta<{ bookTitle: string }>({ bookTitle: '' });
-    assert.equal(authoredMeta.bookTitle, '示例作者的知乎文集');
+    assert.equal(authoredMeta.bookTitle, '示例作者的文集');
     assert.equal((await authoredStore.loadAllItems()).some((item) => item.id === '9501'), false);
 
     logs.clear();

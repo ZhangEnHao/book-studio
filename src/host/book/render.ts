@@ -464,7 +464,7 @@ export function opfXml(
     <dc:title>${esc(meta.bookTitle)}</dc:title>
     <dc:creator>${esc(meta.author)}</dc:creator>
     <dc:language>${options.language ?? 'zh-CN'}</dc:language>
-    <dc:publisher>${esc(options.publisher ?? '知乎')}</dc:publisher>
+    <dc:publisher>${esc(options.publisher ?? '文集工作台')}</dc:publisher>
     <dc:date>${new Date().toISOString().slice(0, 10)}</dc:date>
     ${description}
     <dc:source>${esc(meta.profileUrl)}</dc:source>

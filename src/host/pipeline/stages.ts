@@ -162,7 +162,7 @@ const configStage: StageDef = {
   id: 'config',
   async run(state, hooks) {
     const task = state.task;
-    if (!task.target?.trim()) throw new Error('目标为空：请填知乎主页链接、url_token 或昵称');
+    if (!task.target?.trim()) throw new Error('目标为空：请填作者主页链接、标识或昵称');
     if (!task.kinds?.length) task.kinds = ['answer', 'article'];
     task.source = task.source === 'liked' ? 'liked' : 'authored';
     if (task.source === 'liked') task.kinds = ['answer', 'article'];
@@ -699,7 +699,7 @@ const orderStage: StageDef = {
       else if (item.kind === 'article') kindCount.article += 1;
       else kindCount.other += 1;
     }
-    // 书名：任务里填了就用填的；留空则按「（昵称）的知乎（回答合集 / 文章合集 / 文集 / 赞同合集）」兜底
+    // 书名：任务里填了就用填的；留空则按「（昵称）的（回答合集 / 文章合集 / 文集 / 赞同合集）」兜底
     const bookTitle =
       normalizeBookName(state.task.name)
       || defaultBookTitle(profile?.screenName, state.task.kinds, state.task.source);
@@ -709,7 +709,7 @@ const orderStage: StageDef = {
       subtitle: `共 ${state.items.length} 篇 · ${state.topics.length} 个主题 · ${years[0] ?? ''}${
         years.length > 1 ? `–${years[years.length - 1]}` : ''
       }`,
-      author: state.task.authorName?.trim() || profile?.screenName || '知乎用户',
+      author: state.task.authorName?.trim() || profile?.screenName || '用户',
       screenName: profile?.screenName ?? '',
       headline: profile?.headline ?? '',
       profileUrl: profile?.profileUrl ?? '',

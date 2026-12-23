@@ -1,8 +1,8 @@
 {
-  "name": "zhihu-studio",
+  "name": "book-studio",
   "version": "1.0.0",
   "private": true,
-  "description": "知乎文集工作台：把 zhihu-spyder 技能包成带 GUI 的本地工具（抓取 / 分类 / 排序 / 成书）",
+  "description": "文集工作台：可插拔抓取引擎的本地成书工具（抓取 / 分类 / 排序 / 成书），内置知乎引擎",
   "type": "module",
   "packageManager": "pnpm@12.26.0",
   "engines": {
@@ -10,7 +10,7 @@
     "pnpm": ">=12"
   },
   "bin": {
-    "zhihu-studio": "dist/host/main.js"
+    "book-studio": "dist/host/main.js"
   },
   "scripts": {
     "build": "node scripts/build.mjs",

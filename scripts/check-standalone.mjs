@@ -100,4 +100,4 @@ if (problems.length) {
   process.exit(1);
 }
 console.log('');
-console.log('结论：zhihu-studio 可独立运行，不依赖 zhihuhelp/ 目录');
+console.log('结论：book-studio（文集工作台）可独立运行，不依赖 zhihuhelp/ 目录');

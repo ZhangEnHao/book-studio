@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * zhihu-studio 入口。
+ * book-studio 入口。
  *
  *   node dist/host/main.js                # 启动本地服务并打开浏览器
  *   node dist/host/main.js --port 8790    # 指定端口
@@ -48,14 +48,14 @@ function parseArgs(argv: string[]): CliOptions {
 }
 
 function printHelp(): void {
-  console.log(`zhihu-studio ${readAppVersion()} — 知乎文集工作台
+  console.log(`book-studio ${readAppVersion()} — 文集工作台
 
 用法：
   node dist/host/main.js [选项]
 
 选项：
   --port <n>         服务端口（默认取设置里的 8790，被占用会顺延）
-  --data-dir <dir>   数据目录（默认 %LOCALAPPDATA%\\zhihu-studio 或 ~/Library/Application Support/zhihu-studio）
+  --data-dir <dir>   数据目录（默认沿用旧目录 %LOCALAPPDATA%\\zhihu-studio，任务与主题设置不丢）
   --no-open          不自动打开浏览器
   --help             显示本帮助
 `);
@@ -69,7 +69,7 @@ async function main(): Promise<void> {
   const events = new EventBus();
   const tasks = new TaskManager(config, logs, events);
 
-  logs.append('info', `zhihu-studio ${readAppVersion()} 启动`, {
+  logs.append('info', `book-studio ${readAppVersion()} 启动`, {
     source: 'host',
     extra: { dataDir: paths.dataDir, node: process.version, platform: `${process.platform} ${process.arch}` },
   });
@@ -87,7 +87,7 @@ async function main(): Promise<void> {
   });
 
   console.log('');
-  console.log(`  知乎文集工作台已启动：${server.url}`);
+  console.log(`  文集工作台已启动：${server.url}`);
   console.log(`  数据目录：${paths.dataDir}`);
   console.log(`  输出目录：${paths.outputDir}`);
   console.log('  按 Ctrl+C 退出');

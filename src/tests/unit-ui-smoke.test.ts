@@ -66,6 +66,8 @@ const info = {
       // 与 packs/zhihu-spyder/pack.json 保持一致：界面上要显示中文名
       name: '知乎文集抓取',
       version: '1.0.0',
+      loginLabel: '登录知乎',
+      iconUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
       available: true,
       dir: 'C:/pack',
       probe: { ok: true, python: 'python', pythonVersion: '3.13.1', missing: [] },
@@ -361,7 +363,7 @@ function openNewTask(root: StubElement): StubElement {
   return panel as StubElement;
 }
 
-test('任务视图：新建任务里填的链接会被保存（回归：识别链接报「请先填写知乎链接或昵称」）', async () => {
+test('任务视图：新建任务里填的链接会被保存（回归：识别链接报「请先填写作者链接或昵称」）', async () => {
   const view = views.tasks.mountTasksView(ctx as never);
   const element = asElement(view.root);
   view.update((store as unknown as { state: never }).state);
@@ -399,13 +401,13 @@ test('任务视图：新建任务里填的链接会被保存（回归：识别�
   const rowsAfter = element.querySelectorAll('.task-row');
   assert.ok(rowsAfter.length >= 1, '保存后列表应有任务行');
   assert.ok(
-    rowsAfter.some((row) => /Solana的知乎文集/.test(row.querySelector('.task-title-text')?.textContent ?? '')),
+    rowsAfter.some((row) => /Solana的文集/.test(row.querySelector('.task-title-text')?.textContent ?? '')),
     '列表应显示保存后的书名',
   );
   // 新保存的任务就地排在最前：不用每次拉滚动条去找刚建的那一条
   assert.match(
     rowsAfter[0]?.querySelector('.task-title-text')?.textContent ?? '',
-    /Solana的知乎文集/,
+    /Solana的文集/,
     '新建的任务应出现在列表第一行',
   );
   const listAfter = element.querySelector('.task-list');
@@ -469,7 +471,7 @@ test('任务视图：运行状态刷新保留列表滚动位置，不把正在�
   store.setTasks(taskSnapshot as never);
 });
 
-test('任务视图：识别链接后书名按「昵称的知乎文集」自动填充', async () => {
+test('任务视图：识别链接后书名按「昵称的文集」自动填充', async () => {
   store.setTasks(taskSnapshot as never);
   const view = views.tasks.mountTasksView(ctx as never);
   const element = asElement(view.root);
@@ -492,7 +494,7 @@ test('任务视图：识别链接后书名按「昵称的知乎文集」自动�
   const panelAfterRecognize = element.querySelector('[data-drawer="panel"]') as StubElement;
   assert.ok(panelAfterRecognize, '识别成功后抽屉应保持打开');
   const recognizedName = panelAfterRecognize.querySelector('[data-field="name"]');
-  assert.equal(recognizedName?.getAttribute('value'), 'Solana的知乎文集', '书名默认 = 昵称 + 的知乎 + 文集');
+  assert.equal(recognizedName?.getAttribute('value'), 'Solana的文集', '书名默认 = 昵称 + 的 + 内容类型');
   const bar = panelAfterRecognize.querySelector('[data-recognition]');
   assert.equal(bar?.getAttribute('data-recognition'), 'ok', '抽屉里应显示识别成功');
 
@@ -533,7 +535,7 @@ test('任务视图：可选「赞同」，识别后自动填赞同合集，保�
   await sleep(40);
 
   const nameInput = drawer.querySelector('[data-field="name"]');
-  assert.equal(nameInput?.getAttribute('value'), 'Solana的知乎赞同合集', '书名默认由内容来源决定');
+  assert.equal(nameInput?.getAttribute('value'), 'Solana的赞同合集', '书名默认由内容来源决定');
 
   posted.length = 0;
   const saveButton = drawer.querySelectorAll('button').find((button) => button.textContent === '保存');
@@ -545,7 +547,7 @@ test('任务视图：可选「赞同」，识别后自动填赞同合集，保�
   const payload = saved.body as { source?: string; kinds?: string[]; name?: string };
   assert.equal(payload.source, 'liked');
   assert.deepEqual(payload.kinds, ['answer', 'article']);
-  assert.equal(payload.name, 'Solana的知乎赞同合集');
+  assert.equal(payload.name, 'Solana的赞同合集');
 
   store.setTasks(taskSnapshot as never);
 });
@@ -577,12 +579,12 @@ test('任务视图：已保存的任务识别后，列表标题跟着更新（�
   const saved = posted.find((entry) => entry.key === 'POST /api/tasks');
   assert.ok(saved, '已保存的任务识别后应把书名落库');
   const payload = saved?.body as Record<string, unknown>;
-  assert.equal(payload.name, 'Solana的知乎文集', '书名按「昵称 + 内容类型」生成');
+  assert.equal(payload.name, 'Solana的文集', '书名按「昵称 + 内容类型」生成');
   assert.equal(payload.target, taskSnapshot.tasks[0]!.config.target, '链接保持不变');
 
   // 列表标题随识别结果更新
   const rowAfter = element.querySelectorAll('.task-row')[0];
-  assert.match(rowAfter.querySelector('.task-title-text')?.textContent ?? '', /Solana的知乎文集/);
+  assert.match(rowAfter.querySelector('.task-title-text')?.textContent ?? '', /Solana的文集/);
 
   // 复原共享状态，避免影响后面的用例
   store.setTasks(taskSnapshot as never);
@@ -985,7 +987,7 @@ test('任务视图：没识别过就点保存，会先识别再保存（任务�
   );
   const saved = posted.filter((entry) => entry.key === 'POST /api/tasks').pop();
   assert.ok(saved, '识别后应完成保存');
-  assert.equal((saved?.body as Record<string, unknown>).name, 'Solana的知乎文集', '保存的任务不应是空书名');
+  assert.equal((saved?.body as Record<string, unknown>).name, 'Solana的文集', '保存的任务不应是空书名');
 
   store.setTasks(taskSnapshot as never);
 });
@@ -1604,6 +1606,55 @@ test('任务页：两行同时显示运行中进度，卡片头总览显示运�
   assert.equal(root.querySelector('[data-bar="task-b"]')?.style.width, '70%');
   view.destroy?.();
   store.setTasks(taskSnapshot as never);
+});
+
+test('设置页：每个引擎展示自带图标，登录按钮文案随当前引擎变化', async () => {
+  const baseInfo = info as unknown as { settings: { activePackId?: string }; packs: Array<Record<string, unknown>> };
+  const originalActive = baseInfo.settings.activePackId;
+  try {
+    baseInfo.settings.activePackId = 'zhihu-spyder';
+    const zhihuView = views.settings.mountSettingsView(ctx as never);
+    zhihuView.update((store as unknown as { state: never }).state);
+    await sleep(20);
+    const zhihuRoot = asElement(zhihuView.root);
+    const icons = zhihuRoot.querySelectorAll('.pack-icon');
+    assert.equal(icons.length, 1, '每个可见引擎都应有一个图标位（演示包不展示）');
+    assert.equal(icons[0]?.getAttribute('src'), 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=');
+    assert.ok(
+      zhihuRoot.querySelectorAll('button').some((button) => button.textContent.includes('登录知乎')),
+      '当前引擎声明了 loginLabel 时，登录按钮应显示对应文案',
+    );
+
+    const zhihuPack = baseInfo.packs.find((pack) => pack.id === 'zhihu-spyder');
+    const savedLabel = zhihuPack?.loginLabel;
+    try {
+      delete zhihuPack?.loginLabel;
+      const genericView = views.settings.mountSettingsView(ctx as never);
+      genericView.update((store as unknown as { state: never }).state);
+      await sleep(20);
+      assert.ok(
+        asElement(genericView.root).querySelectorAll('button').some((button) => button.textContent.includes('登录当前引擎')),
+        '引擎没有 loginLabel 时，登录按钮应回落到通用文案',
+      );
+    } finally {
+      if (savedLabel !== undefined && zhihuPack) zhihuPack.loginLabel = savedLabel;
+    }
+  } finally {
+    baseInfo.settings.activePackId = originalActive;
+  }
+});
+
+test('日志页：来源下拉按已发现引擎动态生成，不写死单个站点', async () => {
+  const console = new views.logconsole.LogConsole(
+    { minLevel: 'info', source: '', text: '', taskId: '', followCurrent: false } as never,
+    { onClear: () => undefined, onOpenOutputDir: () => undefined, onFilterChange: () => undefined },
+  );
+  console.setEnginePacks(info.packs as never);
+  const options = asElement(console.root).querySelectorAll('option');
+  const values = options.map((option) => option.getAttribute('value'));
+  assert.ok(values.includes('engine:zhihu-spyder'), '应列出知乎引擎日志来源');
+  assert.ok(values.includes('engine'), '应保留全部引擎聚合项');
+  assert.ok(!asElement(console.root).textContent?.includes('engine:zhihu-spyder'), '选项标题不应写成引擎 id');
 });
 
 test('任务页：卡片头标签可筛选，运行中始终置顶，点「全部」或再点一次恢复', () => {

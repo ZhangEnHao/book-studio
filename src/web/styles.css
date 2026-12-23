@@ -271,6 +271,24 @@ body {
 }
 .card-head h2, .card-head h3 { margin: 0; font-size: 14.5px; }
 .card-head .spacer { flex: 1; }
+/* 引擎包自带图标：固定小方块，深色/浅色主题都不抢戏 */
+.pack-icon {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  border-radius: 6px;
+  object-fit: contain;
+}
+.pack-icon-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: 12px;
+  font-weight: 600;
+}
 .muted { color: var(--text-dim); }
 .mono { font-family: var(--mono); }
 .small { font-size: 12.5px; }

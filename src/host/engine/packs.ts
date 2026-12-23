@@ -13,6 +13,13 @@ import type { AppSettings, PackInfo, PackManifest } from '../../shared/contracts
 import { ensureDir, exists, readJsonSync } from '../util/fsx.js';
 
 const MANIFEST_NAME = 'pack.json';
+const ICON_MIME: Record<string, string> = {
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+};
 
 export const CHROME_CANDIDATES: Record<string, string[]> = {
   win32: [
@@ -149,6 +156,23 @@ export function loadPacks(dirs: string[]): PackSource[] {
   return packs;
 }
 
+/** 把包内图标读成 data URL：只认包目录内的图片，避免路径穿越与超大文件拖慢界面。 */
+function packIconUrl(pack: PackSource): string | undefined {
+  const rel = pack.manifest.icon?.trim();
+  if (!rel || path.isAbsolute(rel)) return undefined;
+  const full = path.resolve(pack.dir, rel);
+  if (!full.startsWith(path.resolve(pack.dir) + path.sep)) return undefined;
+  const mime = ICON_MIME[path.extname(full).toLowerCase()];
+  if (!mime || !exists(full)) return undefined;
+  try {
+    const bytes = fs.readFileSync(full);
+    if (bytes.length > 128 * 1024) return undefined;
+    return `data:${mime};base64,${bytes.toString('base64')}`;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function probePack(pack: PackSource, settings: AppSettings): Promise<PackInfo> {
   const python = await probePython(settings.pythonPath);
   const chrome = findChrome(settings);
@@ -163,6 +187,7 @@ export async function probePack(pack: PackSource, settings: AppSettings): Promis
     ...pack.manifest,
     available: missing.length === 0,
     dir: pack.dir,
+    iconUrl: packIconUrl(pack),
     docs,
     probe: {
       ok: missing.length === 0,

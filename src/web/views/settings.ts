@@ -15,6 +15,28 @@ const IMAGE_MODE_LABEL: Record<string, string> = {
   none: '无图',
 };
 
+/** 演示引擎是测试夹具（无网络、内置样例数据），只留在 packs/ 给测试用。 */
+function visiblePacksOf(packs: PackInfo[]): PackInfo[] {
+  return packs.filter((pack) => !/^demo/i.test(pack.id) && !pack.id.includes('demo'));
+}
+
+function activePackOf(packs: PackInfo[], activeId: string): PackInfo | undefined {
+  const visible = visiblePacksOf(packs);
+  return visible.find((pack) => pack.id === activeId) ?? visible[0];
+}
+
+function packIcon(pack: PackInfo): HTMLElement {
+  if (pack.iconUrl) {
+    return el('img', { class: 'pack-icon', src: pack.iconUrl, alt: '', title: pack.name });
+  }
+  // 没有图标的包给一个中性字母位，排版不会左偏
+  return el('span', { class: 'pack-icon pack-icon-fallback', title: pack.name }, (pack.name.trim()[0] ?? '引'));
+}
+
+function loginLabelOf(pack: PackInfo | undefined): string {
+  return pack?.loginLabel?.trim() || '登录当前引擎';
+}
+
 export function mountSettingsView(ctx: ViewContext): ViewInstance {
   const root = el('section', { class: 'view view-scroll' });
   const basicsCard = el('div', { class: 'card' });
@@ -201,6 +223,8 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
     const status = authInfo
       ? el('span', { class: `chip ${authInfo.loggedIn ? 'ok' : 'warn'}` }, authInfo.loggedIn ? `已登录：${authInfo.name}` : '未登录')
       : el('span', { class: 'chip' }, '未检查');
+    const activePack = activePackOf(packs, state.info?.settings.activePackId ?? '');
+    const loginLabel = loginLabelOf(activePack);
 
     const checks = selftest
       ? el(
@@ -225,8 +249,8 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
         el('h2', {}, '登录'),
         status,
         el('div', { class: 'spacer' }),
-        buildButton('登录知乎', 'primary', async () => {
-          ctx.toast('已打开登录窗口，扫码完成即可，登录后会自动记住', 'info');
+        buildButton(loginLabel, 'primary', async () => {
+          ctx.toast('已打开登录窗口，完成登录即可，登录后会自动记住', 'info');
           try {
             authInfo = await api.login(300000);
             ctx.toast(
@@ -242,7 +266,7 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
       el(
         'div',
         { class: 'small muted' },
-        '登录一次就够了，之后会一直记得。换电脑或清理过浏览器数据时，回来再点一次「登录知乎」。',
+        '登录一次就够了，之后会一直记得。换电脑或清理过浏览器数据时，回来再点一次「登录」。',
       ),
       el(
         'div',
@@ -271,11 +295,9 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
   }
 
   function renderPacks(state: AppState): void {
-    // 演示引擎是测试夹具（无网络、内置样例数据），对用户没有意义：
-    // 摆在设置页只会让人犹豫「我该选哪个」。它仍留在 packs/ 里给测试用。
-    const visiblePacks = packs.filter((pack) => !/^demo/i.test(pack.id) && !pack.id.includes('demo'));
+    const visiblePacks = visiblePacksOf(packs);
     const activeId = state.info?.settings.activePackId ?? '';
-    const activePack = visiblePacks.find((pack) => pack.id === activeId) ?? visiblePacks[0];
+    const activePack = activePackOf(packs, activeId);
 
     const cards = visiblePacks.map((pack) =>
       el(
@@ -285,7 +307,13 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
           'div',
           { class: 'row', style: 'justify-content:space-between' },
           // 名字在前、版本在后且更小：用户只关心「这是什么」，版本是报问题时才用得上的
-          el('div', { class: 'row' }, el('strong', {}, pack.name), el('span', { class: 'small muted' }, `v${pack.version}`)),
+          el(
+            'div',
+            { class: 'row' },
+            packIcon(pack),
+            el('strong', {}, pack.name),
+            el('span', { class: 'small muted' }, `v${pack.version}`),
+          ),
           el(
             'span',
             { class: `chip ${pack.available ? 'ok' : 'warn'}` },
@@ -314,6 +342,13 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
         const chosen = visiblePacks.find((pack) => pack.id === packSelect.value);
         ctx.toast(chosen ? `已改用「${chosen.name}」` : '已改回自动选择', 'info');
         await ctx.refresh();
+        // 登录态属于当前引擎：换引擎后要重新问一次，登录按钮文案也跟着换
+        try {
+          authInfo = await api.authStatus();
+        } catch {
+          authInfo = null;
+        }
+        render(currentState() ?? state);
       } catch (error) {
         ctx.toast((error as Error).message, 'error');
       }
