@@ -359,16 +359,20 @@ body {
 .chip-dot { width: 6px; height: 6px; flex: 0 0 auto; border-radius: 50%; background: currentColor; opacity: 0.8; }
 .chip-dot.pulse { animation: chip-breathe 1.4s ease-in-out infinite; }
 /* 卡片头的状态标签同时是筛选按钮：可点、选中态明显、键盘可达 */
-.task-summary button.chip { font: inherit; cursor: pointer; transition: background 0.12s ease, border-color 0.12s ease; }
+.task-summary button.chip {
+  font-family: inherit;
+  line-height: inherit;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
 .task-summary button.chip:hover { background: var(--accent-weak); border-color: var(--accent); }
 .task-summary button.chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .task-summary button.chip.active {
   background: var(--accent-weak);
   border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
-  font-weight: 600;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent);
 }
-.filter-count { font-size: 11.5px; color: var(--text-dim); white-space: nowrap; margin-left: 2px; }
+.filter-count { font-size: 11.5px; color: var(--text-dim); white-space: nowrap; margin-left: 4px; }
 @keyframes chip-breathe {
   0%, 100% { opacity: 0.35; }
   50% { opacity: 1; }

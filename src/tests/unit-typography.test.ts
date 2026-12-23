@@ -73,3 +73,20 @@ test('样式不变量：辅助文字不小于 12.5px', () => {
     assert.ok(size >= 12.5, `${selector} 字号 ${size}px 太小，非技术用户读不清`);
   }
 });
+
+test('样式不变量：卡片头筛选标签与原有 chip 字号、字体完全一致，选中态不改字重', () => {
+  const chip = block('.chip {');
+  const filter = block('.task-summary button.chip {');
+  const active = block('.task-summary button.chip.active {');
+
+  assert.match(chip, /font-size:\s*11\.5px/);
+  // button 的 UA 样式自带 Arial 字体和 normal 行高；只继承字体与行高，
+  // 绝不能用 `font: inherit`（会把 11.5px 顶回正文 14px）
+  assert.doesNotMatch(filter, /font:\s*inherit/);
+  assert.match(filter, /font-family:\s*inherit/);
+  assert.match(filter, /line-height:\s*inherit/);
+  assert.doesNotMatch(filter, /font-size/);
+  // 选中态只靠颜色/描边区分，不能加粗或改字号（否则点击时标签宽度会跳）
+  assert.doesNotMatch(active, /font/);
+  assert.doesNotMatch(active, /\bline-height\b/);
+});
