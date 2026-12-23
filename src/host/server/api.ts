@@ -27,6 +27,7 @@ import type { EventBus } from '../events.js';
 import type { LogBus } from '../logbus.js';
 import type { TaskManager } from '../jobs/manager.js';
 import { loadPacks, probePack } from '../engine/packs.js';
+import { detectPackIdFromTarget } from '../../shared/packs.js';
 import { fail, ok, Router } from './http.js';
 import { WorkspaceStore } from '../workspace/store.js';
 import { walkSizeSync } from '../util/fsx.js';
@@ -87,19 +88,25 @@ export function buildRouter(deps: ApiDeps): Router {
   router.get('/api/engine/status', () => ok(tasks.engineStatus()));
 
   router.post('/api/engine/login', async (ctx) => {
-    const body = await ctx.json<{ timeoutMs?: number }>();
+    const body = await ctx.json<{ timeoutMs?: number; packId?: string }>();
     const result = await tasks.login(body ?? {});
     return ok(result);
   });
 
-  router.get('/api/engine/auth-status', async () => {
-    const result = await tasks.authStatus();
+  router.get('/api/engine/auth-status', async (ctx) => {
+    const result = await tasks.authStatus(ctx.url.searchParams.get('packId') ?? undefined);
     return ok(result);
   });
 
-  router.post('/api/engine/import-cookie', async () => ok(await tasks.importCookieFromBrowser()));
+  router.post('/api/engine/import-cookie', async (ctx) => {
+    const body = await ctx.json<{ packId?: string }>().catch(() => ({ packId: undefined }));
+    return ok(await tasks.importCookieFromBrowser(body?.packId));
+  });
 
-  router.post('/api/engine/selftest', async () => ok(await tasks.selftest()));
+  router.post('/api/engine/selftest', async (ctx) => {
+    const body = await ctx.json<{ packId?: string }>().catch(() => ({ packId: undefined }));
+    return ok(await tasks.selftest(body?.packId));
+  });
 
   // ---------------------------------------------------------------- 任务
   router.get('/api/tasks', () => ok(tasks.snapshot()));
@@ -127,10 +134,12 @@ export function buildRouter(deps: ApiDeps): Router {
 
   router.post('/api/tasks/:id/recognize', async (ctx) => {
     const task = tasks.get(ctx.params.id as string);
-    const body = await ctx.json<{ target?: string }>();
+    const body = await ctx.json<{ target?: string; packId?: string }>().catch(() => ({ target: undefined, packId: undefined }));
     const target = body?.target ?? task?.target ?? '';
     if (!target) return fail('BAD_TARGET', '请先填写作者链接或昵称');
-    const profile = await tasks.recognize(target);
+    const packs = loadPacks([config.paths.packsDir, config.paths.userPacksDir]);
+    const detected = detectPackIdFromTarget(target, packs.map((entry) => entry.manifest));
+    const profile = await tasks.recognize(target, body?.packId || task?.packId || detected);
     return ok(profile);
   });
 

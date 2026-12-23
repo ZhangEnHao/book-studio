@@ -6,16 +6,29 @@
  */
 import type { AuthorProfile, ItemRef, SortField, TaskConfig } from '../../../shared/contracts.js';
 import { DEFAULT_SORT } from '../../../shared/contracts.js';
-import { contentTypeKinds, contentTypeSource, defaultBookTitle, normalizeBookName } from '../../../shared/naming.js';
+import { defaultBookTitle, normalizeBookName, type ContentTypeOption } from '../../../shared/naming.js';
+import {
+  contentTypesForPack,
+  contentTypeOption,
+  detectPackIdFromTarget,
+  resolvePackId,
+} from '../../../shared/packs.js';
+import type { PackInfo } from '../../../shared/contracts.js';
 
 /** 新建任务的默认配置（与宿主契约对齐）。 */
-export function blankTask(): TaskConfig {
+export function blankTask(packs: readonly PackInfo[] = [], activePackId = ''): TaskConfig {
+  const packId = resolvePackId(packs, activePackId) || undefined;
+  const pack = packs.find((entry) => entry.id === packId);
+  const options = pack ? contentTypesForPack(pack) : [];
+  const defaultType = contentTypeOption(options.some((option) => option.id === 'mix') ? 'mix' : (options[0]?.id ?? 'mix'));
   return {
     id: `task-${Math.random().toString(36).slice(2, 10)}`,
     target: '',
+    packId,
+    contentType: defaultType?.id,
     name: '',
     authorName: '',
-    kinds: ['answer', 'article'],
+    kinds: defaultType ? [...defaultType.kinds] : ['answer', 'article'],
     source: 'authored',
     // 与宿主共用一份默认排序：评论数降序 → 点赞降序
     sort: DEFAULT_SORT.map((rule) => ({ ...rule })),
@@ -64,8 +77,8 @@ export class TaskDraft {
     return new TaskDraft(task, true);
   }
 
-  static createNew(): TaskDraft {
-    return new TaskDraft(blankTask(), false);
+  static createNew(packs: readonly PackInfo[] = [], activePackId = ''): TaskDraft {
+    return new TaskDraft(blankTask(packs, activePackId), false);
   }
 
   private snapshot(): string {
@@ -109,12 +122,32 @@ export class TaskDraft {
 
   /** 切内容类型（回答 / 文章 / 文集 / 赞同）：类型与抓取来源一起换。 */
   setContentType(id: string): this {
+    const option = contentTypeOption(id);
     this.config = {
       ...this.config,
-      kinds: contentTypeKinds(id),
-      source: contentTypeSource(id),
+      contentType: id,
+      kinds: option ? [...option.kinds] : ['answer', 'article'],
+      source: option?.source ?? 'authored',
     };
     return this.applyAutoName();
+  }
+
+  /** 切换引擎：内容类型重置成该引擎支持的第一项，避免把知乎的「赞同」带给雪球。 */
+  setPack(packId: string, options: readonly ContentTypeOption[]): this {
+    const next = contentTypeOption(options.some((option) => option.id === 'mix') ? 'mix' : (options[0]?.id ?? 'mix'));
+    this.config = {
+      ...this.config,
+      packId,
+      contentType: next?.id,
+      kinds: next ? [...next.kinds] : ['answer', 'article'],
+      source: next?.source ?? 'authored',
+    };
+    return this.applyAutoName();
+  }
+
+  /** 按链接自动认领引擎；命中包声明的 urlPatterns 才切换，昵称/数字 ID 不猜。 */
+  detectPackFromTarget(target: string, packs: readonly PackInfo[]): string {
+    return detectPackIdFromTarget(target, packs);
   }
 
   setSort(field: SortField, direction: 'asc' | 'desc', index: number): this {

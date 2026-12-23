@@ -1,5 +1,6 @@
 /** 设置页：只放用户真正要用的东西——登录、常用设置、抓取引擎与关于信息。 */
 import type { AppSettings, PackInfo } from '../../shared/contracts.js';
+import { resolvePackId } from '../../shared/packs.js';
 import { api } from '../api.js';
 import { el, on } from '../dom.js';
 import { buildButton } from '../components/button.js';
@@ -22,7 +23,8 @@ function visiblePacksOf(packs: PackInfo[]): PackInfo[] {
 
 function activePackOf(packs: PackInfo[], activeId: string): PackInfo | undefined {
   const visible = visiblePacksOf(packs);
-  return visible.find((pack) => pack.id === activeId) ?? visible[0];
+  const id = resolvePackId(visible, activeId);
+  return visible.find((pack) => pack.id === id) ?? visible[0];
 }
 
 function packIcon(pack: PackInfo): HTMLElement {
@@ -225,6 +227,7 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
       : el('span', { class: 'chip' }, '未检查');
     const activePack = activePackOf(packs, state.info?.settings.activePackId ?? '');
     const loginLabel = loginLabelOf(activePack);
+    const activePackId = activePack?.id;
 
     const checks = selftest
       ? el(
@@ -252,7 +255,7 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
         buildButton(loginLabel, 'primary', async () => {
           ctx.toast('已打开登录窗口，完成登录即可，登录后会自动记住', 'info');
           try {
-            authInfo = await api.login(300000);
+            authInfo = await api.login(300000, activePackId);
             ctx.toast(
               authInfo.loggedIn ? `登录成功：${authInfo.name}` : '还没完成登录，可以再点一次',
               authInfo.loggedIn ? 'info' : 'warn',
@@ -273,7 +276,7 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
         { class: 'row', style: 'margin-top:10px' },
         buildButton('检查登录状态', '', async () => {
           try {
-            authInfo = await api.authStatus();
+             authInfo = await api.authStatus(activePackId);
             ctx.toast(authInfo.loggedIn ? `已登录：${authInfo.name}` : '还没登录', authInfo.loggedIn ? 'info' : 'warn');
             render(state);
           } catch (error) {
@@ -282,7 +285,7 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
         }),
         buildButton('运行自检', '', async () => {
           try {
-            selftest = await api.selftest();
+             selftest = await api.selftest(activePackId);
             ctx.toast(selftest.ok ? '自检通过' : '自检有未通过项', selftest.ok ? 'info' : 'warn');
             render(state);
           } catch (error) {
@@ -344,7 +347,7 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
         await ctx.refresh();
         // 登录态属于当前引擎：换引擎后要重新问一次，登录按钮文案也跟着换
         try {
-          authInfo = await api.authStatus();
+          authInfo = await api.authStatus(chosen?.id);
         } catch {
           authInfo = null;
         }
@@ -428,8 +431,9 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
   }
 
   void (async () => {
+    packs = currentState()?.info?.packs ?? packs;
     try {
-      authInfo = await api.authStatus();
+      authInfo = await api.authStatus(activePackOf(packs, currentState()?.info?.settings.activePackId ?? '')?.id);
     } catch {
       authInfo = null;
     }

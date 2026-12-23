@@ -104,7 +104,7 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
       onRecognize: async () => {
         await recognize();
       },
-    });
+    }, currentState()?.info?.packs ?? []);
     shell.setBody(editor.body);
     shell.setFooter(editor.footer);
     // 打开后同步一次列表的选中态
@@ -206,7 +206,7 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
     refreshDrawerChrome();
     editor?.setRecognition('busy', '正在识别作者…');
     try {
-      const profile = await api.recognize(draft.config.id, target);
+      const profile = await api.recognize(draft.config.id, target, draft.config.packId);
       draft.applyProfile(profile);
       editor?.sync();
       refreshDrawerChrome();
@@ -352,6 +352,8 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
         model.config.authorName,
         model.config.kinds,
         model.config.source,
+        model.config.packId,
+        model.config.contentType,
         model.config.withComments,
         model.config.flat,
         model.config.offline,
@@ -486,7 +488,10 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
       el('div', { class: 'spacer' }),
       createButton('新建任务', {
         variant: 'primary',
-        onClick: () => openEditor(TaskDraft.createNew()),
+        onClick: () => {
+          const state = currentState();
+          openEditor(TaskDraft.createNew(state?.info?.packs ?? [], state?.info?.settings.activePackId ?? ''));
+        },
       }),
     );
     const body = el('div', { class: 'task-list' });

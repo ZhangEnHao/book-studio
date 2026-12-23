@@ -40,6 +40,8 @@ export interface SourceState {
   profile: AuthorProfile;
   /** 文集来源；旧 source.json 没有该字段，按 authored 处理。 */
   source?: ContentSource;
+  /** 产出这本书的引擎包 id；旧工作区没有该字段。 */
+  packId?: string;
   createdAt: number;
   updatedAt: number;
   lastListAt?: number;
@@ -59,10 +61,16 @@ export const AVATAR_FILE = 'avatar.jpg';
 /** 封面图文件名（`_assets/cover.jpg`）——48:69、1200×1725，EPUB 的封面就是它。 */
 export const COVER_FILE = 'cover.jpg';
 
-export function bookRootFor(outputDir: string, screenName: string, source: ContentSource = 'authored'): string {
+export function bookRootFor(
+  outputDir: string,
+  screenName: string,
+  source: ContentSource = 'authored',
+  shortName?: string,
+): string {
   const base = sanitizeComponent(screenName || '未命名', 60);
   // 同一作者的原创文集与赞同合集是两本书，各有各的清单/正文缓存/元数据。
-  return path.join(outputDir, source === 'liked' ? `${base}的赞同` : base);
+  const suffix = shortName ? `（${sanitizeComponent(shortName, 20)}）` : '';
+  return path.join(outputDir, source === 'liked' ? `${base}的赞同${suffix}` : `${base}${suffix}`);
 }
 
 export class WorkspaceStore {
@@ -392,6 +400,8 @@ export interface FindWorkspaceOptions {
   fallbackSingle?: boolean;
   /** 只找该来源的文集：默认 authored；赞同任务不能误用原创文集。 */
   source?: ContentSource;
+  /** 引擎包隔离：同作者不同引擎各是一本书。 */
+  packId?: string;
 }
 
 /**
@@ -428,6 +438,7 @@ export async function findWorkspaceByTarget(
     if (!source) continue;
     // 旧 source.json 没有 source 字段：一律视为作者原创。
     if ((source.source === 'liked' ? 'liked' : 'authored') !== wantedSource) continue;
+    if (options.packId && source.packId && source.packId !== options.packId) continue;
     candidates.push(store);
     const keys = [
       normalizeTargetKey(source.target ?? ''),

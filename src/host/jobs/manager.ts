@@ -30,6 +30,7 @@ import { RequestCoordinator } from '../engine/coordinator.js';
 import { loadPacks, probePack, type PackSource } from '../engine/packs.js';
 import { ensureDir, exists, readJsonSync, writeJsonAtomic, writeJsonAtomicSync } from '../util/fsx.js';
 import { newId } from '../util/text.js';
+import { contentTypesForPack, defaultPackId, detectPackIdFromTarget, listKindsForTask, resolvePackId } from '../../shared/packs.js';
 import path from 'node:path';
 import { inferLegacyRuntime, normalizeStoredRuntime, scanLegacyHistory } from './run-history.js';
 
@@ -44,6 +45,7 @@ export interface ActiveRunRef {
 }
 
 interface ActiveRun extends ActiveRunRef {
+  packId: string;
   controller: AbortController;
   offline: boolean;
   browser: boolean;
@@ -51,14 +53,14 @@ interface ActiveRun extends ActiveRunRef {
   workspaceKey: string;
 }
 
-/** 把「链接 / url_token / 昵称」归一成同一个键，拦住指向同一作者的重复任务。 */
+/** 把「引擎 + 链接 / url_token / 昵称」归一成同一个键，拦住指向同一作者的重复任务。 */
 function workspaceKeyOf(task: TaskConfig): string {
   const target = (task.target ?? '')
     .trim()
     .toLowerCase()
-    .replace(/^https?:\/\/(www\.)?zhihu\.com\/people\//, '')
+    .replace(/^https?:\/\/(www\.)?[^/]+\/(?:people|u|user)\//, '')
     .replace(/[/?#].*$/, '');
-  return `${task.source === 'liked' ? 'liked' : 'authored'}|${target}`;
+  return `${task.packId ?? ''}|${task.source === 'liked' ? 'liked' : 'authored'}|${target}`;
 }
 
 /** 同时运行的联网任务上限；离线重排版不联网，不占这个名额。 */
@@ -69,6 +71,8 @@ export function createTask(partial: Partial<TaskConfig> = {}, settings?: AppSett
   return {
     id: partial.id ?? newId('task'),
     target: partial.target ?? '',
+    packId: partial.packId,
+    contentType: partial.contentType,
     // 读取旧任务清单时这里是 undefined：不补时间戳，否则「旧任务」会被当成刚建的
     createdAt: partial.createdAt,
     lastRunAt: partial.lastRunAt,
@@ -121,9 +125,8 @@ export class TaskManager {
   private executions = new Map<string, Promise<void>>();
   /** 运行快照串行落盘，避免两个任务同时结束时互相覆盖。 */
   private runsWrite: Promise<void> = Promise.resolve();
-  /** 登录/识别/预览用的共享引擎；与运行中的任务引擎分开，导入凭据时不掐断在跑任务。 */
-  private authSupervisor: EngineSupervisor | null = null;
-  private authSupervisorPackId = '';
+  /** 登录/识别/预览用的共享引擎，按包分开；切换引擎不会串到另一个包上。 */
+  private authSupervisors = new Map<string, EngineSupervisor>();
   /** 每个联网运行各一个引擎进程，互不共享端口文件、日志与统计。 */
   private runSupervisors = new Map<string, EngineSupervisor>();
   /** 全局节奏协调器：所有联网引擎进程共用一份请求授权与压力反馈。 */
@@ -231,7 +234,25 @@ export class TaskManager {
 
   async save(partial: Partial<TaskConfig> & { id?: string }): Promise<TaskConfig> {
     const existing = partial.id ? this.get(partial.id) : undefined;
-    const next = createTask({ ...existing, ...partial, id: existing?.id ?? partial.id }, this.config.get());
+    const settings = this.config.get();
+    const merged = { ...existing, ...partial, id: existing?.id ?? partial.id };
+    const packs = loadPacks([this.config.paths.packsDir, this.config.paths.userPacksDir]);
+    const detected = detectPackIdFromTarget(merged.target, packs.map((pack) => pack.manifest));
+    if (!merged.packId) merged.packId = pickPack(packs, settings, partial.packId)?.manifest.id;
+    const currentPack = packs.find((pack) => pack.manifest.id === merged.packId);
+    // 当前引擎没有站点链接声明（测试夹具/演示包）时，不让链接识别顶掉它
+    const canAutoDetect = !currentPack || (currentPack.manifest.urlPatterns?.length ?? 0) > 0;
+    // 粘贴新链接时按链接认领引擎；用户显式指定 packId 时尊重手动选择
+    if (!partial.packId && canAutoDetect && detected && detected !== merged.packId) {
+      merged.packId = detected;
+      const type = contentTypesForPack(packs.find((pack) => pack.manifest.id === detected)!.manifest)[0];
+      if (type) {
+        merged.contentType = type.id;
+        merged.kinds = [...type.kinds];
+        merged.source = type.source;
+      }
+    }
+    const next = createTask(merged, settings);
     const index = this.tasks.findIndex((task) => task.id === next.id);
     if (index === -1) {
       // 新建任务才写创建时间；编辑旧任务保持原值（否则改一次参数就跳到列表最前）
@@ -271,22 +292,24 @@ export class TaskManager {
   }
 
   // ---------------------------------------------------------------- 引擎
-  async ensureSupervisor(): Promise<EngineSupervisor> {
+  /** 全局功能（登录/识别/自检）用的引擎：可按 packId 指定，缺省跟随设置页。 */
+  async ensureSupervisor(packId?: string): Promise<EngineSupervisor> {
     const settings = this.config.get();
     const packs = loadPacks([this.config.paths.packsDir, this.config.paths.userPacksDir]);
-    const pack = pickPack(packs, settings);
+    const pack = pickPack(packs, settings, packId);
     if (!pack) throw new EngineError('NO_PACK', '没有找到任何引擎包（packs/ 目录为空）');
-    if (this.authSupervisor && this.authSupervisorPackId === pack.manifest.id) return this.authSupervisor;
-    this.authSupervisor = await this.createSupervisor(pack, settings);
-    this.authSupervisorPackId = pack.manifest.id;
-    return this.authSupervisor;
+    const existing = this.authSupervisors.get(pack.manifest.id);
+    if (existing) return existing;
+    const supervisor = await this.createSupervisor(pack, settings);
+    this.authSupervisors.set(pack.manifest.id, supervisor);
+    return supervisor;
   }
 
   /** 为一次任务运行创建独立引擎实例（独立端口文件、日志、进程与统计）。 */
-  private async createRunSupervisor(runId: string): Promise<EngineSupervisor> {
+  private async createRunSupervisor(runId: string, packId?: string): Promise<EngineSupervisor> {
     const settings = this.config.get();
     const packs = loadPacks([this.config.paths.packsDir, this.config.paths.userPacksDir]);
-    const pack = pickPack(packs, settings);
+    const pack = pickPack(packs, settings, packId);
     if (!pack) throw new EngineError('NO_PACK', '没有找到任何引擎包（packs/ 目录为空）');
     return this.createSupervisor(pack, settings, runId, true);
   }
@@ -326,11 +349,17 @@ export class TaskManager {
   }
 
   engineStatus(): ReturnType<EngineSupervisor['status']> | null {
-    return this.authSupervisor?.status() ?? [...this.runSupervisors.values()][0]?.status() ?? null;
+    return [...this.authSupervisors.values()][0]?.status() ?? [...this.runSupervisors.values()][0]?.status() ?? null;
   }
 
   /** 与引擎包 adapter._want_mode 保持一致：决定这次运行会不会占用浏览器。 */
-  private isBrowserMode(task: TaskConfig, settings: AppSettings): boolean {
+  private isBrowserMode(task: TaskConfig, settings: AppSettings, pack?: PackSource): boolean {
+    // 声明了浏览器登录但没有 HTTP 驱动的引擎只能用浏览器；
+    // 两者都没声明的测试/演示包沿用旧的 Cookie 判定，避免把 HTTP 测试全判成浏览器模式
+    if (pack) {
+      const features = pack.manifest.capabilities.features;
+      if (!features.includes('http_driver') && features.includes('browser_login')) return true;
+    }
     const driver = task.fetchDriver ?? settings.fetchDriver ?? 'auto';
     if (driver === 'browser') return true;
     if (driver === 'http') return false;
@@ -344,28 +373,30 @@ export class TaskManager {
    * 为什么必须重启：Cookie 是启动引擎进程时经环境变量传下去的，
    * 不重启的话引擎一直按「没有 Cookie」跑浏览器模式——这正是之前「导入了却不生效」的原因。
    */
-  async login(taskIdless?: { timeoutMs?: number }): Promise<{ loggedIn: boolean; name: string }> {
-    if ([...this.activeRuns.values()].some((run) => run.browser)) {
-      throw new Error('有任务正在使用浏览器运行，请先等它结束或取消后再登录');
+  async login(options?: { timeoutMs?: number; packId?: string }): Promise<{ loggedIn: boolean; name: string }> {
+    const packId = options?.packId;
+    const targetPack = pickPack(loadPacks([this.config.paths.packsDir, this.config.paths.userPacksDir]), this.config.get(), packId);
+    if ([...this.activeRuns.values()].some((run) => run.browser && run.packId === targetPack?.manifest.id)) {
+      throw new Error('该引擎有任务正在使用浏览器运行，请先等它结束或取消后再登录');
     }
-    const supervisor = await this.ensureSupervisor();
+    const supervisor = await this.ensureSupervisor(packId);
     const logger = new ScopedLogger(this.logBus, { source: 'engine', scope: 'auth' });
     const client = await supervisor.ensureReady();
     const result = await client.call<{ loggedIn?: boolean; name?: string }>(
       'auth.login',
-      { timeoutMs: taskIdless?.timeoutMs ?? 300000 },
+      { timeoutMs: options?.timeoutMs ?? 300000 },
       { idleTimeoutMs: 0 },
     );
     logger.info(result?.loggedIn ? `已登录：${result.name ?? ''}` : '未检测到登录态');
     if (result?.loggedIn) {
-      const imported = await this.importCookieFromBrowser().catch(() => ({ ok: false, cookie: '', note: '' }));
+      const imported = await this.importCookieFromBrowser(packId).catch(() => ({ ok: false, cookie: '', note: '' }));
       if (imported.ok) logger.info('已自动接入登录凭据，后续抓取将走 HTTP 模式（更快）');
     }
     return { loggedIn: Boolean(result?.loggedIn), name: result?.name ?? '' };
   }
 
-  async authStatus(): Promise<{ loggedIn: boolean; name: string }> {
-    const supervisor = await this.ensureSupervisor();
+  async authStatus(packId?: string): Promise<{ loggedIn: boolean; name: string }> {
+    const supervisor = await this.ensureSupervisor(packId);
     const client = await supervisor.ensureReady();
     const result = await client.call<{ loggedIn?: boolean; name?: string }>('auth.status', {}, { idleTimeoutMs: 120000 });
     return { loggedIn: Boolean(result?.loggedIn), name: result?.name ?? '' };
@@ -378,15 +409,23 @@ export class TaskManager {
    * 把登录产生的 Cookie 自动接上，是他能接受的最省事形态。
    * 导出为空时**不覆盖**已有设置，避免一次失败把可用的 Cookie 清掉。
    */
-  async importCookieFromBrowser(): Promise<{ ok: boolean; cookie: string; note: string }> {
-    const supervisor = await this.ensureSupervisor();
+  async importCookieFromBrowser(packId?: string): Promise<{ ok: boolean; cookie: string; note: string }> {
+    const supervisor = await this.ensureSupervisor(packId);
     const logger = new ScopedLogger(this.logBus, { source: 'engine', scope: 'auth' });
     const client = await supervisor.ensureReady();
-    const result = await client.call<{ cookie?: string; loggedIn?: boolean; note?: string }>(
-      'auth.cookie',
-      {},
-      { idleTimeoutMs: 120000 },
-    );
+    let result: { cookie?: string; loggedIn?: boolean; note?: string };
+    try {
+      result = await client.call<{ cookie?: string; loggedIn?: boolean; note?: string }>(
+        'auth.cookie',
+        {},
+        { idleTimeoutMs: 120000 },
+      );
+    } catch (error) {
+      if ((error as { code?: string }).code === 'UNKNOWN_COMMAND') {
+        return { ok: false, cookie: '', note: '当前引擎不需要从浏览器导出 Cookie' };
+      }
+      throw error;
+    }
     const cookie = (result?.cookie ?? '').trim();
     const note = result?.note ?? '';
     if (!cookie) {
@@ -396,19 +435,21 @@ export class TaskManager {
     this.config.update({ cookie });
     logger.info(`已从浏览器导入 Cookie（${cookie.length} 字节），HTTP 模式可用`);
     // 只重启登录/识别用的引擎，不掐断正在跑的任务；新任务启动时会读到新凭据
-    await this.authSupervisor?.restart().catch(() => undefined);
+    await supervisor.restart().catch(() => undefined);
     return { ok: true, cookie, note };
   }
 
-  async selftest(): Promise<unknown> {
-    const supervisor = await this.ensureSupervisor();
+  async selftest(packId?: string): Promise<unknown> {
+    const supervisor = await this.ensureSupervisor(packId);
     const client = await supervisor.ensureReady();
     return client.call('selftest', {}, { idleTimeoutMs: 120000 });
   }
 
   /** 识别链接：解析成作者资料（界面「识别链接」按钮）。 */
-  async recognize(target: string): Promise<AuthorProfile> {
-    const supervisor = await this.ensureSupervisor();
+  async recognize(target: string, packId?: string): Promise<AuthorProfile> {
+    const packs = loadPacks([this.config.paths.packsDir, this.config.paths.userPacksDir]);
+    const resolvedPackId = packId || detectPackIdFromTarget(target, packs.map((pack) => pack.manifest)) || undefined;
+    const supervisor = await this.ensureSupervisor(resolvedPackId);
     const client = await supervisor.ensureReady();
     const result = await client.call<{ profile?: AuthorProfile } | AuthorProfile>('profile.resolve', { target });
     const profile = (result as { profile?: AuthorProfile }).profile ?? (result as AuthorProfile);
@@ -420,7 +461,7 @@ export class TaskManager {
   async preview(taskId: string): Promise<{ items: ItemRef[]; kinds: Record<string, number> }> {
     const task = this.get(taskId);
     if (!task) throw new Error('任务不存在');
-    const supervisor = await this.ensureSupervisor();
+    const supervisor = await this.ensureSupervisor(task.packId);
     const client = await supervisor.ensureReady();
     const profileResult = await client.call<{ profile?: AuthorProfile } | AuthorProfile>('profile.resolve', {
       target: task.target,
@@ -428,7 +469,10 @@ export class TaskManager {
     const profile = (profileResult as { profile?: AuthorProfile }).profile ?? (profileResult as AuthorProfile);
     const items: ItemRef[] = [];
     const kinds: Record<string, number> = {};
-    const listKinds = task.source === 'liked' ? ['liked'] : task.kinds;
+    const settings = this.config.get();
+    const packs = loadPacks([this.config.paths.packsDir, this.config.paths.userPacksDir]);
+    const pack = pickPack(packs, settings, task.packId);
+    const listKinds = listKindsForTask(task, pack?.manifest);
     for (const kind of listKinds) {
       for await (const event of client.stream('source.list', {
         target: profile.token,
@@ -459,15 +503,23 @@ export class TaskManager {
       throw new Error(`这个任务已经在运行（${taskId}），请等它结束或先取消`);
     }
     const settings = this.config.get();
+    const packs = loadPacks([this.config.paths.packsDir, this.config.paths.userPacksDir]);
+    const effectivePack = pickPack(packs, settings, overrides.packId ?? base.packId);
     const offline = Boolean(overrides.offline ?? base.offline);
-    const browser = !offline && this.isBrowserMode(createTask({ ...base, ...overrides, id: base.id }, settings), settings);
+    const browser = !offline && this.isBrowserMode(
+      createTask({ ...base, packId: effectivePack?.manifest.id ?? base.packId, ...overrides, id: base.id }, settings),
+      settings,
+      effectivePack,
+    );
     if (!offline) {
       const networkRuns = [...this.activeRuns.values()].filter((run) => !run.offline);
-      if (browser && networkRuns.length > 0) {
-        throw new Error('浏览器模式一次只运行一个任务，请等其它任务结束或先取消');
+      const engineId = effectivePack?.manifest.id ?? base.packId ?? '';
+      // 浏览器争用按引擎算：雪球与知乎各用各的浏览器配置，不必互相排队
+      if (browser && networkRuns.some((run) => run.browser && run.packId === engineId)) {
+        throw new Error('同一个引擎的浏览器模式一次只运行一个任务，请等其它任务结束或先取消');
       }
-      if (!browser && networkRuns.some((run) => run.browser)) {
-        throw new Error('有任务正在使用浏览器运行，请等它结束或先取消');
+      if (!browser && networkRuns.some((run) => run.browser && run.packId === engineId)) {
+        throw new Error('该引擎有任务正在使用浏览器运行，请等它结束或先取消');
       }
       if (networkRuns.length >= MAX_PARALLEL_NETWORK_RUNS) {
         throw new Error(`同时最多运行 ${MAX_PARALLEL_NETWORK_RUNS} 个联网任务，请等其中一个结束或先取消`);
@@ -488,7 +540,15 @@ export class TaskManager {
     }
     const runId = newId('run');
     const controller = new AbortController();
-    this.activeRuns.set(taskId, { taskId, runId, controller, offline, browser, workspaceKey });
+    this.activeRuns.set(taskId, {
+      taskId,
+      runId,
+      packId: effectivePack?.manifest.id ?? base.packId ?? '',
+      controller,
+      offline,
+      browser,
+      workspaceKey,
+    });
     const startedAt = Date.now();
     this.setRuntime(taskId, { taskId, status: 'running', runId, mode, startedAt, message: '开始运行' });
     await this.persistRuns();
@@ -526,6 +586,7 @@ export class TaskManager {
       logger,
       engine: null,
       outputDir: this.config.paths.outputDir,
+      legacyPackId: defaultPackId(loadPacks([this.config.paths.packsDir, this.config.paths.userPacksDir]).map((entry) => entry.manifest)),
       items: [],
       pending: [],
       topics: [],
@@ -586,8 +647,11 @@ export class TaskManager {
     // 多任务同时运行时，各自的统计不会互相覆盖。
     const runStats = createRunStats();
     try {
+      const chosen = pickPack(loadPacks([this.config.paths.packsDir, this.config.paths.userPacksDir]), settings, task.packId);
+      state.pack = chosen?.manifest;
+      state.coverPy = chosen ? path.join(chosen.dir, 'cover.py') : undefined;
       if (!task.offline) {
-        const supervisor = await this.createRunSupervisor(runId);
+        const supervisor = await this.createRunSupervisor(runId, task.packId);
         supervisor.stats = runStats;
         this.runSupervisors.set(runId, supervisor);
         state.engine = (await supervisor.ensureReady()) as BuildState['engine'];
@@ -739,7 +803,7 @@ export class TaskManager {
   async workspaceFor(taskId: string): Promise<WorkspaceStore | null> {
     const task = this.get(taskId);
     if (!task) return null;
-    return findWorkspaceByTarget(this.config.paths.outputDir, task.target, { source: task.source });
+    return findWorkspaceByTarget(this.config.paths.outputDir, task.target, { source: task.source, packId: task.packId });
   }
 
   /**
@@ -762,6 +826,7 @@ export class TaskManager {
     const store = await findWorkspaceByTarget(this.config.paths.outputDir, task.target, {
       fallbackSingle: false,
       source: task.source,
+      packId: task.packId,
     });
     if (store && exists(store.root)) return store.root;
 
@@ -781,8 +846,8 @@ export class TaskManager {
     this.executions.clear();
     await Promise.all([...this.runSupervisors.values()].map((supervisor) => supervisor.stop()));
     this.runSupervisors.clear();
-    await this.authSupervisor?.stop();
-    this.authSupervisor = null;
+    await Promise.all([...this.authSupervisors.values()].map((supervisor) => supervisor.stop()));
+    this.authSupervisors.clear();
     await this.coordinator?.close();
     this.coordinator = null;
   }
@@ -812,8 +877,12 @@ async function waitForExecutions(executions: Promise<void>[], timeoutMs: number)
  *
  * 这条规则是为了避免「装了个演示包，结果真实抓取被它接管」这种事故。
  */
-function pickPack(packs: PackSource[], settings: AppSettings): PackSource | undefined {
+function pickPack(packs: PackSource[], settings: AppSettings, explicitId?: string): PackSource | undefined {
   if (!packs.length) return undefined;
+  if (explicitId) {
+    const hit = packs.find((pack) => pack.manifest.id === explicitId);
+    if (hit) return hit;
+  }
   const active = settings.activePackId?.trim();
   if (active) {
     const hit = packs.find((pack) => pack.manifest.id === active);
@@ -823,8 +892,8 @@ function pickPack(packs: PackSource[], settings: AppSettings): PackSource | unde
     const hit = packs.find((pack) => settings.enabledPacks.includes(pack.manifest.id));
     if (hit) return hit;
   }
-  const real = packs.find((pack) => !/^demo/i.test(pack.manifest.id) && !pack.manifest.id.includes('demo'));
-  return real ?? [...packs].sort((a, b) => a.manifest.id.localeCompare(b.manifest.id))[0];
+  const fallbackId = resolvePackId(packs.map((pack) => pack.manifest), settings.activePackId);
+  return packs.find((pack) => pack.manifest.id === fallbackId);
 }
 
 export function ensureOutputDir(config: ConfigStore): string {

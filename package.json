@@ -2,7 +2,7 @@
   "name": "book-studio",
   "version": "1.0.0",
   "private": true,
-  "description": "文集工作台：可插拔抓取引擎的本地成书工具（抓取 / 分类 / 排序 / 成书），内置知乎引擎",
+  "description": "文集工作台：可插拔抓取引擎的本地成书工具（抓取 / 分类 / 排序 / 成书），内置知乎、雪球引擎",
   "type": "module",
   "packageManager": "pnpm@12.26.0",
   "engines": {

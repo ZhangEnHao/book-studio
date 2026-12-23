@@ -71,7 +71,10 @@ const info = {
       available: true,
       dir: 'C:/pack',
       probe: { ok: true, python: 'python', pythonVersion: '3.13.1', missing: [] },
-      capabilities: { sources: ['author_answers'], features: ['comments'] },
+      capabilities: {
+        sources: ['author_answers', 'author_articles', 'author_liked'],
+        features: ['browser_login', 'auth_status', 'cookie_import', 'http_driver', 'profile', 'comments', 'images', 'selftest', 'cover'],
+      },
       runtime: { command: ['{python}', 'engine.py'] },
       protocol: 1,
     },

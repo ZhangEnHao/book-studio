@@ -262,6 +262,8 @@ class Adapter:
         features = [
             "browser_login",
             "auth_status",
+            "cookie_import",
+            "http_driver",
             "profile",
             "search",
             "comments",

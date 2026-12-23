@@ -174,10 +174,16 @@ function packIconUrl(pack: PackSource): string | undefined {
 }
 
 export async function probePack(pack: PackSource, settings: AppSettings): Promise<PackInfo> {
-  const python = await probePython(settings.pythonPath);
-  const chrome = findChrome(settings);
+  const runtimeText = [
+    ...pack.manifest.runtime.command,
+    ...Object.values(pack.manifest.runtime.env ?? {}),
+  ].join(' ');
+  const needsPython = runtimeText.includes('{python}');
+  const needsChrome = pack.manifest.capabilities.features.includes('browser_login');
+  const python = needsPython ? await probePython(settings.pythonPath) : { ok: true, path: '' };
+  const chrome = needsChrome ? findChrome(settings) : 'not-needed';
   const missing: string[] = [];
-  if (!python.ok) missing.push('Python 3.9+');
+  if (needsPython && !python.ok) missing.push('Python 3.9+');
   if (!chrome) missing.push('Chrome / Edge');
   const docs: string[] = [];
   for (const name of ['README.md', 'SKILL.md', 'INSTALL.md', 'PACK.md']) {

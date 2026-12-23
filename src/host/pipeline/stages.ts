@@ -24,6 +24,7 @@ import type {
 } from '../../shared/contracts.js';
 import { STAGE_TITLE } from '../../shared/contracts.js';
 import { contentTypeLabel, defaultBookTitle, normalizeBookName } from '../../shared/naming.js';
+import { listKindsForTask } from '../../shared/packs.js';
 import {
   applyTaxonomy,
   buildTopics,
@@ -42,7 +43,6 @@ import { CancelledError, type BuildState, type StageDef, type StageHooks } from 
 import { WorkspaceStore, bookRootFor, findWorkspaceByTarget, sanitizeComments, AVATAR_FILE, COVER_FILE } from '../workspace/store.js';
 import { nowString, plainText, timeString } from '../util/text.js';
 import { ensureDir, readJson, readJsonSync, writeJsonAtomic } from '../util/fsx.js';
-import { PROJECT_ROOT } from '../config.js';
 import { probePython } from '../engine/packs.js';
 
 // ---------------------------------------------------------------- 小工具
@@ -188,8 +188,8 @@ const resolveStage: StageDef = {
   id: 'resolve',
   async run(state, hooks) {
     const task = state.task;
-    if (state.offline) {
-      const store = await findWorkspaceByTarget(state.outputDir, task.target, { source: task.source });
+      if (state.offline) {
+        const store = await findWorkspaceByTarget(state.outputDir, task.target, { source: task.source, packId: task.packId });
       if (!store) {
         throw new Error(`离线模式在 ${state.outputDir} 里没找到「${task.target}」对应的文集，先用联网模式跑一次`);
       }
@@ -208,8 +208,9 @@ const resolveStage: StageDef = {
     }, callOptions(hooks));
     const resolved = (profile as { profile?: AuthorProfile }).profile ?? (profile as AuthorProfile);
     if (!resolved?.token) throw new Error('引擎没能解析出作者（检查链接是否有效、是否已登录）');
+    const shortName = state.pack?.shortName && state.pack.id !== state.legacyPackId ? state.pack.shortName : undefined;
     const store = new WorkspaceStore(
-      bookRootFor(state.outputDir, resolved.screenName || resolved.token, task.source),
+      bookRootFor(state.outputDir, resolved.screenName || resolved.token, task.source, shortName),
     );
     const previous = await store.readSource();
     await store.writeSource({
@@ -218,6 +219,7 @@ const resolveStage: StageDef = {
       token: resolved.token,
       profile: resolved,
       source: task.source,
+      packId: state.pack?.id ?? task.packId,
       createdAt: previous?.createdAt ?? Date.now(),
       updatedAt: Date.now(),
       lastListAt: previous?.lastListAt,
@@ -252,7 +254,7 @@ const listStage: StageDef = {
     /** 离线重排时被跳过的类型（缓存里没有），用于最后给一句人话提示。 */
     const skippedKinds: string[] = [];
     // 赞同是一份混合清单（回答 + 文章按赞同动作的时间混排），只翻一次活动流。
-    const listKinds = task.source === 'liked' ? ['liked'] : task.kinds;
+    const listKinds = listKindsForTask(task, state.pack);
     for (const kind of listKinds) {
       const cached = await store.loadList(kind);
       if (state.offline) {
@@ -460,6 +462,11 @@ const commentsStage: StageDef = {
     if (!task.withComments) {
       state.logger.info('不抓评论区（默认；需要时在任务里勾选）');
       hooks.report('skip', { message: '未勾选抓评论区' });
+      return;
+    }
+    if (state.pack && !state.pack.capabilities.features.includes('comments')) {
+      state.logger.info('当前引擎未声明评论区能力，跳过抓评论');
+      hooks.report('skip', { message: '当前引擎不支持抓评论' });
       return;
     }
     const store = requireStore(state);
@@ -753,7 +760,7 @@ const orderStage: StageDef = {
 async function renderCoverLocally(store: WorkspaceStore, state: BuildState): Promise<{ width: number; height: number; style: string } | null> {
   const meta = state.meta;
   if (!meta) return null;
-  const coverPy = path.join(PROJECT_ROOT, 'packs', 'zhihu-spyder', 'cover.py');
+  const coverPy = state.coverPy ?? '';
   if (!fs.existsSync(coverPy)) {
     state.logger.debug('包里没有 cover.py，离线不合成封面');
     return null;

@@ -19,6 +19,7 @@ import type { BookMeta, BuildResultSummary } from '../../shared/contracts.js';
 import type { EngineClient } from '../engine/client.js';
 import { formatDuration } from '../util/text.js';
 import type { EmitContext } from './emit.js';
+import type { PackManifest } from '../../shared/contracts.js';
 
 export interface VolumeImage {
   bytes: Uint8Array;
@@ -30,6 +31,12 @@ export interface BuildState {
   settings: AppSettings;
   logger: ScopedLogger;
   engine: EngineClient | null;
+  /** 本轮使用的引擎包清单（离线重排版也可能有，用于封面与能力判断）。 */
+  pack?: PackManifest;
+  /** 多引擎之前的默认包 id：用来给后加的引擎加书籍目录后缀，老书目录不变。 */
+  legacyPackId?: string;
+  /** 包内 cover.py 路径（离线重排版合成封面用）。 */
+  coverPy?: string;
   /** resolve 阶段之后才有（书籍根目录依赖作者昵称）。 */
   store?: WorkspaceStore;
   outputDir: string;

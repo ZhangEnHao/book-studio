@@ -5,8 +5,14 @@
  * 输入到一半的提示语闪一下、节点无限增长。这里把表单拆成「字段句柄」（见 components/field.ts），
  * 结构性变更（增删排序规则）才重建那一小块，其余只更新值。
  */
-import type { SortField, TaskConfig } from '../../../shared/contracts.js';
-import { CONTENT_TYPES, contentTypeId, contentTypeSuffix, defaultBookTitle } from '../../../shared/naming.js';
+import type { PackInfo, SortField, TaskConfig } from '../../../shared/contracts.js';
+import { contentTypeSuffix, defaultBookTitle } from '../../../shared/naming.js';
+import {
+  contentTypesForPack,
+  contentTypeOfTask,
+  isVisiblePack,
+  resolvePackId,
+} from '../../../shared/packs.js';
 import { checkboxField, selectField, textField, type FieldHandle } from '../../components/field.js';
 import { createButton } from '../../components/button.js';
 import { el, fill } from '../../dom.js';
@@ -42,8 +48,19 @@ const SORT_FIELDS: Array<{ value: SortField; label: string }> = [
   { value: 'title', label: '标题' },
 ];
 
-export function createTaskEditor(draft: TaskDraft, handlers: TaskEditorHandlers): TaskEditorView {
+export function createTaskEditor(
+  draft: TaskDraft,
+  handlers: TaskEditorHandlers,
+  allPacks: readonly PackInfo[] = [],
+): TaskEditorView {
   const fields: Array<FieldHandle<HTMLElement>> = [];
+  const visiblePacks = allPacks.filter(isVisiblePack);
+  const packOf = (id: string | undefined): PackInfo | undefined =>
+    visiblePacks.find((pack) => pack.id === id);
+  const optionsFor = (id: string | undefined) => {
+    const pack = packOf(id);
+    return pack ? contentTypesForPack(pack) : contentTypesForPack({ id: '', capabilities: { sources: [], features: [] } });
+  };
   const track = <T extends HTMLElement>(handle: FieldHandle<T>): FieldHandle<T> => {
     fields.push(handle as unknown as FieldHandle<HTMLElement>);
     return handle;
@@ -58,10 +75,41 @@ export function createTaskEditor(draft: TaskDraft, handlers: TaskEditorHandlers)
       field: 'target',
       onChange: (value) => {
         draft.patch({ target: value });
+        // 贴进雪球/知乎链接时自动选对应引擎；数字 ID 与昵称不猜，沿用当前选择
+        const current = packOf(draft.config.packId);
+        const detected = (current?.urlPatterns?.length ?? 0) > 0
+          ? draft.detectPackFromTarget(value, visiblePacks)
+          : '';
+        if (detected && detected !== draft.config.packId) {
+          draft.setPack(detected, optionsFor(detected));
+          sync();
+        }
         handlers.onChange();
       },
     }),
   );
+
+  // ---------- 引擎（多引擎时显示；目标链接也能自动切换）
+  const packField = visiblePacks.length > 1
+    ? track(
+        selectField(
+          visiblePacks.map((pack) => ({
+            value: pack.id,
+            label: pack.shortName ? `${pack.name}（${pack.shortName}）` : pack.name,
+          })),
+          {
+            label: '抓取引擎',
+            field: 'packId',
+            selected: draft.config.packId || resolvePackId(visiblePacks, ''),
+            onChange: (value) => {
+              draft.setPack(value, optionsFor(value));
+              sync();
+              handlers.onChange();
+            },
+          },
+        ),
+      )
+    : null;
 
   const nameField = track(
     textField({
@@ -93,11 +141,11 @@ export function createTaskEditor(draft: TaskDraft, handlers: TaskEditorHandlers)
   // ---------- 内容类型 / 图片
   const typeField = track(
     selectField(
-      CONTENT_TYPES.map((option) => ({ value: option.id, label: `${option.label}（${option.taskType}）` })),
+      optionsFor(draft.config.packId).map((option) => ({ value: option.id, label: `${option.label}（${option.taskType}）` })),
       {
         label: '内容类型',
         field: 'contentType',
-        selected: contentTypeId(draft.config.kinds, draft.config.source),
+        selected: contentTypeOfTask(draft.config, packOf(draft.config.packId)).id,
         onChange: (value) => {
           draft.setContentType(value);
           sync();
@@ -239,6 +287,9 @@ export function createTaskEditor(draft: TaskDraft, handlers: TaskEditorHandlers)
     }),
   );
 
+  const commentsFlag = flag('抓评论（只统计/保留按任务配置）', 'withComments');
+  const commentsHint = el('span', { class: 'hint', style: 'display:none' }, '当前引擎不支持抓评论');
+
   // 识别结果条：平时不占位（display:none），识别中/成功/失败时出现
   const recognitionBar = el('div', { class: 'recognition-bar', 'data-recognition': 'idle', style: 'display:none' });
 
@@ -256,6 +307,7 @@ export function createTaskEditor(draft: TaskDraft, handlers: TaskEditorHandlers)
     { class: 'task-editor' },
     recognitionBar,
     targetField.root,
+    ...(packField ? [packField.root] : []),
     nameField.root,
     el('div', { class: 'grid-2' }, authorField.root, imageField.root),
     typeField.root,
@@ -270,7 +322,8 @@ export function createTaskEditor(draft: TaskDraft, handlers: TaskEditorHandlers)
       el(
         'div',
         { class: 'switch-grid' },
-        flag('抓评论（只统计/保留按任务配置）', 'withComments').root,
+        commentsFlag.root,
+        commentsHint,
         flag('平铺（不分类）', 'flat').root,
         flag('用分类表接管分类', 'useTaxonomy').root,
         flag('增量续爬（只补新发布）', 'incremental').root,
@@ -292,9 +345,18 @@ export function createTaskEditor(draft: TaskDraft, handlers: TaskEditorHandlers)
 
   function sync(): void {
     targetField.setValue(draft.config.target);
+    packField?.setValue(draft.config.packId || resolvePackId(visiblePacks, ''));
     nameField.setValue(draft.config.name);
     authorField.setValue(draft.config.authorName);
-    typeField.setValue(contentTypeId(draft.config.kinds, draft.config.source));
+    const active = packOf(draft.config.packId);
+    const options = optionsFor(draft.config.packId);
+    fill(typeField.input, ...options.map((option) =>
+      el('option', { value: option.id, selected: option.id === contentTypeOfTask(draft.config, active).id }, `${option.label}（${option.taskType}）`),
+    ));
+    typeField.setValue(contentTypeOfTask(draft.config, active).id);
+    const supportsComments = !active || active.capabilities.features.includes('comments');
+    commentsFlag.root.style.display = supportsComments ? '' : 'none';
+    commentsHint.style.display = supportsComments ? 'none' : '';
     imageField.setValue(draft.config.imageMode);
     nameField.input.setAttribute('placeholder', defaultBookTitle(draft.profile?.screenName ?? '昵称', draft.config.kinds, draft.config.source));
     syncTypeHint();
@@ -302,5 +364,6 @@ export function createTaskEditor(draft: TaskDraft, handlers: TaskEditorHandlers)
     // checkbox 的 value 恒为 "on"（真值），那样回写会把「抓取与产出」的所有开关全部勾上。
   }
 
+  sync();
   return { body, footer, sync, setRecognition };
 }

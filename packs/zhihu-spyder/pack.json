@@ -5,6 +5,11 @@
   "description": "把一位知乎作者的回答、专栏文章，以及该用户赞同过的内容整理成书。登录一次就会记住，之后不用再管。",
   "icon": "icon.svg",
   "loginLabel": "登录知乎",
+  "shortName": "知乎",
+  "urlPatterns": [
+    "^https?://(?:www\\.)?zhihu\\.com/",
+    "^https?://zhuanlan\\.zhihu\\.com/"
+  ],
   "protocol": 1,
   "runtime": {
     "command": ["{python}", "-u", "engine.py"],
@@ -14,7 +19,7 @@
   },
   "capabilities": {
     "sources": ["author_answers", "author_articles", "author_liked"],
-    "features": ["browser_login", "auth_status", "profile", "search", "comments", "images", "incremental", "selftest", "cover"],
+    "features": ["browser_login", "auth_status", "cookie_import", "http_driver", "profile", "search", "comments", "images", "incremental", "selftest", "cover"],
     "imageModes": ["hd", "original", "none"]
   },
   "params": [

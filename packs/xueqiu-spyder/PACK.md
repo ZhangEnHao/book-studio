@@ -1,0 +1,39 @@
+# 雪球引擎包（xueqiu-spyder）
+
+参考本机 `xueqiu-spyder` skill（`C:\Users\git\.dsh\skills\xueqiu-spyder`）接入文集工作台的抓取引擎包。
+
+## 分层
+
+- `vendor/`：skill 的抓取副本（`config.py` / `crawler.py` / `book_crawler.py` / `htmldown.py` / `archive.py` / `cover.py`），
+  仅把分页等待接入全局节奏器、并让 Chrome 路径按需探测；抓取语义与 skill 保持一致。
+- `adapter.py`：把雪球状态条目归一化成宿主 `ItemRef` / `ItemRecord` / `AuthorProfile`，
+  实现 `hello` / `auth.status` / `auth.login` / `profile.resolve` / `source.list` / `item.detail` / `asset.fetch` / `cover.render` / `selftest` / `shutdown`。
+- `engine.py` / `runtime.py`：NDJSON 协议服务进程（端口文件握手）。
+
+## 内容映射
+
+| 新建任务内容类型 | `source.list` kind | 数据接口 | 条目 kind |
+| --- | --- | --- | --- |
+| 专栏长文 | `article` | `/statuses/original/timeline.json` | `article` |
+| 全部发帖 | `activity` | `/v4/statuses/user_timeline.json` | `article` / `answer` |
+| 仅动态 | `answer` | `/v4/statuses/user_timeline.json` | `answer` |
+
+雪球不支持评论抓取，任务编辑器会隐藏评论开关；登录为可选（匿名可读），不带 Cookie 自动导入。
+
+## 目录
+
+```text
+pack.json
+icon.png
+adapter.py
+engine.py
+pacer.py
+runtime.py
+requirements.txt
+vendor/config.py
+vendor/crawler.py
+vendor/book_crawler.py
+vendor/htmldown.py
+vendor/archive.py
+vendor/cover.py
+```

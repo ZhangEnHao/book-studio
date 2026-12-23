@@ -125,33 +125,57 @@ export class EngineSupervisor {
     );
     const cwd = pack.runtime.cwd ? path.join(pack.dir, pack.runtime.cwd) : pack.dir;
     const token = `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    const chrome = findChrome(this.options.settings);
+    const profileDir = path.join(this.options.dataDir, 'browser-profile');
+    const debugPort = String(this.options.settings.chromeDebugPort);
 
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       PYTHONUNBUFFERED: '1',
       PYTHONIOENCODING: 'utf-8',
+      BOOK_STUDIO_PORTFILE: portFile,
+      BOOK_STUDIO_TOKEN: token,
+      BOOK_STUDIO_DATA_DIR: this.options.dataDir,
+      BOOK_STUDIO_RUNTIME_DIR: runtimeDir,
+      BOOK_STUDIO_PROFILE_DIR: profileDir,
+      BOOK_STUDIO_DEBUG_PORT: debugPort,
       ZHIHU_STUDIO_PORTFILE: portFile,
       ZHIHU_STUDIO_TOKEN: token,
       ZHIHU_STUDIO_DATA_DIR: this.options.dataDir,
       ZHIHU_STUDIO_RUNTIME_DIR: runtimeDir,
-      ZHIHU_PROFILE_DIR: path.join(this.options.dataDir, 'browser-profile'),
-      ZHIHU_DEBUG_PORT: String(this.options.settings.chromeDebugPort),
+      ZHIHU_PROFILE_DIR: profileDir,
+      ZHIHU_DEBUG_PORT: debugPort,
     };
-    const chrome = findChrome(this.options.settings);
-    if (chrome) env.ZHIHU_CHROME_PATH = chrome;
-    if (this.options.settings.requestDelay) env.ZHIHU_REQUEST_DELAY = String(this.options.settings.requestDelay);
+    if (chrome) {
+      env.BOOK_STUDIO_CHROME_PATH = chrome;
+      env.ZHIHU_CHROME_PATH = chrome;
+    }
+    if (this.options.settings.requestDelay) {
+      env.BOOK_STUDIO_REQUEST_DELAY = String(this.options.settings.requestDelay);
+      env.ZHIHU_REQUEST_DELAY = String(this.options.settings.requestDelay);
+    }
     if (this.options.settings.imageConcurrency) {
+      env.BOOK_STUDIO_IMAGE_CONCURRENCY = String(this.options.settings.imageConcurrency);
       env.ZHIHU_IMAGE_CONCURRENCY = String(this.options.settings.imageConcurrency);
     }
     // 抓取方式与凭据（HTTP 模式免 Chrome 就靠这两项）
-    if (this.options.settings.cookie?.trim()) env.ZHIHU_STUDIO_COOKIE = this.options.settings.cookie.trim();
+    if (this.options.settings.cookie?.trim()) {
+      env.BOOK_STUDIO_COOKIE = this.options.settings.cookie.trim();
+      env.ZHIHU_STUDIO_COOKIE = this.options.settings.cookie.trim();
+    }
     if (this.options.settings.signerCmd?.trim()) env.ZHIHU_STUDIO_SIGNER_CMD = this.options.settings.signerCmd.trim();
-    if (this.options.settings.fetchDriver) env.ZHIHU_STUDIO_DRIVER = this.options.settings.fetchDriver;
+    if (this.options.settings.fetchDriver) {
+      env.BOOK_STUDIO_DRIVER = this.options.settings.fetchDriver;
+      env.ZHIHU_STUDIO_DRIVER = this.options.settings.fetchDriver;
+    }
     for (const [key, value] of Object.entries(pack.runtime.env ?? {})) {
       env[key] = value
         .replaceAll('{python}', python.path)
         .replaceAll('{packDir}', pack.dir)
-        .replaceAll('{dataDir}', this.options.dataDir);
+        .replaceAll('{dataDir}', this.options.dataDir)
+        .replaceAll('{chromePath}', chrome ?? '')
+        .replaceAll('{debugPort}', debugPort)
+        .replaceAll('{profileDir}', profileDir);
     }
     for (const [key, value] of Object.entries(this.options.extraEnv ?? {})) env[key] = value;
 

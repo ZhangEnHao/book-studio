@@ -68,13 +68,19 @@ export const api = {
     request<{ path: string; writable: boolean }>('POST', '/api/settings/check-dir', { targetPath, kind }),
 
   engineStatus: () => request<unknown>('GET', '/api/engine/status'),
-  login: (timeoutMs = 300000) => request<{ loggedIn: boolean; name: string }>('POST', '/api/engine/login', { timeoutMs }),
-  authStatus: () => request<{ loggedIn: boolean; name: string }>('GET', '/api/engine/auth-status'),
-  importCookie: () =>
-    request<{ ok: boolean; cookie: string; note: string }>('POST', '/api/engine/import-cookie', {}),
-  selftest: () => request<{ ok: boolean; checks: Array<{ name: string; ok: boolean; detail: string }> }>(
+  login: (timeoutMs = 300000, packId?: string) =>
+    request<{ loggedIn: boolean; name: string }>('POST', '/api/engine/login', { timeoutMs, ...(packId ? { packId } : {}) }),
+  authStatus: (packId?: string) =>
+    request<{ loggedIn: boolean; name: string }>(
+      'GET',
+      `/api/engine/auth-status${packId ? `?packId=${encodeURIComponent(packId)}` : ''}`,
+    ),
+  importCookie: (packId?: string) =>
+    request<{ ok: boolean; cookie: string; note: string }>('POST', '/api/engine/import-cookie', packId ? { packId } : {}),
+  selftest: (packId?: string) => request<{ ok: boolean; checks: Array<{ name: string; ok: boolean; detail: string }> }>(
     'POST',
     '/api/engine/selftest',
+    packId ? { packId } : {},
   ),
 
   tasks: () => request<TaskSnapshot>('GET', '/api/tasks'),
@@ -82,8 +88,8 @@ export const api = {
   removeTask: (id: string) => request<{ removed: boolean }>('DELETE', `/api/tasks/${encodeURIComponent(id)}`),
   runTask: (id: string) => request<{ runId: string }>('POST', `/api/tasks/${encodeURIComponent(id)}/run`),
   cancelTask: (id: string) => request<{ cancelled: boolean }>('POST', `/api/tasks/${encodeURIComponent(id)}/cancel`),
-  recognize: (id: string, target: string) =>
-    request<AuthorProfile>('POST', `/api/tasks/${encodeURIComponent(id)}/recognize`, { target }),
+  recognize: (id: string, target: string, packId?: string) =>
+    request<AuthorProfile>('POST', `/api/tasks/${encodeURIComponent(id)}/recognize`, { target, ...(packId ? { packId } : {}) }),
   preview: (id: string) =>
     request<{ items: ItemRef[]; kinds: Record<string, number> }>('POST', `/api/tasks/${encodeURIComponent(id)}/preview`),
   rebuild: (id: string, body: { force?: boolean } = {}) =>

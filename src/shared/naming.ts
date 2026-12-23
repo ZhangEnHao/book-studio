@@ -14,24 +14,26 @@ export type ContentKind = 'answer' | 'article';
 
 export type TaskKinds = TaskConfig['kinds'];
 
-export type ContentTypeId = 'answer' | 'article' | 'mix' | 'liked';
+export type ContentTypeId = 'answer' | 'article' | 'mix' | 'liked' | 'column' | 'posts' | 'status';
 
 export interface ContentTypeOption {
   id: ContentTypeId;
-  /** 界面简名（回答 / 文章 / 文集 / 赞同）。 */
+  /** 界面简名。 */
   label: string;
-  /** 下拉框里的说明（不带平台名）。 */
+  /** 下拉框里的说明。 */
   taskType: string;
   kinds: readonly ContentKind[];
   /** 该内容类型对应的抓取来源。 */
   source: ContentSource;
   /** 书名后缀。 */
   suffix: string;
+  /** 传给引擎 `source.list` 的清单类型；留空表示按 kinds 分别翻。 */
+  listKind?: string;
 }
 
 export const CONTENT_TYPES: readonly ContentTypeOption[] = [
-  { id: 'answer', label: '回答', taskType: '作者的全部回答', kinds: ['answer'], source: 'authored', suffix: '回答合集' },
-  { id: 'article', label: '文章', taskType: '作者的全部文章', kinds: ['article'], source: 'authored', suffix: '文章合集' },
+  { id: 'answer', label: '回答', taskType: '作者的全部回答', kinds: ['answer'], source: 'authored', suffix: '回答合集', listKind: 'answer' },
+  { id: 'article', label: '文章', taskType: '作者的全部文章', kinds: ['article'], source: 'authored', suffix: '文章合集', listKind: 'article' },
   { id: 'mix', label: '文集', taskType: '回答 + 文章', kinds: ['answer', 'article'], source: 'authored', suffix: '文集' },
   {
     id: 'liked',
@@ -40,6 +42,34 @@ export const CONTENT_TYPES: readonly ContentTypeOption[] = [
     kinds: ['answer', 'article'],
     source: 'liked',
     suffix: '赞同合集',
+    listKind: 'liked',
+  },
+  {
+    id: 'column',
+    label: '专栏长文',
+    taskType: '仅原发长文',
+    kinds: ['article'],
+    source: 'authored',
+    suffix: '专栏文集',
+    listKind: 'article',
+  },
+  {
+    id: 'posts',
+    label: '全部发帖',
+    taskType: '专栏长文 + 动态',
+    kinds: ['answer', 'article'],
+    source: 'authored',
+    suffix: '文集',
+    listKind: 'activity',
+  },
+  {
+    id: 'status',
+    label: '仅动态',
+    taskType: '仅短动态',
+    kinds: ['answer'],
+    source: 'authored',
+    suffix: '动态合集',
+    listKind: 'answer',
   },
 ];
 

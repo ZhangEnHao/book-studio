@@ -1,0 +1,36 @@
+{
+  "id": "xueqiu-spyder",
+  "name": "雪球文集抓取",
+  "shortName": "雪球",
+  "version": "1.0.0",
+  "description": "把一位雪球用户的专栏长文或全部发帖整理成书。雪球匿名可读，登录一次可看更多内容。",
+  "icon": "icon.png",
+  "loginLabel": "登录雪球",
+  "urlPatterns": [
+    "^https?://(?:www\\.)?xueqiu\\.com/",
+    "^https?://雪球\\.com/"
+  ],
+  "protocol": 1,
+  "runtime": {
+    "command": ["{python}", "-u", "engine.py"],
+    "cwd": ".",
+    "handshake": "portfile",
+    "startupTimeoutMs": 25000
+  },
+  "capabilities": {
+    "sources": ["author_articles", "author_answers", "author_activity"],
+    "features": ["browser_login", "auth_status", "profile", "images", "incremental", "selftest", "cover"],
+    "imageModes": ["hd", "original", "none"]
+  },
+  "params": [
+    {
+      "key": "requestDelay",
+      "label": "请求间隔（秒）",
+      "type": "number",
+      "default": 1,
+      "min": 0.5,
+      "max": 10,
+      "help": "越小越快，越容易被雪球限流；默认 1 秒比较稳。"
+    }
+  ]
+}

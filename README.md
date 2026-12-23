@@ -95,6 +95,7 @@ pnpm 12 默认拒绝安装「发布不满 24 小时」的包，而锁文件里�
 | [docs/design-notes.md](docs/design-notes.md) | 部署边界 |
 | [rules/README.md](rules/README.md) | 分类词表的编辑判断 |
 | [packs/zhihu-spyder/PACK.md](packs/zhihu-spyder/PACK.md) | 知乎引擎包依赖与外部事实 |
+| [packs/xueqiu-spyder/PACK.md](packs/xueqiu-spyder/PACK.md) | 雪球引擎包与本地 skill 的映射 |
 | [docs/agents/handoff.md](docs/agents/handoff.md) | 交接：代码里查不到的事实 |
 
 ---

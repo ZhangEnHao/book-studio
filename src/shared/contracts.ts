@@ -155,6 +155,10 @@ export interface TaskConfig {
   id: string;
   /** 知乎链接 / url_token / 昵称。 */
   target: string;
+  /** 这个任务使用的引擎包 id；旧任务没有该字段，按设置里的默认引擎处理。 */
+  packId?: string;
+  /** 新建任务选中的内容类型（引擎不同，同名 kinds 的展示也可能不同）。 */
+  contentType?: string;
   /**
    * 创建时间（毫秒）。界面按它「新任务在前」排；
    * 早期版本的任务没有这个字段，读取时按 0 处理（排在新建任务之后，彼此保持原顺序）。
@@ -471,6 +475,10 @@ export type EngineFeature =
   | 'images'
   | 'incremental'
   | 'selftest'
+  /** 引擎能从已登录浏览器导出 Cookie 供 HTTP 模式使用（宿主据此决定要不要自动导入）。 */
+  | 'cookie_import'
+  /** 引擎支持免 Chrome 的 HTTP 抓取模式。 */
+  | 'http_driver'
   /** 引擎包能做封面合成（依赖 Pillow）；没声明的包，宿主退回文字封面页。 */
   | 'cover';
 
@@ -480,6 +488,10 @@ export interface PackManifest {
   name: string;
   version: string;
   description?: string;
+  /** 界面上区分同类书用的短名（如「知乎」「雪球」）；不填则用 name。 */
+  shortName?: string;
+  /** 可识别的作者主页链接正则（在新建任务填链接时自动选引擎）。 */
+  urlPatterns?: string[];
   /** 图标文件名（相对包目录，如 icon.svg）；界面在引擎卡片里展示。 */
   icon?: string;
   /** 登录按钮文案（如「登录知乎」）；不填时界面显示「登录当前引擎」。 */
