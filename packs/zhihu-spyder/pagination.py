@@ -42,6 +42,7 @@ class PaginationPolicy:
         repeat_limit=1,
         backoff_seconds=4.0,
         interval_seconds=None,
+        acquire_seconds=None,
         on_log=None,
         on_progress=None,
     ):
@@ -54,11 +55,18 @@ class PaginationPolicy:
         self.backoff_seconds = float(backoff_seconds)
         # 由节奏器提供当前间隔；缺省时退回固定的 sleep_seconds
         self.interval_seconds = interval_seconds
+        # 档 3：协调器模式下由 acquire 集中授权；缺省时退回 interval_seconds + sleep
+        self.acquire_seconds = acquire_seconds
         self.on_log = on_log or (lambda *a, **k: None)
         self.on_progress = on_progress or (lambda *a, **k: None)
 
     def _sleep(self, attempt=0):
         import random
+
+        # 全局协调器模式下由 acquire 统一授权，避免多个进程同时醒来
+        if self.acquire_seconds:
+            self.acquire_seconds(attempt + 1, jitter=max(0.0, self.jitter_seconds))
+            return
 
         # 请求之间的等待：优先问节奏器（服务器反馈），没有才用固定值
         current = self.interval_seconds() if self.interval_seconds else self.sleep_seconds

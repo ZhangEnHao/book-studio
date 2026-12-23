@@ -534,8 +534,8 @@ class ZhihuSession:
         if self.pacer is None:
             self._raw_sleep(config.REQUEST_DELAY + random.uniform(0, config.DELAY_JITTER))
             return
-        base = self.pacer.current_seconds() * (1 + 0.12 * (attempt - 1))
-        self._raw_sleep(base + random.uniform(0, config.DELAY_JITTER))
+        # 档 3：协调器模式下 acquire 会集中授权；本地模式仍按当前间隔 + 抖动
+        self.pacer.acquire(attempt, jitter=random.uniform(0, config.DELAY_JITTER))
 
     def _raw_sleep(self, seconds):
         """真正睡下去的那一处（测试注入点）。"""

@@ -16,6 +16,21 @@ const TOKEN = process.env.ZHIHU_STUDIO_TOKEN ?? '';
 const GATE_FILE = process.env.ZHIHU_STUDIO_GATE_FILE ?? '';
 const GATE_TARGET = process.env.ZHIHU_STUDIO_GATE_TARGET ?? '';
 const SILENT_CMD = process.env.ZHIHU_STUDIO_SILENT_CMD ?? '';
+const RUNTIME_DIR = process.env.ZHIHU_STUDIO_RUNTIME_DIR ?? '';
+
+// 记录本进程收到的协调器环境变量，供宿主装配测试断言（只读观测，不改变协议行为）
+if (RUNTIME_DIR) {
+  fs.mkdirSync(RUNTIME_DIR, { recursive: true });
+  fs.writeFileSync(
+    path.join(RUNTIME_DIR, `gated-env-${process.pid}.json`),
+    JSON.stringify({
+      pid: process.pid,
+      coordinatorHost: process.env.ZHIHU_STUDIO_COORDINATOR_HOST || '',
+      coordinatorPort: process.env.ZHIHU_STUDIO_COORDINATOR_PORT || '',
+      coordinatorToken: process.env.ZHIHU_STUDIO_COORDINATOR_TOKEN || '',
+    }),
+  );
+}
 
 function send(socket, payload) {
   socket.write(`${JSON.stringify(payload)}\n`);

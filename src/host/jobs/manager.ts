@@ -27,6 +27,7 @@ import { createRunStats } from '../pipeline/stats.js';
 import { CancelledError, StageRegistry, type BuildState, type StageHooks } from '../pipeline/registry.js';
 import { WorkspaceStore, bookRootFor, findWorkspaceByTarget, newBuildId } from '../workspace/store.js';
 import { EngineSupervisor, EngineError } from '../engine/supervisor.js';
+import { RequestCoordinator } from '../engine/coordinator.js';
 import { loadPacks, probePack, type PackSource } from '../engine/packs.js';
 import { ensureDir, exists, readJsonSync, writeJsonAtomic } from '../util/fsx.js';
 import { newId } from '../util/text.js';
@@ -112,6 +113,8 @@ export class TaskManager {
   private authSupervisorPackId = '';
   /** 每个联网运行各一个引擎进程，互不共享端口文件、日志与统计。 */
   private runSupervisors = new Map<string, EngineSupervisor>();
+  /** 全局节奏协调器：所有联网引擎进程共用一份请求授权与压力反馈。 */
+  private coordinator: RequestCoordinator | null = null;
 
   constructor(
     private readonly config: ConfigStore,
@@ -203,10 +206,25 @@ export class TaskManager {
     const packs = loadPacks([this.config.paths.packsDir, this.config.paths.userPacksDir]);
     const pack = pickPack(packs, settings);
     if (!pack) throw new EngineError('NO_PACK', '没有找到任何引擎包（packs/ 目录为空）');
-    return this.createSupervisor(pack, settings, runId);
+    return this.createSupervisor(pack, settings, runId, true);
   }
 
-  private async createSupervisor(pack: PackSource, settings: AppSettings, instanceId?: string): Promise<EngineSupervisor> {
+  private async ensureCoordinator(): Promise<RequestCoordinator> {
+    if (this.coordinator) return this.coordinator;
+    const coordinator = new RequestCoordinator({
+      initialMs: Math.round((this.config.get().requestDelay ?? 2) * 1000),
+    });
+    await coordinator.start();
+    this.coordinator = coordinator;
+    return coordinator;
+  }
+
+  private async createSupervisor(
+    pack: PackSource,
+    settings: AppSettings,
+    instanceId?: string,
+    withCoordinator = false,
+  ): Promise<EngineSupervisor> {
     const probed = await probePack(pack, settings);
     // 设置里配置的额外环境变量覆盖到包上（自建镜像/签名器等高级用法）
     if (settings.packEnv && Object.keys(settings.packEnv).length) {
@@ -219,6 +237,9 @@ export class TaskManager {
       runtimeDir: this.config.paths.runDir,
       logger: new ScopedLogger(this.logBus, { source: `engine:${pack.manifest.id}`, scope: 'supervisor' }),
       instanceId,
+      extraEnv: withCoordinator
+        ? { ...(await this.ensureCoordinator()).env(), ZHIHU_STUDIO_RUN_ID: instanceId ?? '' }
+        : undefined,
     });
   }
 
@@ -592,6 +613,7 @@ export class TaskManager {
         this.runSupervisors.delete(runId);
         await supervisor.stop().catch(() => undefined);
       }
+      await this.coordinator?.releaseRun(runId).catch(() => undefined);
       this.emitState();
     }
   }
@@ -656,6 +678,8 @@ export class TaskManager {
     this.runSupervisors.clear();
     await this.authSupervisor?.stop();
     this.authSupervisor = null;
+    await this.coordinator?.close();
+    this.coordinator = null;
   }
 }
 

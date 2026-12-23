@@ -409,7 +409,7 @@ class HttpDriver:
                 wait = self.pacer.current_seconds() * (1 + attempt) + (0.4 * attempt)
                 sleep_total += wait
                 self._log("请求失败（第 %s 次），%.1fs 后重试：%s" % (attempt, wait, last_error), level="warn")
-                time.sleep(wait)  # pacing-ok: 失败重试退避（已按节奏器 current_seconds 计算）
+                self.pacer.acquire(attempt + 1, jitter=0.4 * attempt)
         raise last_error or HttpDriverError("请求失败：%s" % url)
 
     def _report_stats(self, url, started, sleep_seconds, status, size, kind=""):
@@ -585,7 +585,7 @@ class HttpDriver:
                     break
                 wait = self.pacer.current_seconds() * (1 + failures) + 0.4 * failures
                 self._log("赞同列表第 %s 页失败（第 %s 次），%.1fs 后重试：%s" % (pages + 1, failures, wait, error), level="warn")
-                time.sleep(wait)  # pacing-ok: 失败重试退避（取自节奏器）
+                self.pacer.acquire(failures + 1, jitter=0.4 * failures)
                 continue
             failures = 0
             pages += 1
@@ -635,8 +635,7 @@ class HttpDriver:
                 self._log("赞同列表：下一页地址重复，停止翻页（已抓 %s 条）" % len(collected), level="info")
                 break
             url = next_url
-            gap = self.pacer.current_seconds()
-            time.sleep(gap)  # pacing-ok: 赞同活动流翻页间隔（取自节奏器）
+            gap = self.pacer.acquire()
             self._report_stats("page-gap:liked", time.monotonic(), gap, 0, 0, kind="gap")
 
         self._log(
@@ -665,6 +664,7 @@ class HttpDriver:
             repeat_limit=1 if incremental else REPEAT_PAGE_LIMIT,
             # 页间等待也听节奏器的：否则翻页仍按固定 2 秒走，节奏器只管正文请求
             interval_seconds=self.pacer.current_seconds,
+            acquire_seconds=self.pacer.acquire,
             on_log=lambda msg, level="info": self._log(msg, level=level),
             on_progress=lambda done, total, msg: self._progress(label, done, total, msg),
         )
@@ -836,8 +836,7 @@ class HttpDriver:
             page_no += 1
             # 页间等待由同一个节拍器给：与请求后间隔共享一个节奏，
             # 否则两处各自 sleep 会叠加成「隐形加倍等待」
-            gap = self.pacer.current_seconds()
-            time.sleep(gap)  # pacing-ok: 翻页间隔（已由 PaginationPolicy 走节奏器）
+            gap = self.pacer.acquire()
             self._report_stats("page-gap:%s" % kind, time.monotonic(), gap, 0, 0, kind="gap")
         return collected
 

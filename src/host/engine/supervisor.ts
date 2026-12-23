@@ -39,6 +39,8 @@ export interface SupervisorOptions {
   logger: ScopedLogger;
   /** 同一引擎包同时跑多个实例时用来区分端口文件与日志文件。 */
   instanceId?: string;
+  /** 额外注入的环境变量（如全局节奏协调器地址与令牌）。 */
+  extraEnv?: Record<string, string>;
 }
 
 interface PortHandshake {
@@ -151,6 +153,7 @@ export class EngineSupervisor {
         .replaceAll('{packDir}', pack.dir)
         .replaceAll('{dataDir}', this.options.dataDir);
     }
+    for (const [key, value] of Object.entries(this.options.extraEnv ?? {})) env[key] = value;
 
     this.logFile = path.join(runtimeDir, `engine-${pack.id}${suffix}.log`);
     let outFd: number | undefined;

@@ -10,6 +10,8 @@
 import http from 'node:http';
 
 export interface FakeZhihuOptions {
+  /** 作者 url_token（默认 fake-author；多任务并发验收时可换成第二个作者）。 */
+  authorToken?: string;
   /** 总条目数。 */
   total?: number;
   /** JSON 接口的深 offset 上限（超过就返回空，模拟知乎）。 */
@@ -69,6 +71,7 @@ export async function startFakeZhihu(options: FakeZhihuOptions = {}): Promise<Fa
   const repeatedJson = new Set(options.repeatedPages ?? []);
   const bodyRepeat = options.bodyRepeat ?? 3;
   const likedItems = options.liked ?? [];
+  const authorToken = options.authorToken ?? 'fake-author';
 
   const items = Array.from({ length: total }, (_, index) => {
     const id = 900000 + index;
@@ -90,7 +93,7 @@ export async function startFakeZhihu(options: FakeZhihuOptions = {}): Promise<Fa
    * 于是 offset=80 可能给的还是前面那 20 条，offset=100 才把中间缺的补上。
    * 这里用同一个模型：只有「不重复」的页才推进游标，重复页把上一段原样再发一次。
    */
-  let servedOffset = 0;
+  const servedOffsets = new Map<string, number>();
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -119,13 +122,14 @@ export async function startFakeZhihu(options: FakeZhihuOptions = {}): Promise<Fa
 
     // ---------- 用户资料
     if (path.startsWith('/api/v4/members/') && !path.includes('/answers') && !path.includes('/articles')) {
+      const profileToken = /^\/api\/v4\/members\/([^/?]+)/.exec(path)?.[1] ?? authorToken;
       if (options.jsonBlocked) {
         sendJson({ error: { code: 40353, message: 'need signin' } }, 403);
         return;
       }
       sendJson({
-        url_token: 'fake-author',
-        name: '压力测试作者',
+        url_token: profileToken,
+        name: profileToken === 'fake-author' ? '压力测试作者' : `压力测试作者 ${profileToken}`,
         headline: '1200 篇回答',
         avatar_url: 'https://pic1.zhimg.com/v2-avatar.jpg',
         // 真实知乎（2026-12-14 实测）：回答数是**单数** answer_count；
@@ -205,7 +209,7 @@ export async function startFakeZhihu(options: FakeZhihuOptions = {}): Promise<Fa
         paging: {
           is_end: isEnd,
           need_force_login: false,
-          next: isEnd ? '' : `${serverUrl()}/api/v3/moments/fake-author/activities?offset=${(pageNo + 1) * perPage}&page_num=${pageNo + 1}`,
+          next: isEnd ? '' : `${serverUrl()}/api/v3/moments/${authorToken}/activities?offset=${(pageNo + 1) * perPage}&page_num=${pageNo + 1}`,
         },
       });
       return;
@@ -221,6 +225,8 @@ export async function startFakeZhihu(options: FakeZhihuOptions = {}): Promise<Fa
       }
       const offset = Number(url.searchParams.get('offset') ?? '0');
       const limit = Number(url.searchParams.get('limit') ?? '20');
+      const pathToken = /^\/api\/v4\/members\/([^/]+)\//.exec(path)?.[1] ?? authorToken;
+      const servedOffset = servedOffsets.get(pathToken) ?? 0;
       if (flakyJson.has(offset / limit + 1)) {
         // 只失败第一次：重试应当恢复，验证「容错不整任务失败」
         flakyJson.delete(offset / limit + 1);
@@ -246,22 +252,22 @@ export async function startFakeZhihu(options: FakeZhihuOptions = {}): Promise<Fa
             voteup_count: item.voteup,
             comment_count: item.comments,
             question: { id: '10000', title: item.title },
-            author: { name: '压力测试作者', url_token: 'fake-author' },
+            author: { name: authorToken === 'fake-author' ? '压力测试作者' : `压力测试作者 ${authorToken}`, url_token: authorToken },
             url: `https://api.zhihu.com/answers/${item.id}`,
             content: `<p>${item.body}</p>`,
           })),
-          paging: { is_end: false, totals: total, next: `${serverUrl()}/api/v4/members/fake-author/answers?offset=${offset + limit}&limit=${limit}&sort_by=created` },
+          paging: { is_end: false, totals: total, next: `${serverUrl()}/api/v4/members/${authorToken}/answers?offset=${offset + limit}&limit=${limit}&sort_by=created` },
         });
         return;
       }
       const slice = items.slice(servedOffset, Math.min(servedOffset + limit, total));
-      servedOffset = Math.min(servedOffset + limit, total);
+      servedOffsets.set(pathToken, Math.min(servedOffset + limit, total));
       const nextOffset = offset + limit;
       // 是否到底看服务端自己的游标（客户端 offset 可能落后于实际发出的位置）
-      const exhausted = servedOffset >= total;
+      const exhausted = (servedOffsets.get(pathToken) ?? 0) >= total;
       const nextUrl =
         !exhausted
-          ? `${serverUrl()}/api/v4/members/fake-author/answers?offset=${nextOffset}&limit=${limit}&sort_by=created`
+          ? `${serverUrl()}/api/v4/members/${authorToken}/answers?offset=${nextOffset}&limit=${limit}&sort_by=created`
           : '';
       sendJson({
         data: slice.map((item, index) => ({
@@ -271,7 +277,7 @@ export async function startFakeZhihu(options: FakeZhihuOptions = {}): Promise<Fa
           voteup_count: item.voteup,
           comment_count: item.comments,
           question: { id: '10000', title: item.title },
-          author: { name: '压力测试作者', url_token: 'fake-author' },
+          author: { name: authorToken === 'fake-author' ? '压力测试作者' : `压力测试作者 ${authorToken}`, url_token: authorToken },
           url: `https://api.zhihu.com/answers/${item.id}`,
           content: `<p>${item.body}</p>`,
           _index: offset + index,
