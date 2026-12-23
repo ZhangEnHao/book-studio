@@ -10,7 +10,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 
 import type {
   AuthorProfile,
@@ -720,7 +720,7 @@ const orderStage: StageDef = {
  * 用的是同一份模块、同一套规格（封面合成不联网，离线没理由不画）；
  * 引擎进程用文件 fd 启动是为了绕开管道限制，这里也一样——脚本把结果写成 JSON 文件再读。
  */
-function renderCoverLocally(store: WorkspaceStore, state: BuildState): { width: number; height: number; style: string } | null {
+async function renderCoverLocally(store: WorkspaceStore, state: BuildState): Promise<{ width: number; height: number; style: string } | null> {
   const meta = state.meta;
   if (!meta) return null;
   const coverPy = path.join(PROJECT_ROOT, 'packs', 'zhihu-spyder', 'cover.py');
@@ -728,7 +728,7 @@ function renderCoverLocally(store: WorkspaceStore, state: BuildState): { width: 
     state.logger.debug('包里没有 cover.py，离线不合成封面');
     return null;
   }
-  const python = probePython(state.settings.pythonPath);
+  const python = await probePython(state.settings.pythonPath);
   if (!python.ok) {
     state.logger.debug(`离线封面合成缺少 Python：${python.detail ?? ''}`);
     return null;
@@ -757,13 +757,17 @@ function renderCoverLocally(store: WorkspaceStore, state: BuildState): { width: 
     fs.rmSync(outFile, { force: true });
     // stdio 走文件描述符而不是管道：受限环境（含本机沙箱）会拒绝管道子进程，且日志量不可控
     const fd = fs.openSync(logFile, 'w');
-    let result: ReturnType<typeof spawnSync>;
+    let result: { status: number | null; error?: Error };
     try {
-      result = spawnSync(python.path as string, [scriptFile], {
-        cwd: path.dirname(coverPy),
-        windowsHide: true,
-        timeout: 60000,
-        stdio: ['ignore', fd, fd],
+      result = await new Promise((resolve) => {
+        const child = spawn(python.path as string, [scriptFile], {
+          cwd: path.dirname(coverPy),
+          windowsHide: true,
+          timeout: 60000,
+          stdio: ['ignore', fd, fd],
+        });
+        child.on('close', (status) => resolve({ status }));
+        child.on('error', (error) => resolve({ status: null, error }));
       });
     } finally {
       fs.closeSync(fd);
@@ -773,7 +777,7 @@ function renderCoverLocally(store: WorkspaceStore, state: BuildState): { width: 
         ? fs.readFileSync(logFile, 'utf8').trim().split('\n').slice(-2).join(' ')
         : '';
       state.logger.warn(
-        `离线封面合成失败（书照出）：${detail || (result.error ? (result.error as Error).message : `退出码 ${result.status}`)}`,
+        `离线封面合成失败（书照出）：${detail || (result.error ? result.error.message : `退出码 ${result.status}`)}`,
       );
       return null;
     }
@@ -832,7 +836,7 @@ const coverStage: StageDef = {
     }
     // 离线时没有引擎进程可调；本地直接调包里的 cover.py（同一个模块、同一套规格）
     if (!state.engine || state.offline) {
-      const rendered = renderCoverLocally(store, state);
+      const rendered = await renderCoverLocally(store, state);
       if (rendered) {
         state.logger.info(`封面已合成（离线）：${rendered.width}×${rendered.height}（${rendered.style}）`);
         hooks.report('success', { message: `封面 ${rendered.width}×${rendered.height}` });

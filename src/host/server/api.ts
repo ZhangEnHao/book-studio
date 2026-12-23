@@ -44,9 +44,9 @@ export function buildRouter(deps: ApiDeps): Router {
   const { config, logs, events, tasks } = deps;
 
   // ---------------------------------------------------------------- 基础信息
-  router.get('/api/info', () => {
+  router.get('/api/info', async () => {
     const settings = config.get();
-    const packs = listPacks(deps);
+    const packs = await listPacks(deps);
     const info: ServerInfo = {
       version: readAppVersion(),
       dataDir: config.paths.dataDir,
@@ -59,7 +59,7 @@ export function buildRouter(deps: ApiDeps): Router {
     return ok(info);
   });
 
-  router.get('/api/packs', () => ok(listPacks(deps)));
+  router.get('/api/packs', async () => ok(await listPacks(deps)));
 
   router.get('/api/settings', () => ok(config.get()));
 
@@ -299,7 +299,7 @@ export function buildRouter(deps: ApiDeps): Router {
       versions: { node: process.version, app: readAppVersion(), os: `${os.type()} ${os.release()}` },
       settings: config.get(),
       tasks: tasks.list(),
-      packs: listPacks(deps).map((pack) => ({ id: pack.id, version: pack.version, available: pack.available, probe: pack.probe })),
+      packs: (await listPacks(deps)).map((pack) => ({ id: pack.id, version: pack.version, available: pack.available, probe: pack.probe })),
       engine: tasks.engineStatus(),
       logs: logs.query({ limit: 4000 }),
     };
@@ -359,10 +359,10 @@ export function buildRouter(deps: ApiDeps): Router {
   return router;
 }
 
-function listPacks(deps: ApiDeps): PackInfo[] {
+async function listPacks(deps: ApiDeps): Promise<PackInfo[]> {
   const settings = deps.config.get();
   const packs = loadPacks([deps.config.paths.packsDir, deps.config.paths.userPacksDir]);
-  return packs.map((pack) => probePack(pack, settings));
+  return Promise.all(packs.map((pack) => probePack(pack, settings)));
 }
 
 function filterRows(rows: DataItemRow[], query: URLSearchParams): DataItemRow[] {

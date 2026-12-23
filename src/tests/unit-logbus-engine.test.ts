@@ -188,8 +188,8 @@ test('EngineClient：AbortSignal 取消', async () => {
 });
 
 // ---------------------------------------------------------------- 运行环境探测
-test('probePython 能找到解释器（若本机有 Python）', () => {
-  const probe = probePython(DEFAULT_SETTINGS.pythonPath);
+test('probePython 能找到解释器（若本机有 Python）', async () => {
+  const probe = await probePython(DEFAULT_SETTINGS.pythonPath);
   if (!probe.ok) {
     // CI 上没有 Python 也不能让测试变红：只校验失败时给了原因
     assert.ok(probe.detail && probe.detail.length > 0);

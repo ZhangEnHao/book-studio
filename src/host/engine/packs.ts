@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 
 import type { AppSettings, PackInfo, PackManifest } from '../../shared/contracts.js';
 import { ensureDir, exists, readJsonSync } from '../util/fsx.js';
@@ -66,14 +66,14 @@ export interface PythonProbe {
  * 管道 stdio 会被拒绝，探测本身会成为不可用的假象。这里让子进程把结果写进临时文件，
  * stdio 全部 ignore，任何环境都能跑。
  */
-export function probePython(pythonPath: string, timeoutMs = 15000): PythonProbe {
+export async function probePython(pythonPath: string, timeoutMs = 15000): Promise<PythonProbe> {
   const candidates = [pythonPath, 'python', 'python3', 'py'].filter(
     (candidate, index, list) => candidate && list.indexOf(candidate) === index,
   );
   let lastDetail = '';
   for (const candidate of candidates) {
     const tmpDir = ensureDir(path.join(os.tmpdir(), 'zhihu-studio-probe'));
-    const outFile = path.join(tmpDir, `py-${process.pid}-${Date.now()}.json`);
+    const outFile = path.join(tmpDir, `py-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.json`);
     const script = [
       'import json, sys',
       `open(${JSON.stringify(outFile)}, "w", encoding="utf-8").write(json.dumps({`,
@@ -82,10 +82,14 @@ export function probePython(pythonPath: string, timeoutMs = 15000): PythonProbe 
       '}))',
     ].join('\n');
     try {
-      const result = spawnSync(candidate, ['-c', script], {
-        stdio: 'ignore',
-        windowsHide: true,
-        timeout: timeoutMs,
+      const result = await new Promise<{ status: number | null; error?: Error }>((resolve) => {
+        const child = spawn(candidate, ['-c', script], {
+          stdio: 'ignore',
+          windowsHide: true,
+          timeout: timeoutMs,
+        });
+        child.on('close', (status) => resolve({ status }));
+        child.on('error', (error) => resolve({ status: null, error }));
       });
       if (result.error) {
         lastDetail = String(result.error.message);
@@ -145,8 +149,8 @@ export function loadPacks(dirs: string[]): PackSource[] {
   return packs;
 }
 
-export function probePack(pack: PackSource, settings: AppSettings): PackInfo {
-  const python = probePython(settings.pythonPath);
+export async function probePack(pack: PackSource, settings: AppSettings): Promise<PackInfo> {
+  const python = await probePython(settings.pythonPath);
   const chrome = findChrome(settings);
   const missing: string[] = [];
   if (!python.ok) missing.push('Python 3.9+');

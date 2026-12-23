@@ -5,7 +5,7 @@
  * 只有 EPUB 换成更小、但屏幕上看着一样的图片。Python 不可用或单图失败时逐个回退原图，
  * 书照常出，不会把「优化」变成出书前置条件。
  */
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -68,15 +68,46 @@ export function dedupeEpubImages(images: EpubImage[]): { images: EpubImage[]; fi
   return { images: [...byHash.values()], fileMap, dedupedBytes };
 }
 
+export interface ImageOptRunResult {
+  status: number | null;
+  error?: Error;
+}
+
+/** 外部图片压缩进程的启动边界（默认用异步 spawn；测试可注入真实慢子进程）。 */
+export type ImageOptRunner = (
+  command: string,
+  args: string[],
+  options: { cwd: string; timeout: number; stdio: ['ignore', number, number] },
+) => Promise<ImageOptRunResult>;
+
+const defaultRunner: ImageOptRunner = (command, args, options) =>
+  new Promise((resolve) => {
+    const child = spawn(command, args, {
+      cwd: options.cwd,
+      windowsHide: true,
+      timeout: options.timeout,
+      stdio: options.stdio,
+    });
+    child.on('close', (status) => resolve({ status }));
+    child.on('error', (error) => resolve({ status: null, error }));
+  });
+
 export interface PrepareImagesOptions {
   images: EpubImage[];
   store: WorkspaceStore;
   pythonPath: string;
   logger: ScopedLogger;
+  /** 只在测试里替换外部进程边界；生产用异步 spawn。 */
+  runner?: ImageOptRunner;
 }
 
-/** 去重 + 有 Pillow 时压缩；任何异常都退化成「只去重」或「原样进包」。 */
-export function prepareEpubImages(options: PrepareImagesOptions): EpubImagePlan {
+/**
+ * 去重 + 有 Pillow 时压缩；任何异常都退化成「只去重」或「原样进包」。
+ *
+ * 进程必须异步等待：同步等待（spawnSync）会把宿主 HTTP 服务堵死最长 10 分钟，
+ * 期间用户刷新或重开页面一直转（2026-12-23 实测）。
+ */
+export async function prepareEpubImages(options: PrepareImagesOptions): Promise<EpubImagePlan> {
   const started = Date.now();
   const inputBytes = options.images.reduce((sum, image) => sum + image.bytes.byteLength, 0);
   const { images: unique, fileMap: dedupeMap, dedupedBytes } = dedupeEpubImages(options.images);
@@ -117,11 +148,10 @@ export function prepareEpubImages(options: PrepareImagesOptions): EpubImagePlan 
     };
     fs.writeFileSync(inputFile, JSON.stringify(payload), 'utf8');
     const fd = fs.openSync(logFile, 'w');
-    let run: ReturnType<typeof spawnSync>;
+    let run: ImageOptRunResult;
     try {
-      run = spawnSync(options.pythonPath, [script, inputFile, outputFile], {
+      run = await (options.runner ?? defaultRunner)(options.pythonPath, [script, inputFile, outputFile], {
         cwd: path.dirname(script),
-        windowsHide: true,
         timeout: 600000,
         stdio: ['ignore', fd, fd],
       });
@@ -129,9 +159,10 @@ export function prepareEpubImages(options: PrepareImagesOptions): EpubImagePlan 
       fs.closeSync(fd);
     }
     if (run.status !== 0 || !fs.existsSync(outputFile)) {
-      const detail = fs.existsSync(logFile)
+      let detail = fs.existsSync(logFile)
         ? fs.readFileSync(logFile, 'utf8').trim().split('\n').slice(-2).join(' ')
-        : (run.error?.message ?? `退出码 ${run.status}`);
+        : '';
+      if (!detail) detail = run.error?.message ?? `退出码 ${run.status}`;
       options.logger.warn(`EPUB 图片压缩不可用，按原图打包：${detail}`);
       failed = unique.length;
       return { images: unique, fileMap: dedupeMap, stats: { ...baseStats, failed, elapsedMs: Date.now() - started } };

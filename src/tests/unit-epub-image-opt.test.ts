@@ -29,7 +29,7 @@ test('按字节去重：同一张图只进 EPUB 一次', () => {
 test(
   'Pillow 压缩：PNG 换 JPEG、动图换 WebP、重复字节只留一份',
   { skip: !pillowOk },
-  () => {
+  async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'zhihu-epub-image-opt-'));
     const assets = path.join(root, 'assets');
     const storeDir = path.join(root, 'store');
@@ -82,7 +82,7 @@ test(
     } as unknown as ScopedLogger;
 
     try {
-      const plan = prepareEpubImages({ images: [...originals.values()], store, pythonPath: PYTHON, logger });
+      const plan = await prepareEpubImages({ images: [...originals.values()], store, pythonPath: PYTHON, logger });
       assert.equal(plan.stats.usedOptimizer, true, 'Pillow 可用时应走压缩');
       assert.equal(plan.images.length, 2, '重复图片应只留一份');
       assert.equal(plan.fileMap.get('copy.png'), plan.fileMap.get('a.png'));

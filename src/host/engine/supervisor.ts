@@ -107,7 +107,7 @@ export class EngineSupervisor {
       /* ignore */
     }
 
-    const python = probePython(this.options.settings.pythonPath);
+    const python = await probePython(this.options.settings.pythonPath);
     if (!python.ok) {
       this.state = 'failed';
       this.lastError = python.detail ?? '未找到可用的 Python';

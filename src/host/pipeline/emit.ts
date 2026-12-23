@@ -253,7 +253,7 @@ export async function emitEpub(ctx: EmitContext): Promise<EmitEpubResult> {
   const warnings: string[] = [];
   const epubPaths: string[] = [];
   let bytes = 0;
-  const plan = prepareEpubImages({
+  const plan = await prepareEpubImages({
     images: ctx.images,
     store: run.store,
     pythonPath: run.pythonPath,

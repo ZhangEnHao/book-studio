@@ -174,19 +174,19 @@ export class TaskManager {
   }
 
   // ---------------------------------------------------------------- 引擎
-  ensureSupervisor(): EngineSupervisor {
+  async ensureSupervisor(): Promise<EngineSupervisor> {
     const settings = this.config.get();
     const packs = loadPacks([this.config.paths.packsDir, this.config.paths.userPacksDir]);
     const pack = pickPack(packs, settings);
     if (!pack) throw new EngineError('NO_PACK', '没有找到任何引擎包（packs/ 目录为空）');
     if (this.authSupervisor && this.authSupervisorPackId === pack.manifest.id) return this.authSupervisor;
-    this.authSupervisor = this.createSupervisor(pack, settings);
+    this.authSupervisor = await this.createSupervisor(pack, settings);
     this.authSupervisorPackId = pack.manifest.id;
     return this.authSupervisor;
   }
 
   /** 为一次任务运行创建独立引擎实例（独立端口文件、日志、进程与统计）。 */
-  private createRunSupervisor(runId: string): EngineSupervisor {
+  private async createRunSupervisor(runId: string): Promise<EngineSupervisor> {
     const settings = this.config.get();
     const packs = loadPacks([this.config.paths.packsDir, this.config.paths.userPacksDir]);
     const pack = pickPack(packs, settings);
@@ -194,8 +194,8 @@ export class TaskManager {
     return this.createSupervisor(pack, settings, runId);
   }
 
-  private createSupervisor(pack: PackSource, settings: AppSettings, instanceId?: string): EngineSupervisor {
-    const probed = probePack(pack, settings);
+  private async createSupervisor(pack: PackSource, settings: AppSettings, instanceId?: string): Promise<EngineSupervisor> {
+    const probed = await probePack(pack, settings);
     // 设置里配置的额外环境变量覆盖到包上（自建镜像/签名器等高级用法）
     if (settings.packEnv && Object.keys(settings.packEnv).length) {
       probed.runtime = { ...probed.runtime, env: { ...(probed.runtime.env ?? {}), ...settings.packEnv } };
@@ -233,7 +233,7 @@ export class TaskManager {
     if ([...this.activeRuns.values()].some((run) => run.browser)) {
       throw new Error('有任务正在使用浏览器运行，请先等它结束或取消后再登录');
     }
-    const supervisor = this.ensureSupervisor();
+    const supervisor = await this.ensureSupervisor();
     const logger = new ScopedLogger(this.logBus, { source: 'engine', scope: 'auth' });
     const client = await supervisor.ensureReady();
     const result = await client.call<{ loggedIn?: boolean; name?: string }>(
@@ -250,7 +250,7 @@ export class TaskManager {
   }
 
   async authStatus(): Promise<{ loggedIn: boolean; name: string }> {
-    const supervisor = this.ensureSupervisor();
+    const supervisor = await this.ensureSupervisor();
     const client = await supervisor.ensureReady();
     const result = await client.call<{ loggedIn?: boolean; name?: string }>('auth.status', {}, { idleTimeoutMs: 120000 });
     return { loggedIn: Boolean(result?.loggedIn), name: result?.name ?? '' };
@@ -264,7 +264,7 @@ export class TaskManager {
    * 导出为空时**不覆盖**已有设置，避免一次失败把可用的 Cookie 清掉。
    */
   async importCookieFromBrowser(): Promise<{ ok: boolean; cookie: string; note: string }> {
-    const supervisor = this.ensureSupervisor();
+    const supervisor = await this.ensureSupervisor();
     const logger = new ScopedLogger(this.logBus, { source: 'engine', scope: 'auth' });
     const client = await supervisor.ensureReady();
     const result = await client.call<{ cookie?: string; loggedIn?: boolean; note?: string }>(
@@ -286,14 +286,14 @@ export class TaskManager {
   }
 
   async selftest(): Promise<unknown> {
-    const supervisor = this.ensureSupervisor();
+    const supervisor = await this.ensureSupervisor();
     const client = await supervisor.ensureReady();
     return client.call('selftest', {}, { idleTimeoutMs: 120000 });
   }
 
   /** 识别链接：解析成作者资料（界面「识别链接」按钮）。 */
   async recognize(target: string): Promise<AuthorProfile> {
-    const supervisor = this.ensureSupervisor();
+    const supervisor = await this.ensureSupervisor();
     const client = await supervisor.ensureReady();
     const result = await client.call<{ profile?: AuthorProfile } | AuthorProfile>('profile.resolve', { target });
     const profile = (result as { profile?: AuthorProfile }).profile ?? (result as AuthorProfile);
@@ -305,7 +305,7 @@ export class TaskManager {
   async preview(taskId: string): Promise<{ items: ItemRef[]; kinds: Record<string, number> }> {
     const task = this.get(taskId);
     if (!task) throw new Error('任务不存在');
-    const supervisor = this.ensureSupervisor();
+    const supervisor = await this.ensureSupervisor();
     const client = await supervisor.ensureReady();
     const profileResult = await client.call<{ profile?: AuthorProfile } | AuthorProfile>('profile.resolve', {
       target: task.target,
@@ -458,7 +458,7 @@ export class TaskManager {
     const runStats = createRunStats();
     try {
       if (!task.offline) {
-        const supervisor = this.createRunSupervisor(runId);
+        const supervisor = await this.createRunSupervisor(runId);
         supervisor.stats = runStats;
         this.runSupervisors.set(runId, supervisor);
         state.engine = (await supervisor.ensureReady()) as BuildState['engine'];

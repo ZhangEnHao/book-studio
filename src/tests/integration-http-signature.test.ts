@@ -45,7 +45,7 @@ async function withHttpPack(
   const pack = packs.find((candidate) => candidate.manifest.id === 'zhihu-spyder');
   assert.ok(pack, '应该找得到 zhihu-spyder 引擎包');
 
-  const probed = probePack(pack, { ...DEFAULT_SETTINGS, dataDir: dir, pythonPath: 'python' });
+  const probed = await probePack(pack, { ...DEFAULT_SETTINGS, dataDir: dir, pythonPath: 'python' });
   const patched = {
     ...probed,
     runtime: {
