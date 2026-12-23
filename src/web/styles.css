@@ -10,6 +10,10 @@
  */
 
 :root {
+  /* 原生控件与滚动条跟随主题；不设 color-scheme 时深色页面仍会画白色滚动条 */
+  color-scheme: light;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   --bg: #f5f6f8;
   --panel: #ffffff;
   --panel-2: #fafbfc;
@@ -26,9 +30,13 @@
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.08);
   --radius: 10px;
   --mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+  --scrollbar-track: #eef0f4;
+  --scrollbar-thumb: #c2c8d3;
+  --scrollbar-thumb-hover: #a5aebd;
 }
 
 :root[data-theme='dark'] {
+  color-scheme: dark;
   --bg: #14161c;
   --panel: #1b1e26;
   --panel-2: #21252e;
@@ -41,9 +49,36 @@
   --warn: #e7b060;
   --err: #ff6b6b;
   --shadow: none;
+  --scrollbar-track: #1b1e26;
+  --scrollbar-thumb: #3a4150;
+  --scrollbar-thumb-hover: #4d5669;
 }
 
 * { box-sizing: border-box; }
+
+/*
+ * 滚动条样式：深色模式下用低对比度的暗色滑块融进面板，
+ * 去掉 Windows 默认白色轨道、白色三角箭头和橙色系统强调色。
+ * WebKit 内核（Edge/Chrome/WebView2）用伪元素，Firefox 用上面的 scrollbar-*。
+ */
+*::-webkit-scrollbar { width: 11px; height: 11px; }
+*::-webkit-scrollbar-track { background: var(--scrollbar-track); }
+*::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-thumb:active {
+  background: var(--accent);
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+*::-webkit-scrollbar-corner { background: var(--scrollbar-track); }
 
 html, body {
   height: 100%;
