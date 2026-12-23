@@ -20,8 +20,10 @@ test('页面标题与顶栏品牌用新名称，不带知乎字样', () => {
 
   const mainJs = fs.readFileSync(path.join(ROOT, 'dist', 'web', 'main.js'), 'utf8');
   assert.match(mainJs, /文集工作台/);
-  assert.match(mainJs, /book-studio/);
+  assert.doesNotMatch(mainJs, /book-studio/, '顶栏不再显示 book-studio');
   assert.doesNotMatch(mainJs, /知乎文集工作台/);
+  assert.match(mainJs, /brand-icon/, '顶栏品牌前应带应用图标');
+  assert.match(mainJs, /favicon\.png/, '顶栏图标复用应用图标');
 });
 
 test('命令行帮助显示新工具名，并保留原有选项', () => {

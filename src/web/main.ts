@@ -85,7 +85,12 @@ class App {
     const topbar = el(
       'header',
       { class: 'topbar' },
-      el('div', { class: 'brand' }, '文集工作台', el('small', {}, 'book-studio')),
+      el(
+        'div',
+        { class: 'brand' },
+        el('img', { class: 'brand-icon', src: './favicon.png', alt: '', 'aria-hidden': 'true' }),
+        '文集工作台',
+      ),
       this.runIndicator,
       el('div', { class: 'spacer' }),
       el('div', { class: 'status' }, this.connectionDot, el('span', { id: 'conn-label' }, '连接中…')),

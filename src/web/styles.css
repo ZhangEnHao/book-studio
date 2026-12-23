@@ -109,8 +109,8 @@ body {
   background: var(--panel);
   border-bottom: 1px solid var(--border);
 }
-.topbar .brand { font-weight: 700; letter-spacing: 0.2px; }
-.topbar .brand small { color: var(--text-dim); font-weight: 400; margin-left: 6px; }
+.topbar .brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; letter-spacing: 0.2px; }
+.topbar .brand-icon { width: 22px; height: 22px; flex: 0 0 auto; object-fit: contain; }
 .topbar .spacer { flex: 1; }
 .topbar .status { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); }
 /* 顶栏运行提示：把「正在增量更新哪本书、跑到哪一步」做成可点的胶囊，不再显示裸链接 */
@@ -147,7 +147,6 @@ body {
   50% { opacity: 1; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 8%, transparent); }
 }
 @media (max-width: 720px) {
-  .topbar .brand small { display: none; }
   .topbar-run { max-width: 42vw; }
 }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--err); }
