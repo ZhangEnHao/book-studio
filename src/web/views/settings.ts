@@ -1,4 +1,4 @@
-/** 设置页：只放用户真正要用的东西——登录、常用设置、抓取引擎与关于信息。 */
+/** 设置页：每个引擎各自登录与自检，常用设置与关于信息放在后面。 */
 import type { AppSettings, PackInfo } from '../../shared/contracts.js';
 import { resolvePackId } from '../../shared/packs.js';
 import { api } from '../api.js';
@@ -42,15 +42,14 @@ function loginLabelOf(pack: PackInfo | undefined): string {
 export function mountSettingsView(ctx: ViewContext): ViewInstance {
   const root = el('section', { class: 'view view-scroll' });
   const basicsCard = el('div', { class: 'card' });
-  const engineCard = el('div', { class: 'card' });
   const packsCard = el('div', { class: 'card' });
   const aboutCard = el('div', { class: 'card' });
-    // 顺序即引导：用户唯一的必做动作（登录）放在最前，其余设置都在它之后
-    root.append(engineCard, basicsCard, packsCard, aboutCard);
+  // 顺序即引导：先认领并登录引擎，再调整常用设置
+  root.append(packsCard, basicsCard, aboutCard);
 
   let form: AppSettings | null = null;
-  let authInfo: { loggedIn: boolean; name: string } | null = null;
-  let selftest: { ok: boolean; checks: Array<{ name: string; ok: boolean; detail: string }> } | null = null;
+  const authByPack = new Map<string, { loggedIn: boolean; name: string }>();
+  const selftestByPack = new Map<string, { ok: boolean; checks: Array<{ name: string; ok: boolean; detail: string }> }>();
   let packs: PackInfo[] = [];
   let rendered = false;
 
@@ -221,82 +220,6 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
     );
   }
 
-  function renderEngine(state: AppState): void {
-    const status = authInfo
-      ? el('span', { class: `chip ${authInfo.loggedIn ? 'ok' : 'warn'}` }, authInfo.loggedIn ? `已登录：${authInfo.name}` : '未登录')
-      : el('span', { class: 'chip' }, '未检查');
-    const activePack = activePackOf(packs, state.info?.settings.activePackId ?? '');
-    const loginLabel = loginLabelOf(activePack);
-    const activePackId = activePack?.id;
-
-    const checks = selftest
-      ? el(
-          'div',
-          { style: 'margin-top:10px' },
-          ...selftest.checks.map((check) =>
-            el(
-              'div',
-              { class: 'row', style: 'border-bottom:1px solid var(--border);padding:4px 0' },
-              el('span', { class: `chip ${check.ok ? 'ok' : 'error'}` }, check.ok ? '✓' : '✗'),
-              el('strong', { style: 'min-width:120px' }, check.name),
-              el('span', { class: 'small muted ellipsis' }, check.detail),
-            ),
-          ),
-        )
-      : null;
-
-    engineCard.replaceChildren(
-      el(
-        'div',
-        { class: 'card-head' },
-        el('h2', {}, '登录'),
-        status,
-        el('div', { class: 'spacer' }),
-        buildButton(loginLabel, 'primary', async () => {
-          ctx.toast('已打开登录窗口，完成登录即可，登录后会自动记住', 'info');
-          try {
-            authInfo = await api.login(300000, activePackId);
-            ctx.toast(
-              authInfo.loggedIn ? `登录成功：${authInfo.name}` : '还没完成登录，可以再点一次',
-              authInfo.loggedIn ? 'info' : 'warn',
-            );
-            render(state);
-          } catch (error) {
-            ctx.toast(`登录失败：${(error as Error).message}`, 'error');
-          }
-        }),
-      ),
-      el(
-        'div',
-        { class: 'small muted' },
-        '登录一次就够了，之后会一直记得。换电脑或清理过浏览器数据时，回来再点一次「登录」。',
-      ),
-      el(
-        'div',
-        { class: 'row', style: 'margin-top:10px' },
-        buildButton('检查登录状态', '', async () => {
-          try {
-             authInfo = await api.authStatus(activePackId);
-            ctx.toast(authInfo.loggedIn ? `已登录：${authInfo.name}` : '还没登录', authInfo.loggedIn ? 'info' : 'warn');
-            render(state);
-          } catch (error) {
-            ctx.toast(`检查失败：${(error as Error).message}`, 'error');
-          }
-        }),
-        buildButton('运行自检', '', async () => {
-          try {
-             selftest = await api.selftest(activePackId);
-            ctx.toast(selftest.ok ? '自检通过' : '自检有未通过项', selftest.ok ? 'info' : 'warn');
-            render(state);
-          } catch (error) {
-            ctx.toast(`自检失败：${(error as Error).message}`, 'error');
-          }
-        }),
-      ),
-      checks ?? el('div', {}),
-    );
-  }
-
   function renderPacks(state: AppState): void {
     const visiblePacks = visiblePacksOf(packs);
     const activeId = state.info?.settings.activePackId ?? '';
@@ -305,7 +228,7 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
     const cards = visiblePacks.map((pack) =>
       el(
         'div',
-        { style: 'border:1px solid var(--border);border-radius:9px;padding:10px 12px;margin-bottom:10px' },
+        { 'data-pack-card': pack.id, style: 'border:1px solid var(--border);border-radius:9px;padding:10px 12px;margin-bottom:10px' },
         el(
           'div',
           { class: 'row', style: 'justify-content:space-between' },
@@ -318,12 +241,102 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
             el('span', { class: 'small muted' }, `v${pack.version}`),
           ),
           el(
-            'span',
-            { class: `chip ${pack.available ? 'ok' : 'warn'}` },
-            pack.available ? '就绪' : `缺少：${pack.probe.missing.join('、')}`,
+            'div',
+            { class: 'row' },
+            (() => {
+              const auth = authByPack.get(pack.id);
+              if (!pack.capabilities.features.includes('auth_status')) {
+                return el('span', { class: 'chip' }, '匿名可读');
+              }
+              if (!auth) return el('span', { class: 'chip' }, '未检查');
+              return el(
+                'span',
+                { class: `chip ${auth.loggedIn ? 'ok' : 'warn'}` },
+                auth.loggedIn ? `已登录：${auth.name}` : '未登录',
+              );
+            })(),
+            el(
+              'span',
+              { class: `chip ${pack.available ? 'ok' : 'warn'}` },
+              pack.available ? '就绪' : `缺少：${pack.probe.missing.join('、')}`,
+            ),
           ),
         ),
         el('div', { class: 'small muted' }, pack.description ?? ''),
+        // 每个引擎独立登录与自检，不共用顶部登录卡
+        ...(pack.capabilities.features.includes('browser_login')
+          || pack.capabilities.features.includes('auth_status')
+          || pack.capabilities.features.includes('selftest')
+          ? [
+              el(
+                'div',
+                { class: 'row', style: 'margin-top:8px' },
+                ...(pack.capabilities.features.includes('browser_login')
+                  ? [
+                      buildButton(loginLabelOf(pack), activePack?.id === pack.id ? 'primary' : 'ghost', async () => {
+                        ctx.toast(`已打开${pack.shortName ?? pack.name}登录窗口，完成登录即可`, 'info');
+                        try {
+                          const auth = await api.login(300000, pack.id);
+                          authByPack.set(pack.id, auth);
+                          ctx.toast(auth.loggedIn ? `登录成功：${auth.name}` : '还没完成登录，可以再点一次', auth.loggedIn ? 'info' : 'warn');
+                          render(currentState() ?? state);
+                        } catch (error) {
+                          ctx.toast(`登录失败：${(error as Error).message}`, 'error');
+                        }
+                      }),
+                    ]
+                  : []),
+                ...(pack.capabilities.features.includes('auth_status')
+                  ? [
+                      buildButton('检查登录状态', '', async () => {
+                        try {
+                          const auth = await api.authStatus(pack.id);
+                          authByPack.set(pack.id, auth);
+                          ctx.toast(auth.loggedIn ? `已登录：${auth.name}` : '还没登录', auth.loggedIn ? 'info' : 'warn');
+                          render(currentState() ?? state);
+                        } catch (error) {
+                          ctx.toast(`检查失败：${(error as Error).message}`, 'error');
+                        }
+                      }),
+                    ]
+                  : []),
+                ...(pack.capabilities.features.includes('selftest')
+                  ? [
+                      buildButton('运行自检', '', async () => {
+                        try {
+                          const result = await api.selftest(pack.id);
+                          selftestByPack.set(pack.id, result);
+                          ctx.toast(result.ok ? '自检通过' : '自检有未通过项', result.ok ? 'info' : 'warn');
+                          render(currentState() ?? state);
+                        } catch (error) {
+                          ctx.toast(`自检失败：${(error as Error).message}`, 'error');
+                        }
+                      }),
+                    ]
+                  : []),
+              ),
+            ]
+          : []),
+        ...(!pack.capabilities.features.includes('http_driver')
+          ? [el('div', { class: 'small muted' }, '匿名可读，登录可选；登录后可访问需要登录的内容。')]
+          : []),
+        ...(selftestByPack.has(pack.id)
+          ? [
+              el(
+                'div',
+                { style: 'margin-top:10px' },
+                ...selftestByPack.get(pack.id)!.checks.map((check) =>
+                  el(
+                    'div',
+                    { class: 'row', style: 'border-bottom:1px solid var(--border);padding:4px 0' },
+                    el('span', { class: `chip ${check.ok ? 'ok' : 'error'}` }, check.ok ? '✓' : '✗'),
+                    el('strong', { style: 'min-width:120px' }, check.name),
+                    el('span', { class: 'small muted ellipsis' }, check.detail),
+                  ),
+                ),
+              ),
+            ]
+          : []),
       ),
     );
 
@@ -343,14 +356,8 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
       try {
         await api.saveSettings({ activePackId: packSelect.value });
         const chosen = visiblePacks.find((pack) => pack.id === packSelect.value);
-        ctx.toast(chosen ? `已改用「${chosen.name}」` : '已改回自动选择', 'info');
+        ctx.toast(chosen ? `新建任务默认用「${chosen.name}」` : '已改回自动选择', 'info');
         await ctx.refresh();
-        // 登录态属于当前引擎：换引擎后要重新问一次，登录按钮文案也跟着换
-        try {
-          authInfo = await api.authStatus(chosen?.id);
-        } catch {
-          authInfo = null;
-        }
         render(currentState() ?? state);
       } catch (error) {
         ctx.toast((error as Error).message, 'error');
@@ -375,7 +382,7 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
             el(
               'div',
               { class: 'row', style: 'margin-top:8px' },
-              el('span', { class: 'small muted' }, '使用哪个引擎'),
+              el('span', { class: 'small muted' }, '新建任务默认引擎'),
               packSelect,
             ),
           ]
@@ -419,7 +426,6 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
     if (!current) return;
     packs = current.info?.packs ?? packs;
     renderBasics(current);
-    renderEngine(current);
     renderPacks(current);
     renderAbout(current);
     rendered = true;
@@ -432,11 +438,17 @@ export function mountSettingsView(ctx: ViewContext): ViewInstance {
 
   void (async () => {
     packs = currentState()?.info?.packs ?? packs;
-    try {
-      authInfo = await api.authStatus(activePackOf(packs, currentState()?.info?.settings.activePackId ?? '')?.id);
-    } catch {
-      authInfo = null;
-    }
+    await Promise.all(
+      visiblePacksOf(packs)
+        .filter((pack) => pack.capabilities.features.includes('auth_status'))
+        .map(async (pack) => {
+          try {
+            authByPack.set(pack.id, await api.authStatus(pack.id));
+          } catch {
+            authByPack.delete(pack.id);
+          }
+        }),
+    );
     render();
   })();
 

@@ -85,6 +85,10 @@ async function withHarness(run: (ctx: { root: StubElement; posted: Array<{ key: 
     else if (url.includes('/api/logs')) data = { ok: true, data: { entries: [], lastSeq: 0, stats: {}, stages: [] } };
     else if (url.includes('/api/engine/auth-status')) data = { ok: true, data: { loggedIn: true, name: '雪球用户' } };
     else if (url.includes('/api/engine/selftest')) data = { ok: true, data: { ok: true, checks: [] } };
+    else if (url.includes('/api/engine/login')) {
+      requestedUrls.push(`BODY ${JSON.stringify(body)}`);
+      data = { ok: true, data: { loggedIn: true, name: '雪球用户' } };
+    }
     else if (url.includes('/recognize')) data = { ok: true, data: profile };
     else if (url.includes('/api/tasks') && method === 'POST') {
       posted.push({ key: 'POST /api/tasks', body });
@@ -223,5 +227,38 @@ test('新建任务：粘贴链接自动切换到对应引擎', async () => {
     (targetInput as unknown as { value: string }).value = '治雨';
     targetInput.fire('input');
     assert.equal(valueOf(packSelect), 'xueqiu-spyder', '昵称不猜测引擎，保持当前选择');
+  });
+});
+
+test('设置页：每个引擎卡片自带登录、状态与自检，不再有顶部独立登录块', async () => {
+  await withHarness(async ({ requestedUrls }) => {
+    const view = settingsView.mountSettingsView({
+      toast: () => undefined,
+      navigate: () => undefined,
+      refresh: async () => undefined,
+    } as never);
+    const root = asElement(view.root);
+    view.update(state as never);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    const cards = root.querySelectorAll('[data-pack-card]');
+    assert.equal(cards.length, 2, '每个可见引擎各一张卡片');
+    for (const card of cards) {
+      const id = card.getAttribute('data-pack-card');
+      assert.ok(card.querySelectorAll('button').some((b) => b.textContent.includes('登录')), `${id} 卡片应有登录按钮`);
+      assert.ok(card.querySelectorAll('button').some((b) => b.textContent.includes('检查登录状态')), `${id} 卡片应有状态检查`);
+      assert.ok(card.querySelectorAll('button').some((b) => b.textContent.includes('运行自检')), `${id} 卡片应有运行自检`);
+    }
+    // 顶部不再有独立的登录卡
+    assert.equal(root.querySelectorAll('[data-login-card]').length, 0);
+    // 两个引擎的登录态各自查询
+    assert.ok(requestedUrls.some((url) => url.includes('/api/engine/auth-status?packId=zhihu-spyder')));
+    assert.ok(requestedUrls.some((url) => url.includes('/api/engine/auth-status?packId=xueqiu-spyder')));
+
+    const xueqiuCard = cards.find((card) => card.getAttribute('data-pack-card') === 'xueqiu-spyder')!;
+    const loginButton = xueqiuCard.querySelectorAll('button').find((b) => b.textContent.includes('登录'));
+    loginButton!.fire('click');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.ok(requestedUrls.some((url) => url.includes('BODY') && url.includes('"packId":"xueqiu-spyder"')), '登录应带当前引擎 packId');
   });
 });

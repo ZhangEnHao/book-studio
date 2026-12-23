@@ -1324,15 +1324,19 @@ test('设置页：只留用户要用的设置，排错按钮直接可见', async
   await sleep(20);
   const root = asElement(view.root);
 
-  // 1) 用户唯一的必做动作是登录，它必须排在所有设置之前
+  // 1) 引擎与各自的登录入口排在最前，普通设置都在它之后
   const cardTitles = root
     .querySelectorAll('.card')
     .map((card) => asElement(card).querySelectorAll('h2').map((h2) => asElement(h2).textContent)[0] ?? '')
     .filter(Boolean);
   assert.ok(cardTitles.length >= 2, '设置页应有多张卡片');
   assert.ok(
-    cardTitles[0].includes('登录'),
-    `第一张卡应是登录（用户唯一的必做动作），实际顺序：${cardTitles.join(' → ')}`,
+    cardTitles[0].includes('抓取引擎'),
+    `第一张卡应是抓取引擎（登录与自检随引擎卡片提供），实际顺序：${cardTitles.join(' → ')}`,
+  );
+  assert.ok(
+    root.querySelectorAll('button').some((button) => button.textContent.includes('登录')),
+    '引擎卡片里应提供登录入口',
   );
 
   // 2) 技术词和「一般不用改」的项都不该再露出来：用户不是程序员，看到只会犹豫

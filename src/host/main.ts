@@ -73,6 +73,7 @@ async function main(): Promise<void> {
     source: 'host',
     extra: { dataDir: paths.dataDir, node: process.version, platform: `${process.platform} ${process.arch}` },
   });
+  if (config.migrationNotice) logs.append('info', config.migrationNotice, { source: 'host' });
   logs.append('info', `数据目录：${paths.dataDir}`, { source: 'host' });
   logs.append('info', `输出目录：${paths.outputDir}`, { source: 'host' });
   logs.append('info', `前端目录：${paths.webDir}`, { source: 'host' });
