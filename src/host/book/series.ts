@@ -3,7 +3,7 @@
  *
  * 证据按可靠性排序：
  * 1. 标题自身带系列名与回/章序号（《甲》第一回、甲之三、甲（2）…）；
- * 2. 知乎文章自带的专栏归属：同一专栏（≥ minDocs 篇）作为一组，标题没写专栏名也能归队；
+ * 2. 知乎文章自带的专栏归属：专栏名就是分类名，同一专栏的所有文章都归到该专栏名下（不限篇数）；
  * 3. 只写「第二章：…」的篇章：只有当一组已有明确起点的篇章恰好缺这个序号时才补入，
  *    且这种补全必须在候选之间唯一，避免把别处的散篇硬凑进来。
  *
@@ -107,7 +107,7 @@ export function seriesMarker(title: string): [string | null, number | null] {
   return [null, null];
 }
 
-/** 与 detectSeries 相同的准入阈值：一个连载/专栏至少出现这么多篇才成组。 */
+/** 标题系列成组的准入阈值：一个连载至少出现这么多篇才凭标题成组；专栏归属不受此限制。 */
 export const SERIES_MIN_DOCS = 3;
 
 export type SeriesSeatSource = 'title' | 'column' | 'inferred';
@@ -179,14 +179,14 @@ export function planSeries(items: ItemRecord[], minDocs = SERIES_MIN_DOCS): Seri
     }
   }
 
-  // 2) 知乎专栏归属：文章自带 column 元数据，篇数够即成组。
+  // 2) 知乎专栏归属：文章自带 column 元数据，同一专栏一律按专栏名成类，不限篇数。
   //    已被标题证据分进另一个系列的条目，不被更大的专栏名吞并。
   for (const [name, ids] of columnGroups) {
     const eligible = ids.filter((id) => {
       const hit = assigned.get(id);
       return !hit || hit.name === name;
     });
-    if (eligible.length < minDocs) continue;
+    if (!eligible.length) continue;
     for (const id of eligible) {
       if (!assigned.has(id)) {
         assigned.set(id, { name, number: marks.get(id)?.number ?? null, source: 'column' });

@@ -196,13 +196,35 @@ test('专栏非叙述内容：按发表时间升序作为稳定阅读顺序', ()
   assert.deepEqual(series?.items, ['early', 'mid', 'late']);
 });
 
-test('专栏准入：不足三篇不成组；标题已属另一个系列优先；回答不继承文章专栏', () => {
-  assert.deepEqual([...planSeries([item({ id: '1', title: '选题说明', column: column('c1', '选题集') })]).names], []);
+test('知乎专栏归属：无论同一专栏有几篇，都按专栏名单独成类，不被关键词分类拆散', () => {
+  const colA = column('c_a', '萌新AI');
+  const colB = column('c_b', '服装穿搭');
+  const items = [
+    item({ id: 'a1', title: '记录样本-南院大王', column: colA, createdAt: 100 }),
+    item({ id: 'b1', title: '01-买衣服有哪些技巧', column: colB, createdAt: 200 }),
+    item({ id: 'b2', title: '02-服装配色', column: colB, createdAt: 300 }),
+    item({ id: 'loose', title: '人工智能与穿搭', bodyMd: '随便写写' }),
+  ];
+  const result = buildTopics(items, undefined, loadClassifyRules());
+  const byName = new Map(result.topics.map((topic) => [topic.name, topic]));
+  assert.equal(byName.get('萌新AI')?.kind, 'series', '单篇专栏也以专栏名为类');
+  assert.deepEqual(byName.get('萌新AI')?.items, ['a1']);
+  assert.equal(byName.get('服装穿搭')?.kind, 'series', '两篇专栏也以专栏名为类');
+  assert.deepEqual(byName.get('服装穿搭')?.items, ['b1', 'b2']);
+  assert.equal(result.assignments.get('a1')?.topic, '萌新AI');
+  assert.equal(result.assignments.get('b1')?.topic, '服装穿搭');
+  assert.equal(result.assignments.get('b2')?.topic, '服装穿搭');
+  assert.ok(!byName.get('萌新AI')?.items.includes('loose'), '非专栏内容不被专栏吸收');
+});
+
+test('专栏准入：单篇/两篇也按专栏名成类；标题已属另一个系列优先；回答不继承文章专栏', () => {
+  assert.deepEqual([...planSeries([item({ id: '1', title: '选题说明', column: column('c1', '选题集') })]).names], ['选题集']);
   const pair = [
     item({ id: '1', title: '第一篇随想', column: column('c2', '两篇集') }),
     item({ id: '2', title: '第二篇随想', column: column('c2', '两篇集') }),
   ];
-  assert.equal(planSeries(pair).byId.size, 0, '两篇的短专栏不冒充连载');
+  assert.deepEqual([...planSeries(pair).names], ['两篇集']);
+  assert.equal(planSeries(pair).byId.size, 2);
 
   const umbrella = column('c_big', '总专栏');
   const explicit = [
