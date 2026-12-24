@@ -2,7 +2,7 @@
  * 系列识别与叙述顺序（通用规则，不认识任何具体作者或作品）。
  *
  * 证据按可靠性排序：
- * 1. 标题自身带系列名与回/章序号（《甲》第一回、甲之三、甲（2）…）；
+ * 1. 标题自身带系列名与回/章序号（《甲》第一回、甲之三、甲（2）…），或编号前缀连载（甲1：…）；
  * 2. 知乎文章自带的专栏归属：专栏名就是分类名，同一专栏的所有文章都归到该专栏名下（不限篇数）；
  * 3. 只写「第二章：…」的篇章：只有当一组已有明确起点的篇章恰好缺这个序号时才补入，
  *    且这种补全必须在候选之间唯一，避免把别处的散篇硬凑进来。
@@ -54,6 +54,48 @@ export function normalizeSeriesName(name: string | null | undefined): string {
   return (name ?? '').trim().replace(/^[《「『【\s]+|[》」』】\s]+$/g, '').trim();
 }
 
+/**
+ * 编号前缀连载：「主干 + 序号」贴在标题前部，序号后面跟冒号/空格/标点。
+ *
+ * 雪球专栏常见这种写法（如「投资交易之道1：投资本质四句话」「中远海控22 基本面…」），
+ * 序号可能出现在第二个冒号前（「我与考拉有个约会 澳洲：第三次的遇见5：阅尽千帆」），
+ * 因此沿分隔符逐个尝试前缀，而不是只取第一个冒号前的内容。
+ */
+const NUMBERED_SEPARATOR = /[：:，,。.\s\-—（(【\[|]/;
+const TRAILING_NUMBER = /^(.{2,30}?)\s*(\d{1,3}|[一二三四五六七八九十百零两]{1,6})$/;
+const QUESTION_START = /^(?:如何|为什么|怎么|怎样|什么|谁|是否|哪些|哪个|多少|聊聊|谈谈|关于|推荐|请问)/;
+
+/** 编号连载的分组键：忽略「的」、空格与标点，归并「资本运营恪守的原则」/「资本运营恪守原则」。 */
+export function seriesGroupKey(name: string | null | undefined): string {
+  return normalizeSeriesName(name)
+    .replace(/[\s：:，,。.、\-—·（）()【】\[\]「」『』]/g, '')
+    .replace(/的/g, '')
+    .toLowerCase();
+}
+
+/** 编号前缀连载的标题证据；不是连载标记返回 `[null, null]`。 */
+export function numberedSeriesMarker(title: string): [string | null, number | null] {
+  const text = (title ?? '').trim();
+  if (!text) return [null, null];
+  const boundaries = [text.length];
+  for (let i = 0; i < text.length; i += 1) {
+    if (NUMBERED_SEPARATOR.test(text[i] as string)) boundaries.push(i);
+  }
+  boundaries.sort((a, b) => a - b);
+  for (const boundary of boundaries) {
+    const prefix = cleanPrefix(text.slice(0, boundary));
+    const match = TRAILING_NUMBER.exec(prefix);
+    if (!match) continue;
+    const stem = cleanPrefix(match[1] as string);
+    const bare = seriesGroupKey(stem);
+    if (bare.length < 3 || /^\d/.test(bare) || QUESTION_START.test(bare)) continue;
+    const number = cnToInt(match[2] as string);
+    if (number === null || number <= 0) continue;
+    return [stem, number];
+  }
+  return [null, null];
+}
+
 const INTRO_WORDS = '引子|序章|序幕|楔子|序言|前言|前传|开篇';
 const BRACKETED_INTRO = new RegExp(
   `^[《「『]\\s*([^》」』]{2,40})\\s*[》」』]\\s*(?:${INTRO_WORDS})(?:[：:，,。.、\\s]|$)`,
@@ -80,6 +122,12 @@ function cleanPrefix(text: string): string {
  * 不是连载标记返回 `[null, null]`。
  */
 export function seriesMarker(title: string): [string | null, number | null] {
+  const explicit = explicitSeriesMarker(title);
+  return explicit[0] || explicit[1] !== null ? explicit : numberedSeriesMarker(title);
+}
+
+/** 强标题证据：《X》/之N/第N章/（N）；不含较弱的编号前缀启发式。 */
+export function explicitSeriesMarker(title: string): [string | null, number | null] {
   const text = (title ?? '').trim();
   if (!text) return [null, null];
   const books = [...text.matchAll(SERIES_BOOK)].map((match) => match[1] as string);
@@ -92,6 +140,11 @@ export function seriesMarker(title: string): [string | null, number | null] {
   const tail = /[（(]\s*([一二三四五六七八九十百零○〇\d]{1,4})\s*[)）]\s*$/.exec(text);
   if (tail) {
     const head = cleanPrefix(text.slice(0, tail.index));
+    // 「资本运营恪守的原则1：能力圈原则（1）」里的（1）是篇内分节，不是系列序号；
+    // 整串带冒号或过长时，交给编号前缀规则去认真正的主干序号。
+    if (head.includes('：') || head.includes(':') || head.length > 20) {
+      return [null, null];
+    }
     return [head.length >= 2 ? head : null, cnToInt(tail[1] as string)];
   }
   const zhi = ZHI_MARKER.exec(text);
@@ -149,10 +202,12 @@ export function planSeries(items: ItemRecord[], minDocs = SERIES_MIN_DOCS): Seri
     const [rawName, number] = seriesMarker(title);
     const name = normalizeSeriesName(rawName);
     marks.set(id, { name: name.length >= 2 ? name : null, number });
-    if (name.length >= 2) {
-      const bucket = titleGroups.get(name) ?? [];
+    const [explicitRaw] = explicitSeriesMarker(title);
+    const explicitName = normalizeSeriesName(explicitRaw);
+    if (explicitName.length >= 2) {
+      const bucket = titleGroups.get(explicitName) ?? [];
       bucket.push(id);
-      titleGroups.set(name, bucket);
+      titleGroups.set(explicitName, bucket);
     }
     if (item.kind === 'article') {
       const column = normalizeSeriesName(item.column?.title);
@@ -191,6 +246,43 @@ export function planSeries(items: ItemRecord[], minDocs = SERIES_MIN_DOCS): Seri
       if (!assigned.has(id)) {
         assigned.set(id, { name, number: marks.get(id)?.number ?? null, source: 'column' });
       }
+    }
+  }
+
+  // 2.5) 编号前缀连载（雪球常见「主干+序号：副标题」），证据弱于专栏元数据与书名号标记。
+  //      归一「的」与空格差异；两篇都带递增序号即可成组，否则要求至少 3 篇且 ≥2 篇带序号。
+  const numberedCandidates = new Map<string, Array<{ id: string; name: string; number: number | null }>>();
+  for (const item of items) {
+    const id = String(item.id);
+    if (assigned.has(id)) continue;
+    const [name, number] = numberedSeriesMarker(item.title ?? '');
+    if (!name) continue;
+    const key = seriesGroupKey(name);
+    if (!key) continue;
+    const bucket = numberedCandidates.get(key) ?? [];
+    bucket.push({ id, name, number });
+    numberedCandidates.set(key, bucket);
+  }
+  for (const bucket of numberedCandidates.values()) {
+    const numbered = bucket.filter((entry) => typeof entry.number === 'number');
+    const distinctNumbers = new Set(numbered.map((entry) => entry.number));
+    const enough = (bucket.length >= 3 && numbered.length >= 2)
+      || (bucket.length >= 2 && numbered.length === bucket.length && distinctNumbers.size >= 2);
+    if (!enough) continue;
+    const frequencies = new Map<string, number>();
+    for (const entry of bucket) frequencies.set(entry.name, (frequencies.get(entry.name) ?? 0) + 1);
+    const displayName = [...frequencies.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].length - b[0].length || a[0].localeCompare(b[0]))[0]?.[0] as string;
+    for (const entry of bucket) {
+      assigned.set(entry.id, { name: displayName, number: entry.number, source: 'title' });
+    }
+    // 同系列里偶尔有一篇总述/前言没写序号（如「资本运营恪守的原则」），
+    // 标题归一后与系列主干完全一致时一并归队；模糊前缀匹配不做，免得误吞别的文章。
+    const key = seriesGroupKey(displayName);
+    for (const item of items) {
+      const id = String(item.id);
+      if (assigned.has(id) || seriesGroupKey(item.title) !== key) continue;
+      assigned.set(id, { name: displayName, number: null, source: 'title' });
     }
   }
 

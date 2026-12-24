@@ -220,7 +220,7 @@ test('语料 IDF：多数文章都出现的泛词不再压过标题明确词', (
 });
 
 test('签名包含语料 IDF 算法版本', () => {
-  assert.match(classifySignature(loadClassifyRules()), /"classifier":11/);
+  assert.match(classifySignature(loadClassifyRules()), /"classifier":12/);
 });
 
 test('语料 IDF：单篇文章有明确标题时仍能归类', () => {
