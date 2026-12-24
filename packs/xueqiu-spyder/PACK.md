@@ -5,7 +5,9 @@
 ## 分层
 
 - `vendor/`：skill 的抓取副本（`config.py` / `crawler.py` / `book_crawler.py` / `htmldown.py` / `archive.py` / `cover.py`），
-  仅把分页等待接入全局节奏器、并让 Chrome 路径按需探测；抓取语义与 skill 保持一致。
+  把分页等待接入全局节奏器、并让 Chrome 路径按需探测；另按宿主实测修正用户资料查询：
+  按目标 `id` 请求 `/user/show.json?id=<uid>` 并校验返回 `id`，不匹配时回退到目标动态列表的 `status.user`（同样校验 `id`），
+  头像地址规整为可下载的原图 URL。其余抓取语义与 skill 保持一致（本机 skill 原文件未改）。
 - `adapter.py`：把雪球状态条目归一化成宿主 `ItemRef` / `ItemRecord` / `AuthorProfile`，
   实现 `hello` / `auth.status` / `auth.login` / `profile.resolve` / `source.list` / `item.detail` / `asset.fetch` / `cover.render` / `selftest` / `shutdown`。
 - `engine.py` / `runtime.py`：NDJSON 协议服务进程（端口文件握手）。

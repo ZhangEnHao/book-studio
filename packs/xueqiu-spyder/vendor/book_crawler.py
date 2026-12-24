@@ -69,57 +69,47 @@ async (args) => {
 
 _PROFILE_JS = """
 async (args) => {
-    const out = {screen_name: '', description: '', followers: 0, status_count: 0,
-                 avatar: '', avatar_dom: '', address: ''};
-    // 登录态下 show.json 可用，匿名会返回 10022，忽略即可
+    const out = {id: '', screen_name: '', description: '', followers: 0, status_count: 0,
+                 avatar: '', source: ''};
+    const uid = String(args.uid || '');
+    const accept = (user, source) => {
+        if (!user) return false;
+        const id = String(user.id || user.user_id || '');
+        if (!id || id !== uid) return false;
+        out.id = id;
+        out.screen_name = user.screen_name || '';
+        out.description = user.description || '';
+        out.followers = user.followers_count || 0;
+        out.status_count = user.status_count || 0;
+        out.avatar = user.profile_image_url || user.photo || '';
+        out.source = source;
+        return Boolean(out.screen_name);
+    };
+
+    // 按目标 id 查询。旧写法 user_id= 在登录态下会忽略参数、返回当前登录账号（张冠李戴）。
     try {
-        const resp = await fetch('/user/show.json?user_id=' + encodeURIComponent(args.uid),
+        const resp = await fetch('/user/show.json?id=' + encodeURIComponent(uid),
                                  {credentials: 'include'});
         const ct = resp.headers.get('content-type') || '';
         if (ct.includes('json')) {
             const raw = await resp.json();
-            if (!raw.error_code) {
-                const u = raw.user || raw;
-                out.screen_name = u.screen_name || '';
-                out.description = u.description || '';
-                out.followers = u.followers_count || 0;
-                out.status_count = u.status_count || 0;
-                out.avatar = u.profile_image_url || u.photo || '';
-            }
+            if (!raw.error_code && accept(raw.user || raw, 'show')) return out;
         }
     } catch (e) {}
 
-    // DOM 兜底（匿名也能拿到，雪球个人主页是服务端渲染）
-    const nameEl = document.querySelector('.profiles__hd__info h2, .user-name, h1');
-    if (!out.screen_name && nameEl) out.screen_name = (nameEl.textContent || '').trim();
-
-    const avatarEl = document.querySelector('.profiles__hd__avatar img, .avatar img, img.avatar');
-    if (avatarEl) {
-        out.avatar_dom = avatarEl.getAttribute('src') || avatarEl.getAttribute('data-src') || '';
-    }
-    if (!out.avatar_dom) {
-        const anyImg = Array.from(document.querySelectorAll('img')).find(
-            i => (i.getAttribute('src') || '').indexOf('xavatar') >= 0);
-        if (anyImg) out.avatar_dom = anyImg.getAttribute('src');
-    }
-
-    if (!out.description) {
-        const descEl = document.querySelector(
-            '.profiles__hd__info > p, .user-desc, .profile__desc, .user__desc');
-        if (descEl) out.description = (descEl.textContent || '').trim();
-    }
-    if (!out.followers) {
-        const nums = Array.from(document.querySelectorAll('.friendship-number li a strong'))
-            .map(e => (e.textContent || '').replace(/[^0-9]/g, ''));
-        if (nums.length >= 2) out.followers = parseInt(nums[1], 10) || 0;
-    }
-    const addr = document.querySelector('.profiles__address');
-    if (addr) out.address = (addr.textContent || '').trim();
-
-    if (!out.screen_name) {
-        const t = document.title || '';
-        out.screen_name = t.replace(/\\s*-\\s*雪球.*$/, '').trim();
-    }
+    // 兜底：目标作者的动态列表里，每条 status.user 就是发帖人；同样只认 id 匹配的那一个。
+    try {
+        const resp = await fetch('/v4/statuses/user_timeline.json?user_id=' + encodeURIComponent(uid)
+                                 + '&page=1&count=5', {credentials: 'include'});
+        const ct = resp.headers.get('content-type') || '';
+        if (ct.includes('json')) {
+            const data = await resp.json();
+            const statuses = data.statuses || data.list || [];
+            for (const status of statuses) {
+                if (status && accept(status.user, 'timeline')) return out;
+            }
+        }
+    } catch (e) {}
     return out;
 }
 """
@@ -205,24 +195,32 @@ class BookCrawler(XueqiuCrawler):
 
     # ---------- 用户资料 ----------
     def get_profile(self, user_id):
-        page = self._browser.contexts[0].new_page()
+        """读取目标用户资料；返回的 id 必须等于目标 UID，避免登录态下拿到当前登录账号。"""
+        page = self._page
         try:
-            page.goto(f"https://xueqiu.com/u/{user_id}",
-                      wait_until="domcontentloaded", timeout=20000)
-            try:
-                page.wait_for_selector(".user-name, .user__name", timeout=6000)
-            except Exception:
-                pass
-            info = page.evaluate(_PROFILE_JS, {"uid": str(user_id)})
+            if page is None or page.is_closed():
+                page = self._browser.contexts[0].new_page()
+                page.goto(config.XUEQIU_HOME, wait_until="domcontentloaded", timeout=20000)
+                self._page = page
+            info = page.evaluate(_PROFILE_JS, {"uid": str(user_id)}) or {}
         except Exception as exc:
             logger.warning(f"读取用户资料失败: {exc}")
             info = {}
-        finally:
-            page.close()
+        if str(info.get("id") or "") != str(user_id):
+            if info.get("id") or info.get("screen_name"):
+                logger.warning(f"忽略与目标 UID 不一致的用户资料: 目标 {user_id}，返回 {info.get('id')}")
+            info = {}
 
-        avatar = (info.get("avatar") or info.get("avatar_dom") or "").strip()
+        avatar = (info.get("avatar") or "").strip()
+        if "," in avatar:
+            avatar = avatar.split(",", 1)[0].strip()
         if avatar.startswith("//"):
             avatar = "https:" + avatar
+        elif avatar.startswith("/"):
+            avatar = "https://xavatar.imedao.com" + avatar
+        elif avatar.startswith("community/"):
+            avatar = "https://xavatar.imedao.com/" + avatar
+        avatar = _AVATAR_SUFFIX.sub("", avatar)
         name = (info.get("screen_name") or "").strip() or str(user_id)
         return {
             "user_id": str(user_id),

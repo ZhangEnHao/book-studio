@@ -8,3 +8,4 @@
 - `gh` 没装；规格暂放 `docs/specs/`，装好后按 `docs/agents/issue-tracker.md` 操作。
 - 数据目录改 `book-studio`；首次启动自动迁 `zhihu-studio` 数据，旧目录留备份；新旧环境变量均认。
 - favicon 暂不动；引擎 `pack.json` 的 `icon` 与 `loginLabel` 控制设置页图标与登录文案。
+- 雪球登录态下 `/user/show.json?user_id=` / `?uid=` 会忽略参数、返回当前登录账号；作者资料必须用 `?id=<uid>` 并校验返回 `id`，不匹配时回退目标动态列表的 `status.user`（也校验 `id`）。头像 `profile_image_url` 是逗号分隔相对路径，原图前缀 `https://xavatar.imedao.com/`。

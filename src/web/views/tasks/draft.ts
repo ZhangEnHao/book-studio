@@ -181,8 +181,11 @@ export class TaskDraft {
 
   /** 记下识别结果，并按「昵称 + 内容类型」补默认书名（手改过的不动）。 */
   applyProfile(profile: AuthorProfile): this {
+    const previous = this.profile?.screenName?.trim() ?? '';
+    const current = (this.config.authorName ?? '').trim();
     this.profile = profile;
-    if (!this.config.authorName?.trim()) {
+    // 署名还是空或上一次自动填的昵称时跟着识别结果更新；用户手改过的署名不覆盖。
+    if (!current || current === previous) {
       this.config = { ...this.config, authorName: profile.screenName };
     }
     return this.applyAutoName();
