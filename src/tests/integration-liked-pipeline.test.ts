@@ -56,7 +56,7 @@ test('赞同合集：混合回答文章、原作者署名、独立目录、不�
     const authoredRoot = authoredStore.root;
     const authoredAnswers = await authoredStore.loadList('answer');
     assert.ok(authoredAnswers.length > 0);
-    assert.equal(path.basename(authoredRoot), '示例作者');
+    assert.equal(path.basename(authoredRoot), '示例作者-demo-author');
 
     const liked = await tasks.save({
       target,
@@ -73,7 +73,7 @@ test('赞同合集：混合回答文章、原作者署名、独立目录、不�
 
     const store = await tasks.workspaceFor(liked.id);
     assert.ok(store, '赞同任务应能找到自己的工作区');
-    assert.equal(path.basename(store!.root), '示例作者的赞同');
+    assert.equal(path.basename(store!.root), '示例作者-demo-author的赞同');
     assert.notEqual(store!.root, authoredRoot, '赞同合集不能写进原创文集目录');
     assert.equal((await store!.readSource())?.source, 'liked');
     assert.equal((await tasks.outputDirFor(liked.id)), store!.root);

@@ -3,7 +3,8 @@
  *
  * 锁住两件事：
  * 1. 内容类型用平台无关的叫法（回答 / 文章 / 混合 / 赞同）；
- * 2. 书名默认值是「（昵称）的（回答合集 / 文章合集 / 文集 / 赞同合集）」，不带平台名。
+ * 2. 书名默认值是「（昵称）的（平台）（回答合集 / 文章合集 / 文集 / 赞同合集）」，
+ *    带平台名是为了让 EPUB 与全量 HTML 文件名能区分知乎/雪球；不传平台时沿用旧格式。
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -27,6 +28,12 @@ test('书名默认值：单一类型用合集，多种类型用文集', () => {
   assert.equal(defaultBookTitle('Solana', ['answer', 'article']), 'Solana的文集');
   // 顺序不影响（集合语义）
   assert.equal(defaultBookTitle('Solana', ['article', 'answer']), 'Solana的文集');
+});
+
+test('书名默认值：带平台名时平台插在昵称与合集之间', () => {
+  assert.equal(defaultBookTitle('自在谷', ['article'], 'authored', '雪球'), '自在谷的雪球文章合集');
+  assert.equal(defaultBookTitle('Solana', ['answer'], 'authored', '知乎'), 'Solana的知乎回答合集');
+  assert.equal(defaultBookTitle('Solana', ['answer', 'article'], 'liked', '知乎'), 'Solana的知乎赞同合集');
 });
 
 test('书名默认值：昵称为空时用「用户」兜底', () => {

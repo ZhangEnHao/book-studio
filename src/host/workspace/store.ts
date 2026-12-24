@@ -61,16 +61,21 @@ export const AVATAR_FILE = 'avatar.jpg';
 /** 封面图文件名（`_assets/cover.jpg`）——48:69、1200×1725，EPUB 的封面就是它。 */
 export const COVER_FILE = 'cover.jpg';
 
+/**
+ * 用户目录统一用「昵称-id」，不再加「（雪球）」这类平台后缀：
+ * 不同平台的用户即使昵称相同，id 也不同；平台名放在默认书名与产物文件名里。
+ */
 export function bookRootFor(
   outputDir: string,
   screenName: string,
   source: ContentSource = 'authored',
-  shortName?: string,
+  token?: string,
 ): string {
-  const base = sanitizeComponent(screenName || '未命名', 60);
+  const name = sanitizeComponent(screenName || '未命名', 50);
+  const id = sanitizeComponent((token ?? '').trim(), 40);
+  const base = id ? `${name}-${id}` : name;
   // 同一作者的原创文集与赞同合集是两本书，各有各的清单/正文缓存/元数据。
-  const suffix = shortName ? `（${sanitizeComponent(shortName, 20)}）` : '';
-  return path.join(outputDir, source === 'liked' ? `${base}的赞同${suffix}` : `${base}${suffix}`);
+  return path.join(outputDir, source === 'liked' ? `${base}的赞同` : base);
 }
 
 export class WorkspaceStore {
@@ -446,6 +451,11 @@ export async function findWorkspaceByTarget(
       normalizeTargetKey(source.profile?.screenName ?? ''),
       normalizeTargetKey(name),
     ].filter(Boolean);
+    // 兼容「昵称-id」目录名：用户只填昵称或只填 id 时也能对上。
+    const dashed = name.match(/^(.*)-([^-]+)$/);
+    if (dashed) {
+      keys.push(normalizeTargetKey(dashed[1]!), normalizeTargetKey(dashed[2]!));
+    }
     if (key && keys.includes(key)) matches.push(store);
   }
   if (matches.length) return matches[0] as WorkspaceStore;

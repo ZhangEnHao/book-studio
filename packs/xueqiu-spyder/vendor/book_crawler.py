@@ -22,6 +22,17 @@ logger = logging.getLogger(__name__)
 # 头像地址形如 https://xavatar.imedao.com/...jpg!100.png，剥掉后缀即原图
 _AVATAR_SUFFIX = re.compile(r"!\d+(?:x\d+)?\.[A-Za-z0-9]+$")
 
+# PC 雪球安全策略拦截时的页面与提示；命中后停止连续请求，避免把限制时间拖长
+_BLOCKED_MESSAGE = "雪球暂时限制了本机访问（HTTP 567 安全策略拦截），请稍后再试或检查登录状态；连续抓取会延长限制"
+_BLOCKED_CHECK_JS = """
+const blocked = (resp, text) => {
+    if (resp.status === 567 || text.includes('请求异常已被安全策略拦截') || text.includes('访问提示 - 雪球')) {
+        return {ok: false, blocked: true, error: 'HTTP ' + resp.status + ' 安全策略拦截（访问提示）'};
+    }
+    return null;
+};
+"""
+
 _TIMELINE_JS = """
 async (args) => {
     try {
@@ -30,6 +41,10 @@ async (args) => {
         const resp = await fetch(url, {credentials: 'include'});
         const ct = resp.headers.get('content-type') || '';
         if (!ct.includes('json')) {
+            const text = await resp.text();
+            """ + _BLOCKED_CHECK_JS + """
+            const hit = blocked(resp, text);
+            if (hit) return hit;
             return {ok: false, error: 'HTTP ' + resp.status + ' 非 JSON（可能被风控或未登录）'};
         }
         const data = await resp.json();
@@ -53,6 +68,10 @@ async (args) => {
         const resp = await fetch(url, {credentials: 'include'});
         const ct = resp.headers.get('content-type') || '';
         if (!ct.includes('json')) {
+            const text = await resp.text();
+            """ + _BLOCKED_CHECK_JS + """
+            const hit = blocked(resp, text);
+            if (hit) return hit;
             return {ok: false, error: 'HTTP ' + resp.status + ' 非 JSON（可能被风控或未登录）'};
         }
         const data = await resp.json();
@@ -156,6 +175,10 @@ async (args) => {
                                  {credentials: 'include'});
         const ct = resp.headers.get('content-type') || '';
         if (!ct.includes('json')) {
+            const text = await resp.text();
+            """ + _BLOCKED_CHECK_JS + """
+            const hit = blocked(resp, text);
+            if (hit) return hit;
             return {ok: false, error: 'HTTP ' + resp.status + ' 非 JSON'};
         }
         const data = await resp.json();
@@ -310,6 +333,8 @@ class BookCrawler(XueqiuCrawler):
                     })
                     if result.get("ok"):
                         break
+                    if result.get("blocked"):
+                        raise CrawlerError(_BLOCKED_MESSAGE)
                     message = str(result.get("error") or "")
                     if "频率" in message or "太频繁" in message:
                         wait = 4 * attempt
@@ -370,6 +395,8 @@ class BookCrawler(XueqiuCrawler):
             page = self._usable_page()
             result = page.evaluate(_STATUS_DETAIL_JS, {"id": str(status_id)}) or {}
             if result.get("ok"):
+                return result
+            if result.get("blocked"):
                 return result
             logger.warning(f"详情 JSON 未拿到正文 {status_id}: {result.get('error')}")
         except Exception as exc:

@@ -114,7 +114,7 @@ test('HTTP 模式抓赞同：活动流分页 → 混合回答文章 → 原作�
     const store = await tasks.workspaceFor(task.id);
     assert.ok(store, '应能找到赞同工作区');
     const workspace = store as WorkspaceStore;
-    assert.equal(path.basename(workspace.root), '压力测试作者的赞同');
+    assert.equal(path.basename(workspace.root), '压力测试作者-fake-author的赞同');
     assert.equal((await workspace.readSource())?.source, 'liked');
     assert.equal((await workspace.loadList('liked')).length, 3, '赞同清单按内容 id 去重后 3 条');
     assert.equal((await workspace.loadList('answer')).length, 0, '不写入原创回答缓存');
@@ -139,8 +139,8 @@ test('HTTP 模式抓赞同：活动流分页 → 混合回答文章 → 原作�
     assert.ok(server.requests.some((url) => url.includes('/api/v3/moments/fake-author/activities?offset=2')), '应跟随下一页分页');
 
     const meta = await workspace.readMeta<{ bookTitle: string }>({ bookTitle: '' });
-    assert.equal(meta.bookTitle, '压力测试作者的赞同合集');
-    const epubPath = path.join(workspace.root, '压力测试作者的赞同合集.epub');
+    assert.equal(meta.bookTitle, '压力测试作者的知乎赞同合集');
+    const epubPath = path.join(workspace.root, '压力测试作者的知乎赞同合集.epub');
     assert.ok(fs.existsSync(epubPath));
     assert.deepEqual(checkEpubBuffer(fs.readFileSync(epubPath)).problems, []);
     const markdown = fs

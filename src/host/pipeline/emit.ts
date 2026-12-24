@@ -210,13 +210,13 @@ export async function emitText(run: EmitRun): Promise<EmitTextResult> {
     done += 1;
 
     const single = buildSingleFileHtml(renderCtx, dataUrls);
-    const singleDir = ensureDir(path.join(dir, '单文件版'));
-    const singlePath = path.join(singleDir, `${sanitizeComponent(meta.bookTitle, 60)}.html`);
+    // 全量 HTML 与 EPUB 同级同名，只在文件名后缀上区分，不再单独放 单文件版/ 目录
+    const singlePath = path.join(dir, `${sanitizeComponent(meta.bookTitle, 60)}.html`);
     await writeTextAtomic(singlePath, single);
     bytes += Buffer.byteLength(single, 'utf8');
     htmlPaths.push(singlePath);
     done += 1;
-    run.onProgress?.(Math.round(done), totalWork, '单文件版 HTML 完成');
+    run.onProgress?.(Math.round(done), totalWork, '全量 HTML 完成');
 
     volumes.push({ plan, meta, renderCtx, dir, relPaths, indexMd: indexPath });
     logger.info(
@@ -288,7 +288,8 @@ export async function emitEpub(ctx: EmitContext): Promise<EmitEpubResult> {
   }
 
   const staleRemoved = await pruneStaleMarkdown(run.store.root, ctx.writtenMd);
-  if (staleRemoved) run.logger.info(`清理旧产物 ${staleRemoved} 个`);
+  const legacyHtmlRemoved = await pruneLegacySingleHtml(run.store.root);
+  if (staleRemoved || legacyHtmlRemoved) run.logger.info(`清理旧产物 ${staleRemoved + legacyHtmlRemoved} 个`);
 
   return { epub: epubPaths, bytes, warnings, volumes: ctx.volumes.length };
 }
@@ -386,5 +387,24 @@ async function pruneStaleMarkdown(root: string, written: Set<string>): Promise<n
   }
 
   await walk(root);
+  return removed;
+}
+
+/** 清理旧版「单文件版/」目录里的 HTML：现在全量 HTML 直接与 EPUB 同级。 */
+async function pruneLegacySingleHtml(root: string): Promise<number> {
+  const dir = path.join(root, '单文件版');
+  let removed = 0;
+  try {
+    for (const entry of await fsp.readdir(dir, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.endsWith('.html')) {
+        await fsp.rm(path.join(dir, entry.name), { force: true });
+        removed += 1;
+      }
+    }
+    const rest = await fsp.readdir(dir);
+    if (rest.length === 0) await fsp.rmdir(dir);
+  } catch {
+    /* 目录不存在或清理失败都不影响本次产物 */
+  }
   return removed;
 }

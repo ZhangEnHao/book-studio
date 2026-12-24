@@ -135,10 +135,12 @@ test('完整流水线：抓取 → 分类 → 排序 → 三种产物', { timeou
     );
     assert.equal(sectionHeads.length, topicCount, '每个主题一个章节页');
 
-    // 只保留单文件版 HTML，不再生成多页 html/ 目录
+    // 全量 HTML 与 EPUB 同级同名，不再生成 html/ 或 单文件版/ 目录
     assert.equal(fs.existsSync(path.join(root, 'html')), false, '不应生成多页 html/ 目录');
-    const singleFiles = fs.readdirSync(path.join(root, '单文件版'));
+    assert.equal(fs.existsSync(path.join(root, '单文件版')), false, '不应生成 单文件版/ 目录');
+    const singleFiles = fs.readdirSync(root).filter((name) => name.endsWith('.html'));
     assert.equal(singleFiles.length, 1);
+    assert.equal(singleFiles[0], '集成测试文集.html');
 
     // 目录文件里应该有排行与主题分组
     const indexText = fs.readFileSync(indexMd, 'utf8');

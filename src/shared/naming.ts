@@ -4,8 +4,8 @@
  * 「内容类型」按用户能看懂的说法命名：回答 / 文章 / 混合文集 / 赞同合集。
  * 文案刻意不带平台名，方便以后切换或新增抓取引擎（如雪球）时沿用同一套界面。
  *
- * 书名默认值 = 「（昵称）的（回答合集 / 文章合集 / 文集 / 赞同合集）」，
- * 例如 `Solana的回答合集`、`Solana的文章合集`、`Solana的文集`、`Solana的赞同合集`。
+ * 书名默认值 = 「（昵称）的（平台）（回答合集 / 文章合集 / 文集 / 赞同合集）」，
+ * 例如 `Solana的知乎回答合集`、`自在谷的雪球文章合集`；没有平台信息时沿用旧格式 `Solana的回答合集`。
  */
 import type { ContentSource, TaskConfig } from './contracts.js';
 
@@ -154,14 +154,17 @@ export function normalizeBookName(name: string | null | undefined): string {
 }
 
 /**
- * 书名默认值：`（昵称）的（回答合集 / 文章合集 / 文集 / 赞同合集）`。
- * 多种作者原创类型用「文集」，单一类型用「回答合集 / 文章合集」；赞同用「赞同合集」。
+ * 书名默认值：`（昵称）的（平台）（回答合集 / 文章合集 / 文集 / 赞同合集）`。
+ * 平台名来自引擎包的 shortName（知乎 / 雪球），让 EPUB 与全量 HTML 文件名天然带平台名；
+ * 没有平台信息时保留旧格式，兼容老任务。
  */
 export function defaultBookTitle(
   screenName: string | null | undefined,
   kinds: readonly string[] | undefined | null,
   source: ContentSource = 'authored',
+  platform?: string | null,
 ): string {
   const nickname = (screenName ?? '').trim() || '用户';
-  return `${nickname}的${contentTypeSuffix(kinds, source)}`;
+  const prefix = (platform ?? '').trim();
+  return `${nickname}的${prefix}${contentTypeSuffix(kinds, source)}`;
 }

@@ -90,18 +90,22 @@ def status_url(status):
 
 
 def status_body(status):
-    """从列表/详情 JSON 的 status 里取正文 HTML，并判断是否只是截断摘要。
+    """从列表/详情 JSON 的 status 里取正文 HTML，并判断是否只是摘要、必须补详情。
 
-    雪球列表接口通常给 `description`（HTML 摘要）与 `text`（纯文本）；
-    两者都可能被截断，摘要以 ... / … 结尾且没有更长的 text 时就必须补详情。
+    雪球列表接口里 `description`（HTML 摘要）与 `text`（纯文本）都可能被截断；
+    专栏长文（有 title 或 /<uid>/<id> 的 target）列表只给一段问答/开头摘要，
+    即使不以 ... 结尾也不是正文。空标签、只有图片的内容同样不能算完整正文。
     """
     desc = str(status.get("description") or "")
     text = str(status.get("text") or "")
     html = desc if len(desc) >= len(text) else text
-    truncated = not html.strip()
     plain = re.sub(r"<[^>]+>", "", desc).strip()
-    if not truncated and not text.strip() and plain.endswith(("...", "…")):
-        truncated = True
+    truncated = (
+        not html.strip()
+        or not plain
+        or is_column(status)
+        or (not text.strip() and plain.endswith(("...", "…")))
+    )
     return html, truncated
 
 
@@ -343,23 +347,35 @@ class Adapter:
         detail = {}
 
         # 路由顺序：列表缓存 → 同页详情 JSON 接口 → 单次 DOM 兜底。
-        # 任何一步拿到正文就停，绝不为了一篇正文反复导航详情页。
-        if truncated:
+        # 任何一步拿到可读正文就停，绝不为了一篇正文反复导航详情页。
+        body_md, images = skill_htmldown.html_to_markdown(html)
+        if truncated or not body_md.strip():
             crawler = self._ensure_crawler()
             api = crawler.fetch_status_detail(item_id)
+            if api and api.get("blocked"):
+                self.sink and self.sink.log(
+                    "雪球暂时限制了本机访问（HTTP 567），本次抓取已停止；请稍后再试或检查登录状态",
+                    level="warn", scope="detail",
+                )
+                raise CrawlerError(
+                    "雪球暂时限制了本机访问（HTTP 567 安全策略拦截），本次抓取已停止；"
+                    "请等待几小时后再试，或先用雪球 App 确认账号正常"
+                )
             if api and api.get("ok"):
                 api_html = str(api.get("html") or api.get("text") or "")
-                if api_html.strip():
-                    html = api_html
+                api_md, api_images = skill_htmldown.html_to_markdown(api_html)
+                if api_md.strip():
+                    html, body_md, images = api_html, api_md, api_images
                     title = title or str(api.get("title") or "").strip()
                     route = "api"
-            if not html.strip():
+            if route == "list":
                 detail = crawler.fetch_detail(url) or {}
-                html = str(detail.get("html") or "")
-                title = title or str(detail.get("title") or "").strip()
-                route = "dom"
-
-        body_md, images = skill_htmldown.html_to_markdown(html)
+                dom_html = str(detail.get("html") or "")
+                dom_md, dom_images = skill_htmldown.html_to_markdown(dom_html)
+                if dom_md.strip():
+                    html, body_md, images = dom_html, dom_md, dom_images
+                    title = title or str(detail.get("title") or "").strip()
+                    route = "dom"
         if not body_md.strip():
             self.sink and self.sink.log("正文为空：%s" % url, level="warn", scope="detail")
         saved = []

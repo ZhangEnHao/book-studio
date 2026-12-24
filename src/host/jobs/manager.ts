@@ -834,7 +834,8 @@ export class TaskManager {
 
     const author = (task.authorName ?? '').trim();
     if (author) {
-      const guessed = bookRootFor(this.config.paths.outputDir, author, task.source);
+      const id = (task.target ?? '').split(/[/?#]/).filter(Boolean).pop() ?? '';
+      const guessed = bookRootFor(this.config.paths.outputDir, author, task.source, /^\d+$/.test(id) ? id : '');
       if (exists(guessed)) return guessed;
     }
     return null;

@@ -8,6 +8,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 
 import { PROJECT_ROOT } from '../config.js';
@@ -221,6 +222,7 @@ export async function prepareEpubImages(options: PrepareImagesOptions): Promise<
       stats: { ...baseStats, failed: unique.length, elapsedMs: Date.now() - started },
     };
   } finally {
-    fs.rmSync(workDir, { recursive: true, force: true });
+    // 异步清理：同步递归删目录在 Windows 上可能阻塞事件循环甚至栈溢出
+    await fsp.rm(workDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }

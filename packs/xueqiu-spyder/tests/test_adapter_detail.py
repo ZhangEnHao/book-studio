@@ -12,6 +12,7 @@ if PACK_DIR not in sys.path:
     sys.path.insert(0, PACK_DIR)
 
 import adapter as adapter_module
+from crawler import CrawlerError
 
 
 class FakeSink:
@@ -62,14 +63,12 @@ class AdapterDetailRoutingTest(unittest.TestCase):
         binding = self.make_adapter(crawler)
         binding.status_cache['1001'] = {
             'id': 1001,
-            'title': '完整文章',
             'description': '<p>这是列表里已经给全的正文内容。</p>',
             'text': '',
         }
         result = binding.item_detail({
             'id': '1001',
-            'url': 'https://xueqiu.com/1720252828/1001',
-            'title': '完整文章',
+            'url': 'https://xueqiu.com/statuses/1001',
             'imageMode': 'none',
         })
         self.assertIn('列表里已经给全的正文内容', result['item']['bodyMd'])
@@ -116,21 +115,114 @@ class AdapterDetailRoutingTest(unittest.TestCase):
         self.assertEqual(result['item']['detailRoute'], 'dom')
         self.assertEqual([call[0] for call in crawler.calls], ['fetch_status_detail', 'fetch_detail'])
 
+    def test_column_article_always_fetches_detail_even_when_description_has_no_ellipsis(self):
+        """专栏长文列表只给摘要/问答片段，即使不以 ... 结尾也必须补详情。"""
+        crawler = FakeCrawler(status_detail={
+            'ok': True,
+            'title': '考拉游记',
+            'html': '<p>正文第一段，来自详情接口。</p><p>正文第二段。</p>',
+        })
+        binding = self.make_adapter(crawler)
+        binding.status_cache['307837152'] = {
+            'id': 307837152,
+            'title': '我与考拉有个约会 澳洲：第三次的遇见5',
+            'description': '丁丁：<br/>我们都希望能提高自己的机会成本。',
+            'text': '',
+            'target': '/1720252828/307837152',
+        }
+        result = binding.item_detail({
+            'id': '307837152',
+            'url': 'https://xueqiu.com/1720252828/307837152',
+            'title': '我与考拉有个约会 澳洲：第三次的遇见5',
+            'imageMode': 'none',
+        })
+        self.assertIn('正文第一段，来自详情接口', result['item']['bodyMd'])
+        self.assertEqual(result['item']['detailRoute'], 'api')
+        self.assertEqual([call[0] for call in crawler.calls], ['fetch_status_detail'])
+
+    def test_column_article_falls_back_to_dom_when_status_api_blocked(self):
+        """详情 JSON 被风控拦截时，专栏长文仍应走一次 DOM 兜底。"""
+        crawler = FakeCrawler(status_detail=None, dom_detail={
+            'ok': True,
+            'title': '考拉游记',
+            'html': '<p>DOM 兜底拿到的完整正文</p>',
+        })
+        binding = self.make_adapter(crawler)
+        binding.status_cache['308667915'] = {
+            'id': 308667915,
+            'title': '我与考拉有个约会 澳洲：第三次的遇见6',
+            'description': '读者：<br/>请问墨尔本有哪些值得去的图书馆？',
+            'target': '/1720252828/308667915',
+        }
+        result = binding.item_detail({
+            'id': '308667915',
+            'url': 'https://xueqiu.com/1720252828/308667915',
+            'title': '我与考拉有个约会 澳洲：第三次的遇见6',
+            'imageMode': 'none',
+        })
+        self.assertIn('DOM 兜底拿到的完整正文', result['item']['bodyMd'])
+        self.assertEqual(result['item']['detailRoute'], 'dom')
+        self.assertEqual([call[0] for call in crawler.calls], ['fetch_status_detail', 'fetch_detail'])
+
+    def test_html_without_readable_text_triggers_detail_fetch(self):
+        """列表缓存里只有空标签/图片时，不能当作正文完整而跳过补详情。"""
+        crawler = FakeCrawler(status_detail={
+            'ok': True,
+            'title': '带图长文',
+            'html': '<p>详情接口补全的文字</p>',
+        })
+        binding = self.make_adapter(crawler)
+        binding.status_cache['309287508'] = {
+            'id': 309287508,
+            'description': '<p><br/></p>',
+            'text': '',
+        }
+        result = binding.item_detail({
+            'id': '309287508',
+            'url': 'https://xueqiu.com/1720252828/309287508',
+            'imageMode': 'none',
+        })
+        self.assertIn('详情接口补全的文字', result['item']['bodyMd'])
+        self.assertEqual(result['item']['detailRoute'], 'api')
+
+    def test_blocked_status_api_fails_fast_without_navigation(self):
+        """PC 雪球返回 567 安全拦截时，别再逐篇导航详情页、也别静默写空正文。"""
+        crawler = FakeCrawler(status_detail={
+            'ok': False,
+            'blocked': True,
+            'error': 'HTTP 567 非 JSON（访问提示）',
+        })
+        binding = self.make_adapter(crawler)
+        binding.status_cache['307837152'] = {
+            'id': 307837152,
+            'title': '考拉游记',
+            'description': '读者提问片段',
+            'target': '/1720252828/307837152',
+        }
+        with self.assertRaises(CrawlerError) as ctx:
+            binding.item_detail({
+                'id': '307837152',
+                'url': 'https://xueqiu.com/1720252828/307837152',
+                'imageMode': 'none',
+            })
+        self.assertIn('雪球', str(ctx.exception))
+        self.assertEqual([call[0] for call in crawler.calls], ['fetch_status_detail'],
+                         '已被拦截时不该再尝试 DOM 兜底')
+
     def test_source_list_populates_status_cache(self):
         statuses = [
-            {'id': 2001, 'title': '甲', 'description': '<p>甲正文</p>', 'target': '/1720252828/2001',
+            {'id': 2001, 'description': '<p>甲正文</p>', 'target': '/statuses/2001',
              'created_at': 1700000000000, 'like_count': 1, 'reply_count': 2},
-            {'id': 2002, 'title': '乙', 'description': '<p>乙正文</p>', 'target': '/1720252828/2002',
+            {'id': 2002, 'description': '<p>乙正文</p>', 'target': '/statuses/2002',
              'created_at': 1700000001000, 'like_count': 3, 'reply_count': 4},
         ]
         crawler = FakeCrawler(timelines=[(1, statuses)])
         binding = self.make_adapter(crawler)
-        binding.source_list({'kind': 'article', 'target': '1720252828'})
+        binding.source_list({'kind': 'answer', 'target': '1720252828'})
         self.assertEqual(sorted(binding.status_cache.keys()), ['2001', '2002'])
         result = binding.item_detail({
             'id': '2001',
-            'url': 'https://xueqiu.com/1720252828/2001',
-            'title': '甲',
+            'url': 'https://xueqiu.com/statuses/2001',
             'imageMode': 'none',
         })
         self.assertIn('甲正文', result['item']['bodyMd'])

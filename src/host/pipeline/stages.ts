@@ -210,9 +210,8 @@ const resolveStage: StageDef = {
     }, callOptions(hooks));
     const resolved = (profile as { profile?: AuthorProfile }).profile ?? (profile as AuthorProfile);
     if (!resolved?.token) throw new Error('引擎没能解析出作者（检查链接是否有效、是否已登录）');
-    const shortName = state.pack?.shortName && state.pack.id !== state.legacyPackId ? state.pack.shortName : undefined;
     const store = new WorkspaceStore(
-      bookRootFor(state.outputDir, resolved.screenName || resolved.token, task.source, shortName),
+      bookRootFor(state.outputDir, resolved.screenName || resolved.token, task.source, resolved.token),
     );
     const previous = await store.readSource();
     await store.writeSource({
@@ -718,10 +717,10 @@ const orderStage: StageDef = {
       else if (item.kind === 'article') kindCount.article += 1;
       else kindCount.other += 1;
     }
-    // 书名：任务里填了就用填的；留空则按「（昵称）的（回答合集 / 文章合集 / 文集 / 赞同合集）」兜底
+    // 书名：任务里填了就用填的；留空则按「（昵称）的（平台）（合集）」兜底
     const bookTitle =
       normalizeBookName(state.task.name)
-      || defaultBookTitle(profile?.screenName, state.task.kinds, state.task.source);
+      || defaultBookTitle(profile?.screenName, state.task.kinds, state.task.source, state.pack?.shortName);
 
     const meta: BookMeta = {
       bookTitle,

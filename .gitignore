@@ -8,6 +8,8 @@ output/
 logs/
 runtime/
 browser-profile/
+**/xueqiu-browser-profile/
+**/xueqiu-chrome.lock
 diagnostics/
 **/.chrome-debug-profile/
 **/__pycache__/
