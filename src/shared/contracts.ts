@@ -496,6 +496,8 @@ export interface PackManifest {
   icon?: string;
   /** 登录按钮文案（如「登录知乎」）；不填时界面显示「登录当前引擎」。 */
   loginLabel?: string;
+  /** 引擎包自带的领域分类规则（相对包目录）；书目录的 _classify_rules.json 仍优先。 */
+  classifyRules?: string;
   /** 协议版本，当前只支持 1。 */
   protocol: 1;
   runtime: PackRuntime;

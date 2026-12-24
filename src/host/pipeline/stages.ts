@@ -31,6 +31,7 @@ import {
   classifySignature,
   loadClassifyRules,
   parseTaxonomy,
+  resolveClassifyRulesPath,
   RULES_OVERRIDE_FILE,
   type TopicDraft,
 } from '../book/classify.js';
@@ -595,7 +596,11 @@ const classifyStage: StageDef = {
 
     // 当前生效规则 + 算法版本；旧缓存只有对得上才复用
     const overridePath = path.join(store.root, RULES_OVERRIDE_FILE);
-    const rules = loadClassifyRules(fs.existsSync(overridePath) ? overridePath : undefined);
+    const rulesPath = resolveClassifyRulesPath(
+      state.pack ? { dir: state.pack.dir, classifyRules: state.pack.classifyRules } : undefined,
+      fs.existsSync(overridePath) ? overridePath : undefined,
+    );
+    const rules = loadClassifyRules(rulesPath);
     // _discovered_topics.json 是算法输出（只读展示），绝不回读：
     // 否则旧版本生成的虚词主题会被当成「用户手改」永远留着，还覆盖规则分类。
     // 用户要手工指定发现主题，请写在 _discovered_topics_manual.json。
@@ -644,6 +649,8 @@ const classifyStage: StageDef = {
     //    某本书想用自己的规则就在书目录里放 _classify_rules.json 覆盖
     if (fs.existsSync(overridePath)) {
       state.logger.info(`分类规则：使用本书目录里的覆盖规则（${RULES_OVERRIDE_FILE}）`);
+    } else if (rulesPath) {
+      state.logger.info(`分类规则：使用引擎包领域规则（${path.basename(rulesPath)}）`);
     }
     const result = buildTopics(state.items, undefined, rules, {
       autoDiscover: true,
@@ -663,7 +670,9 @@ const classifyStage: StageDef = {
       path.join(store.root, '_topics_detail.json'),
       {
         rules: {
-          source: fs.existsSync(overridePath) ? RULES_OVERRIDE_FILE : 'rules/classify-rules.json',
+          source: fs.existsSync(overridePath)
+            ? RULES_OVERRIDE_FILE
+            : rulesPath ?? 'rules/classify-rules.json',
           version: rules.version,
           minScore: rules.minScore,
           titleWeight: rules.titleWeight,

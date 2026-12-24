@@ -10,6 +10,8 @@
   头像地址规整为可下载的原图 URL。其余抓取语义与 skill 保持一致（本机 skill 原文件未改）。
 - `adapter.py`：把雪球状态条目归一化成宿主 `ItemRef` / `ItemRecord` / `AuthorProfile`，
   实现 `hello` / `auth.status` / `auth.login` / `profile.resolve` / `source.list` / `item.detail` / `asset.fetch` / `cover.render` / `selftest` / `shutdown`。
+- `classify-rules.json`：雪球通用投资领域分类规则（由 `pack.json` 的 `classifyRules` 声明），
+  适用于任意雪球作者；书目录的 `_classify_rules.json` 仍可覆盖。
 - `engine.py` / `runtime.py`：NDJSON 协议服务进程（端口文件握手）。
 
 ## 内容映射
@@ -28,6 +30,7 @@
 pack.json
 icon.png
 adapter.py
+classify-rules.json
 engine.py
 pacer.py
 runtime.py

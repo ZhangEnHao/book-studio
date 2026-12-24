@@ -31,8 +31,8 @@ export interface BuildState {
   settings: AppSettings;
   logger: ScopedLogger;
   engine: EngineClient | null;
-  /** 本轮使用的引擎包清单（离线重排版也可能有，用于封面与能力判断）。 */
-  pack?: PackManifest;
+  /** 本轮使用的引擎包清单（PackInfo 会带上 dir，用于封面、能力与包级分类规则）。 */
+  pack?: PackManifest & { dir?: string };
   /** 多引擎之前的默认包 id：用来给后加的引擎加书籍目录后缀，老书目录不变。 */
   legacyPackId?: string;
   /** 包内 cover.py 路径（离线重排版合成封面用）。 */

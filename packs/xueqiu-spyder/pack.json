@@ -6,6 +6,7 @@
   "description": "把一位雪球用户的专栏长文或全部发帖整理成书。雪球匿名可读，登录一次可看更多内容。",
   "icon": "icon.png",
   "loginLabel": "登录雪球",
+  "classifyRules": "classify-rules.json",
   "urlPatterns": [
     "^https?://(?:www\\.)?xueqiu\\.com/",
     "^https?://雪球\\.com/"

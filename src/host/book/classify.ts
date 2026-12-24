@@ -145,6 +145,25 @@ export function resetClassifyRules(): void {
   cachedOverrideStamp = '';
 }
 
+/**
+ * 分类规则的解析顺序：书目录覆盖 > 引擎包领域规则 > 项目全局规则。
+ *
+ * 引擎包通过 `pack.json` 的 `classifyRules` 提供面向本平台的通用领域词表
+ * （例如雪球的投资角度），宿主不需要写站点名或站点专属分支；
+ * 路径必须留在包目录内，防止清单被改动时越界读取。
+ */
+export function resolveClassifyRulesPath(
+  pack: { dir?: string; classifyRules?: string } | undefined,
+  bookOverridePath?: string,
+): string | undefined {
+  if (bookOverridePath) return bookOverridePath;
+  const rel = pack?.classifyRules?.trim();
+  if (!rel || !pack?.dir || path.isAbsolute(rel)) return undefined;
+  const root = path.resolve(pack.dir);
+  const resolved = path.resolve(root, rel);
+  return resolved.startsWith(root + path.sep) ? resolved : undefined;
+}
+
 function hits(text: string, keywords: string[], cap?: number, perWordCap = 5): number {
   if (!text) return 0;
   let total = 0;
