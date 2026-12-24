@@ -4,12 +4,64 @@ import logging
 import subprocess
 import os
 import urllib.parse
+import urllib.request
 from playwright.sync_api import sync_playwright
 
 import config
 import pacer
 
 logger = logging.getLogger(__name__)
+
+
+def chrome_launch_command(chrome_path, debug_port, profile_dir):
+    """单实例 Chrome 启动命令行：最小化、不抢焦点，且刻意不使用无头模式。
+
+    无头指纹更容易触发雪球风控；保留独立持久化配置与真实浏览器指纹，
+    只在后台最小化运行，兼顾账户安全与不打扰用户其他操作。
+    """
+    return [
+        chrome_path,
+        f"--remote-debugging-port={debug_port}",
+        f"--user-data-dir={profile_dir}",
+        "--start-minimized",
+        "--no-first-run",
+        "--no-default-browser-check",
+        config.XUEQIU_HOME,
+    ]
+
+
+def should_launch_chrome(cdp_ready):
+    """已有调试端口就复用，绝不重复拉起第二个 Chrome。"""
+    return not cdp_ready
+
+
+def wait_for_cdp(probe, timeout=15.0, interval=0.25, sleeper=time.sleep):
+    deadline = time.time() + max(0.0, timeout)
+    while True:
+        try:
+            if probe():
+                return True
+        except Exception:
+            pass
+        if time.time() >= deadline:
+            return False
+        sleeper(interval)
+
+
+def pick_healthy_page(context):
+    """跳过已卡死的详情页标签，复用可用的雪球页面；没有就新开一个。"""
+    for page in context.pages:
+        try:
+            if page.is_closed() or "xueqiu.com" not in page.url:
+                continue
+            page.evaluate("1+1")
+            return page
+        except Exception:
+            continue
+    page = context.new_page()
+    if "xueqiu.com" not in page.url:
+        page.goto(config.XUEQIU_HOME, wait_until="domcontentloaded", timeout=15000)
+    return page
 
 def _find_chrome():
     """按常见安装位置定位 Chrome/Edge 可执行文件"""
@@ -51,46 +103,68 @@ class XueqiuCrawler:
         self._connect_chrome()
 
     def _connect_chrome(self):
-        """启动带调试端口的 Chrome 并连接"""
-        # 先尝试连接已有的调试端口
+        """复用运行中的调试 Chrome；没有才在跨进程锁内启动单个最小化实例。"""
+        if should_launch_chrome(self._cdp_ready()):
+            logger.info("未检测到调试端口，正在启动最小化 Chrome（全进程只启一次）...")
+            self._launch_chrome_once()
         self._pw = sync_playwright().start()
         try:
             self._browser = self._pw.chromium.connect_over_cdp(
                 f"http://127.0.0.1:{DEBUG_PORT}"
             )
-            logger.info("已连接到运行中的 Chrome")
+        except Exception as exc:
+            raise CrawlerError(f"连接本机 Chrome 失败：{exc}")
+        self._page = pick_healthy_page(self._browser.contexts[0])
+
+    @staticmethod
+    def _cdp_ready():
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{DEBUG_PORT}/json/version", timeout=0.6) as resp:
+                return resp.status == 200
         except Exception:
-            logger.info("未检测到调试端口，正在启动 Chrome...")
-            self._launch_chrome()
-            pacer.wait(3)
-            self._browser = self._pw.chromium.connect_over_cdp(
-                f"http://127.0.0.1:{DEBUG_PORT}"
-            )
-            logger.info("Chrome 启动并连接成功")
+            return False
 
-        # 获取或创建页面
-        contexts = self._browser.contexts
-        if contexts and contexts[0].pages:
-            self._page = contexts[0].pages[0]
-        else:
-            self._page = self._browser.contexts[0].new_page()
-
-        # 确保在雪球域名下
-        if "xueqiu.com" not in self._page.url:
-            self._page.goto(config.XUEQIU_HOME, wait_until="domcontentloaded", timeout=15000)
+    def _launch_chrome_once(self):
+        """跨进程锁 + 二次探测：避免登录检查与抓取进程同时各拉起一个 Chrome。"""
+        lock_path = os.path.join(os.path.dirname(USER_DATA_DIR) or ".", "xueqiu-chrome.lock")
+        os.makedirs(os.path.dirname(lock_path) or ".", exist_ok=True)
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            try:
+                if not should_launch_chrome(self._cdp_ready()):
+                    return
+                self._launch_chrome()
+                if not wait_for_cdp(self._cdp_ready, timeout=15.0):
+                    raise CrawlerError(f"Chrome 调试端口 {DEBUG_PORT} 未就绪")
+                logger.info("Chrome 启动并连接成功")
+            finally:
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
 
     def _launch_chrome(self):
-        """以调试模式启动 Chrome"""
+        """以调试模式启动 Chrome（最小化、非无头）"""
         if not CHROME_PATH:
             raise CrawlerError("未找到 Chrome/Edge 可执行文件，请设置 XUEQIU_CHROME_PATH")
-        cmd = [
-            CHROME_PATH,
-            f"--remote-debugging-port={DEBUG_PORT}",
-            f"--user-data-dir={USER_DATA_DIR}",
-            "--no-first-run",
-            "https://xueqiu.com/",
-        ]
-        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cmd = chrome_launch_command(CHROME_PATH, DEBUG_PORT, USER_DATA_DIR)
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        subprocess.Popen(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags,
+        )
 
     def _fetch_json(self, url, params=None):
         """在浏览器内 fetch API，返回 JSON"""
