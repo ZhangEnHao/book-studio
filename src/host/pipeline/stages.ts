@@ -45,6 +45,7 @@ import { WorkspaceStore, bookRootFor, findWorkspaceByTarget, sanitizeComments, A
 import { nowString, plainText, timeString } from '../util/text.js';
 import { ensureDir, readJson, readJsonSync, writeJsonAtomic } from '../util/fsx.js';
 import { probePython } from '../engine/packs.js';
+import { PROJECT_ROOT } from '../config.js';
 
 // ---------------------------------------------------------------- 小工具
 function requireStore(state: BuildState): WorkspaceStore {
@@ -672,7 +673,9 @@ const classifyStage: StageDef = {
         rules: {
           source: fs.existsSync(overridePath)
             ? RULES_OVERRIDE_FILE
-            : rulesPath ?? 'rules/classify-rules.json',
+            : rulesPath
+              ? path.relative(PROJECT_ROOT, rulesPath).replace(/\\/g, '/')
+              : 'rules/classify-rules.json',
           version: rules.version,
           minScore: rules.minScore,
           titleWeight: rules.titleWeight,

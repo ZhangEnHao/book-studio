@@ -648,7 +648,9 @@ export class TaskManager {
     const runStats = createRunStats();
     try {
       const chosen = pickPack(loadPacks([this.config.paths.packsDir, this.config.paths.userPacksDir]), settings, task.packId);
-      state.pack = chosen?.manifest;
+      // 把包目录一并交给分类阶段，pack.json 声明的 classifyRules 才能解析；
+      // 只传 manifest 会丢掉 dir，导致包级规则静默回退到全局规则。
+      state.pack = chosen ? { ...chosen.manifest, dir: chosen.dir } : undefined;
       state.coverPy = chosen ? path.join(chosen.dir, 'cover.py') : undefined;
       if (!task.offline) {
         const supervisor = await this.createRunSupervisor(runId, task.packId);
