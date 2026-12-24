@@ -20,10 +20,11 @@
     "dev": "node dist/host/main.js --dev",
     "test": "node scripts/build.mjs && node --test --test-isolation=none --test-concurrency=1 \"dist/tests/*.test.js\"",
     "test:only": "node --test --test-isolation=none --test-concurrency=1 \"dist/tests/*.test.js\"",
+    "test:py": "python -m unittest discover -s packs/xueqiu-spyder/tests -v",
     "test:isolated": "node scripts/build.mjs && node --test \"dist/tests/*.test.js\"",
     "check:pacing": "node scripts/check-pacing.mjs",
     "check:docs": "node scripts/check-doc-claims.mjs",
-    "verify": "pnpm run clean && pnpm run build && pnpm run check:pacing && pnpm run check:docs && pnpm run test:only",
+    "verify": "pnpm run clean && pnpm run build && pnpm run check:pacing && pnpm run check:docs && pnpm run test:only && pnpm run test:py",
     "clean": "node scripts/clean.mjs"
   },
   "devDependencies": {
