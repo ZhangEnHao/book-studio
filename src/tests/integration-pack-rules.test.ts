@@ -103,3 +103,66 @@ test('完整流水线：引擎包声明的 classifyRules 生效并记录在分�
     await tasks.shutdown();
   }
 });
+
+test('规则内容变化使旧分类缓存失效：离线重排版按新规则重算', { timeout: 120000 }, async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pack-rules-invalidate-'));
+  const { rulesPath } = makePack(dataDir);
+  const config = new ConfigStore(dataDir);
+  config.update({ activePackId: 'pack-rules-probe', detailConcurrency: 1, requestDelay: 0.2 });
+  const logs = new LogBus(config.paths.logsDir);
+  const events = new EventBus();
+  const tasks = new TaskManager(config, logs, events);
+  const waitDone = async (taskId: string): Promise<void> => {
+    const deadline = Date.now() + 60000;
+    while (Date.now() < deadline) {
+      if (['success', 'partial', 'failure', 'cancelled'].includes(tasks.runtimeOf(taskId).status)) return;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error('等待任务结束超时');
+  };
+  const readDetail = (): { rules: { version: number }; assignments: Array<{ title: string; topic: string }> } => {
+    const outputDir = config.paths.outputDir;
+    const bookDir = fs.readdirSync(outputDir, { withFileTypes: true })
+      .find((entry) => entry.isDirectory() && fs.existsSync(path.join(outputDir, entry.name, '_topics_detail.json')));
+    assert.ok(bookDir, '应产出一本书');
+    return JSON.parse(fs.readFileSync(path.join(outputDir, bookDir.name, '_topics_detail.json'), 'utf8'));
+  };
+  try {
+    const task = await tasks.save({
+      target: 'https://www.zhihu.com/people/demo-author',
+      name: '规则缓存失效验证',
+      kinds: ['answer', 'article'],
+      sort: [{ field: 'voteup', direction: 'desc' }],
+      withComments: false,
+      imageMode: 'none',
+    });
+    await tasks.start(task.id);
+    await waitDone(task.id);
+    assert.equal(tasks.runtimeOf(task.id).status, 'success');
+    const first = readDetail();
+    assert.equal(first.rules.version, 7);
+    assert.equal(first.assignments.find((entry) => entry.title.includes('创业'))?.topic, '测试专属角度');
+
+    // 仅修改规则内容（不改算法版本），离线重排版必须重新分类而不是复用旧 _topics.json。
+    const updated = {
+      version: 8,
+      description: '包级测试规则 v8',
+      minScore: 4,
+      titleWeight: 6,
+      bodyLimit: 3000,
+      strongKeywords: ['创业'],
+      titlePatterns: [{ topic: '测试新版角度', match: '创业', priority: 20 }],
+      topics: [{ name: '测试新版角度', keywords: ['创业'] }],
+    };
+    fs.writeFileSync(rulesPath, JSON.stringify(updated, null, 2), 'utf8');
+
+    await tasks.start(task.id, { offline: true });
+    await waitDone(task.id);
+    assert.equal(tasks.runtimeOf(task.id).status, 'success');
+    const second = readDetail();
+    assert.equal(second.rules.version, 8, '规则变化后应重算分类明细');
+    assert.equal(second.assignments.find((entry) => entry.title.includes('创业'))?.topic, '测试新版角度');
+  } finally {
+    await tasks.shutdown();
+  }
+});
