@@ -25,6 +25,24 @@
 
 ## [未发布]
 
+### 2026-12-24 · fix(xueqiu): 浏览器被关掉后自动重连，修复雪球链接识别报 IndexError
+
+- **改了什么**
+    - 雪球引擎复用缓存连接前先检查浏览器是否仍连着、是否还有可用窗口，并读一次本机调试协议的 cookies 确认上下文真的还能用；Chrome 被关掉或连接失效时，关掉旧连接并重新连接（必要时重新拉起 Chrome），不再把 `list index out of range` 抛给界面。
+    - 登录态自检与登录入口改用同一套连接检查，不再直接取 `contexts[0]`。登录、链接识别、任务运行的各条命令都走这一处重连逻辑。
+- **为什么**
+    - 用户新建任务填写雪球用户链接时，界面报「识别失败：list index out of range」。引擎进程从早上起一直复用缓存里的 Playwright 连接，期间 Chrome 被关掉后 `browser.contexts` 变成空列表；识别作者时 `get_profile` 与登录自检的 `_login_cookies` 直接取 `contexts[0]` 触发 `IndexError`。
+    - 实测复现：对旧引擎进程发 `profile.resolve`（目标为用户的雪球主页链接）与 `auth.status`，两者 traceback 均指向 `contexts[0]` 的 `IndexError: list index out of range`。
+    - 修复过程中实测发现：Chrome 正常关闭后 `is_connected()` / `contexts` 可能还来不及更新，只看这两个值会漏判，随后 `cookies()` 报 `Target page, context or browser has been closed`；因此存活检查必须实际读一次上下文。
+- **影响面**
+    - 仅改雪球引擎包根目录的 `packs/xueqiu-spyder/adapter.py`；`vendor/` 下的 skill 副本未改，抓取语义不变。雪球只有浏览器驱动（无 HTTP 驱动），知乎的浏览器/HTTP 路径均未动。
+    - 宿主与前端无需改动；已在运行的旧引擎进程需要重启一次才会加载新适配器，之后即使再关掉雪球专用 Chrome，再次识别或自检也会自动重连。
+- **验证**
+    - 新增回归测试 `unit-xueqiu-reconnect.test.ts`：模拟缓存的浏览器已断开、连接还在但 `contexts` 为空、`contexts` 非空但上下文已关闭三种情况，`profile.resolve` 与 `auth.status` 均自动重连成功、只新建一次连接且复用它。
+    - 真实站点实测：旧引擎对 `https://www.xueqiu.com/u/1720252828` 返回 `INTERNAL list index out of range`；加载修复后的新引擎首次识别返回 200，作者「停手豪」（UID 1720252828）。
+    - 同进程重连实测：识别成功后关掉雪球专用 Chrome，再向同一个引擎进程（pid 56960）发识别，3.6 秒内自动拉起 Chrome 并返回 200；紧接着登录自检返回 200（27ms）。引擎日志出现「浏览器连接已断开，正在重新连接…」，宿主无需重启。
+- commit: 见 git log --grep '修复雪球链接识别'
+
 ### 2026-12-23 · fix(jobs,ui): 重启后保留上次运行结果；任务状态、主按钮与运行提示更清楚
 
 - **改了什么**

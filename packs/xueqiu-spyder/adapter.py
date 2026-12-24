@@ -139,17 +139,58 @@ class Adapter:
     def bind(self, sink):
         self.sink = sink
 
+    @staticmethod
+    def _crawler_alive(crawler):
+        """缓存的抓取器还连着浏览器、且有可用上下文吗？
+
+        Chrome 被关掉后，进程里缓存的 Playwright 连接对象还在：
+        - 彻底断开时 contexts 会变成空列表，继续拿 contexts[0] 就是 IndexError；
+        - 正常关闭时 is_connected()/contexts 可能还来不及更新，需要发一次本地 CDP 读取确认上下文真能用。
+        读 cookies 只走本机调试协议，不访问网络，也不会改动登录态。
+        """
+        try:
+            browser = getattr(crawler, "_browser", None)
+            if browser is None or not browser.is_connected():
+                return False
+            contexts = browser.contexts
+            if not contexts:
+                return False
+            contexts[0].cookies()
+            return True
+        except Exception:
+            return False
+
+    @staticmethod
+    def _browser_context(crawler):
+        """取当前浏览器上下文；连接恰好在这时断掉时给出可读的抓取错误。"""
+        if not Adapter._crawler_alive(crawler):
+            raise CrawlerError("浏览器连接已断开，请重试")
+        return crawler._browser.contexts[0]
+
     def _ensure_crawler(self):
-        if self.crawler is not None:
+        if self.crawler is not None and self._crawler_alive(self.crawler):
             return self.crawler
+        if self.crawler is not None:
+            if self.sink:
+                self.sink.log("浏览器连接已断开，正在重新连接…", level="warn", scope="session")
+            try:
+                self.crawler.close()
+            except Exception:
+                pass
+            self.crawler = None
         if self.sink:
             self.sink.log("正在连接本机 Chrome（调试端口 %s）…" % os.environ.get("XUEQIU_DEBUG_PORT"), scope="session")
-        self.crawler = BookCrawler()
+        try:
+            self.crawler = BookCrawler()
+        except CrawlerError:
+            raise
+        except Exception as error:  # noqa: BLE001
+            raise CrawlerError("连接浏览器失败：%s" % error)
         return self.crawler
 
     def _login_cookies(self):
         crawler = self._ensure_crawler()
-        ctx = crawler._browser.contexts[0]
+        ctx = self._browser_context(crawler)
         cookies = {item["name"]: item["value"] for item in ctx.cookies(["https://xueqiu.com"])}
         return cookies
 
@@ -187,13 +228,14 @@ class Adapter:
     def auth_login(self, args):
         timeout_ms = int(args.get("timeoutMs") or 180000)
         crawler = self._ensure_crawler()
-        page = crawler._browser.contexts[0].new_page()
+        ctx = self._browser_context(crawler)
+        page = ctx.new_page()
         try:
             page.goto("https://xueqiu.com/", wait_until="domcontentloaded", timeout=20000)
             self.sink and self.sink.log("已打开雪球登录页，请在浏览器里完成登录", scope="auth")
             deadline = time.time() + max(10, timeout_ms // 1000)
             while time.time() < deadline:
-                cookies = {item["name"]: item["value"] for item in crawler._browser.contexts[0].cookies(["https://xueqiu.com"])}
+                cookies = {item["name"]: item["value"] for item in ctx.cookies(["https://xueqiu.com"])}
                 if cookies.get("u") or cookies.get("xq_a_token"):
                     name = cookies.get("u", "")
                     self.sink and self.sink.log("雪球登录成功：%s" % (name or "(已登录)"), scope="auth")
