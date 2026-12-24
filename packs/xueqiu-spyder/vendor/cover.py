@@ -102,6 +102,17 @@ def wrap_text(text, font, max_width, draw):
     return lines or [""]
 
 
+def wrap_paragraphs(text, font, max_width, draw):
+    """按显式换行分段，每段再按宽度折行（副标题两行靠这个分段）。"""
+    lines = []
+    for paragraph in (text or "").split("\n"):
+        if paragraph.strip():
+            lines.extend(wrap_text(paragraph, font, max_width, draw))
+        else:
+            lines.append("")
+    return lines
+
+
 def _open_image(data):
     image = Image.open(io.BytesIO(data) if isinstance(data, (bytes, bytearray)) else data)
     image.load()
@@ -239,7 +250,7 @@ def _draw_title_block(draw, width, height, title, subtitle, text_color,
         lines = wrap_text(title, font, max_width, draw)
         line_h = int(size * 1.42)
         sub_font = load_font(max(24, int(size * 0.40)))
-        sub_lines = wrap_text(subtitle, sub_font, max_width, draw) if subtitle else []
+        sub_lines = wrap_paragraphs(subtitle, sub_font, max_width, draw) if subtitle else []
         sub_h = int(max(24, int(size * 0.40)) * 1.5) * len(sub_lines)
         block_h = line_h * len(lines) + (int(size * 0.55) + sub_h if sub_lines else 0)
         if block_h <= area_height * 0.78 and len(lines) <= 4:

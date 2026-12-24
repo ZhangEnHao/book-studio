@@ -6,8 +6,8 @@
 - 图片**顶部对齐、撑满宽度、等比缩放、绝不拉伸**；竖长图高度**封顶 80%**
 - 图与下部的交界**羽化**，不出现硬接缝
 - **书名粗体居中、自动折行、字号自适应**，**不带书名号**
-- **副标题约为书名的 0.33 倍**
-- 副标题文案由调用方决定（宿主传「最后更新：… · 归档时间：…」），本模块只负责排版
+- **副标题约为书名的 0.33 倍**，按调用方传入的换行分段显示（宿主传两行「最后更新：…」「归档时间：…」）
+- 副标题文案由调用方决定，本模块只负责排版
 
 底色三种（`style`）：
 
@@ -189,6 +189,17 @@ def wrap_text(text, font, max_width, draw):
     return lines or [""]
 
 
+def wrap_paragraphs(text, font, max_width, draw):
+    """按显式换行分段，每段再按宽度折行（副标题两行靠这个分段）。"""
+    lines = []
+    for paragraph in (text or "").split("\n"):
+        if paragraph.strip():
+            lines.extend(wrap_text(paragraph, font, max_width, draw))
+        else:
+            lines.append("")
+    return lines
+
+
 def _fit_title(draw, title, subtitle, max_width, area_height):
     """字号自适应：从 104 往下试，直到行数 ≤3 且总高 ≤ 区域的 82%。"""
     size = 104
@@ -197,7 +208,7 @@ def _fit_title(draw, title, subtitle, max_width, area_height):
         lines = wrap_text(title, font, max_width, draw)
         sub_size = max(MIN_SUBTITLE_SIZE, int(round(size * SUBTITLE_RATIO)))
         sub_font = load_font(sub_size)
-        sub_lines = wrap_text(subtitle, sub_font, max_width, draw) if subtitle else []
+        sub_lines = wrap_paragraphs(subtitle, sub_font, max_width, draw) if subtitle else []
         block_h = int(size * 1.32) * len(lines) + (
             (int(size * 0.5) + int(sub_size * 1.5) * len(sub_lines)) if sub_lines else 0
         )

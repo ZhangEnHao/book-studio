@@ -25,7 +25,7 @@ export function coverArchivedLine(meta: Pick<BookMeta, 'archivedAt'>): string {
   return `归档时间：${timeOrDash(meta.archivedAt)}`;
 }
 
-/** 图片封面的单行副标题：最后更新：… · 归档时间：… */
+/** 图片封面的两行副标题：最后更新：… / 归档时间：… */
 export function coverSubtitle(meta: CoverTimeMeta): string {
-  return `${coverUpdatedLine(meta)} · ${coverArchivedLine(meta)}`;
+  return `${coverUpdatedLine(meta)}\n${coverArchivedLine(meta)}`;
 }

@@ -167,6 +167,14 @@ test('封面：副标题约为书名的 0.33 倍，书名不带书名号', { ski
   });
 });
 
+test('封面：副标题按换行分成两行展示', { skip: SKIP }, () => {
+  withTempDir((dir) => {
+    const image = makeImage(dir, 'square.png', 200, 200);
+    const { info } = compose(image, '测试文集', '最后更新：2024-01-02 08:00\n归档时间：2026-01-01 10:00');
+    assert.deepEqual(info.subtitleLines, ['最后更新：2024-01-02 08:00', '归档时间：2026-01-01 10:00']);
+  });
+});
+
 test('封面：默认模糊延伸不是死色块', { skip: SKIP }, () => {
   withTempDir((dir) => {
     const image = makeImage(dir, 'square.png', 200, 200);

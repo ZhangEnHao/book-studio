@@ -23,7 +23,7 @@ import type { BookMeta, ItemRecord, TaskConfig } from '../shared/contracts.js';
 
 const PROJECT_ROOT = path.resolve(import.meta.dirname, '..', '..');
 const PACK_DIR = path.join(PROJECT_ROOT, 'packs', 'zhihu-spyder');
-const SUBTITLE = '最后更新：2024-01-02 08:00 · 归档时间：2026-01-01 10:00';
+const SUBTITLE = '最后更新：2024-01-02 08:00\n归档时间：2026-01-01 10:00';
 
 function pythonWithPillow(): string | null {
   for (const candidate of [process.env.ZHIHU_STUDIO_PYTHON || 'python', 'python3', 'py']) {
