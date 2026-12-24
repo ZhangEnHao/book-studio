@@ -147,6 +147,31 @@ _DETAIL_JS = """
 }
 """
 
+# 在已预热、已登录的雪球页面里同源请求详情 JSON，复用真实浏览器指纹与 Cookie，
+# 不新开标签页、不导航整页，避免触发风控与 25s 级别的页面加载超时。
+_STATUS_DETAIL_JS = """
+async (args) => {
+    try {
+        const resp = await fetch('/statuses/show.json?id=' + encodeURIComponent(args.id),
+                                 {credentials: 'include'});
+        const ct = resp.headers.get('content-type') || '';
+        if (!ct.includes('json')) {
+            return {ok: false, error: 'HTTP ' + resp.status + ' 非 JSON'};
+        }
+        const data = await resp.json();
+        if (data.error_code) return {ok: false, error: String(data.error_description || data.error_code)};
+        const status = data.status || data;
+        if (args.id && String(status.id || '') !== String(args.id)) {
+            return {ok: false, error: '返回 id 与目标不一致'};
+        }
+        const html = String(status.description || status.text || '');
+        return {ok: !!html.trim(), title: String(status.title || ''), html: html, text: String(status.text || '')};
+    } catch (e) {
+        return {ok: false, error: String(e)};
+    }
+}
+"""
+
 
 def parse_target(raw):
     """把用户给的任意写法规整成 ('uid', id) / ('vanity', path) / ('name', 关键词)。"""
@@ -324,40 +349,76 @@ class BookCrawler(XueqiuCrawler):
             page.close()
 
     # ---------- 帖子详情 ----------
-    def fetch_detail(self, target_path, retries=2):
-        """打开详情页抓正文。target_path 形如 /1720252828/376934652。"""
+    def _usable_page(self):
+        """优先用已处于雪球域名下的页面；必要时新开一个，避免复用卡死的详情页。"""
+        for page in self._browser.contexts[0].pages:
+            try:
+                if "xueqiu.com" in page.url and not page.is_closed():
+                    return page
+            except Exception:
+                continue
+        page = self._browser.contexts[0].new_page()
+        page.goto(config.XUEQIU_HOME, wait_until="domcontentloaded", timeout=15000)
+        return page
+
+    def fetch_status_detail(self, status_id):
+        """同源 fetch 详情 JSON（有节奏器授权），失败返回 None，交给上层兜底。"""
+        if not status_id:
+            return None
+        pacer.wait(config.REQUEST_DELAY)
+        try:
+            page = self._usable_page()
+            result = page.evaluate(_STATUS_DETAIL_JS, {"id": str(status_id)}) or {}
+            if result.get("ok"):
+                return result
+            logger.warning(f"详情 JSON 未拿到正文 {status_id}: {result.get('error')}")
+        except Exception as exc:
+            logger.warning(f"详情 JSON 请求异常 {status_id}: {exc}")
+        return None
+
+    def fetch_detail(self, target_path, retries=1):
+        """DOM 兜底：复用单个详情页标签，短超时、不反复重试。
+
+        正常路径走列表缓存或详情 JSON；这里只在两者都失败时才触发，
+        目的不是快，而是有限度地兜底，避免每篇 25s×2 把整轮拖到几小时。
+        """
         if not target_path:
             return {}
         url = target_path if target_path.startswith("http") else "https://xueqiu.com" + target_path
 
-        for attempt in range(1, retries + 1):
+        for attempt in range(1, max(1, retries) + 1):
             detail = self._fetch_detail_once(url)
             if detail.get("ok"):
                 return detail
             if attempt < retries:
-                wait = 5 * attempt
-                logger.warning(f"详情页重试 {target_path}（{wait}s 后第 {attempt + 1} 次）")
-                pacer.wait(wait)
+                pacer.wait(5 * attempt)
         logger.warning(f"详情页未匹配到正文容器: {target_path}")
         return {}
 
     def _fetch_detail_once(self, url):
-        page = self._browser.contexts[0].new_page()
+        page = getattr(self, "_detail_page", None)
         try:
-            page.goto(url, wait_until="domcontentloaded", timeout=25000)
+            if page is None or page.is_closed():
+                page = self._browser.contexts[0].new_page()
+                self._detail_page = page
+            page.goto(url, wait_until="domcontentloaded", timeout=10000)
             try:
                 page.wait_for_selector(
                     ".article__bd__detail, .article__bd, .status-content, #articleContent",
-                    timeout=8000,
+                    timeout=4000,
                 )
             except Exception:
                 pass
             return page.evaluate(_DETAIL_JS) or {}
         except Exception as exc:
             logger.warning(f"详情页抓取异常 {url}: {exc}")
+            # 卡死的标签页可能拖垮后续请求，下次重建
+            try:
+                page.close()
+            except Exception:
+                pass
+            self._detail_page = None
             return {}
-        finally:
-            page.close()
 
     # ---------- 生命周期 ----------
     def close(self):
@@ -366,6 +427,12 @@ class BookCrawler(XueqiuCrawler):
         原 crawler.close() 会 browser.close()，把用户正在用的 Chrome 一起关掉；
         文集流程经常需要多次续跑，浏览器留着更友好。
         """
+        try:
+            if getattr(self, "_detail_page", None) is not None:
+                self._detail_page.close()
+        except Exception:
+            pass
+        self._detail_page = None
         try:
             if self._pw:
                 self._pw.stop()

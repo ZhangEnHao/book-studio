@@ -22,6 +22,10 @@
 | 全部发帖 | `activity` | `/v4/statuses/user_timeline.json` | `article` / `answer` |
 | 仅动态 | `answer` | `/v4/statuses/user_timeline.json` | `answer` |
 
+正文获取按「列表缓存 → 同源详情 JSON `/statuses/show.json?id=` → 单次 DOM 兜底」路由，
+列表已给全的正文不再联网，需补详情时复用已预热页面而不逐篇导航；
+DOM 兜底短超时、单次尝试，避免每篇 25s×2 把整轮拖慢。
+
 雪球不支持评论抓取，任务编辑器会隐藏评论开关；登录为可选（匿名可读），不带 Cookie 自动导入。
 
 ## 目录

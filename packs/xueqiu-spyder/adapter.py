@@ -89,6 +89,22 @@ def status_url(status):
     return "https://xueqiu.com/statuses/" + str(status.get("id") or "")
 
 
+def status_body(status):
+    """从列表/详情 JSON 的 status 里取正文 HTML，并判断是否只是截断摘要。
+
+    雪球列表接口通常给 `description`（HTML 摘要）与 `text`（纯文本）；
+    两者都可能被截断，摘要以 ... / … 结尾且没有更长的 text 时就必须补详情。
+    """
+    desc = str(status.get("description") or "")
+    text = str(status.get("text") or "")
+    html = desc if len(desc) >= len(text) else text
+    truncated = not html.strip()
+    plain = re.sub(r"<[^>]+>", "", desc).strip()
+    if not truncated and not text.strip() and plain.endswith(("...", "…")):
+        truncated = True
+    return html, truncated
+
+
 def profile_to_contract(profile):
     return {
         "token": str(profile.get("user_id") or ""),
@@ -129,12 +145,15 @@ def _module_version(name):
 
 
 class Adapter:
-    """一个进程一个 Adapter：浏览器会话与资料缓存跨命令复用。"""
+    """一个进程一个 Adapter：浏览器会话、资料缓存与列表正文缓存跨命令复用。"""
 
-    def __init__(self, sink=None):
+    def __init__(self, sink=None, crawler=None):
         self.sink = sink
-        self.crawler = None
+        self.crawler = crawler
+        self._injected_crawler = crawler is not None
         self.profile_cache = {}
+        # 列表接口已带出的 status 原文；正文完整时可直接用，省掉逐篇联网请求。
+        self.status_cache = {}
 
     def bind(self, sink):
         self.sink = sink
@@ -168,8 +187,11 @@ class Adapter:
         return crawler._browser.contexts[0]
 
     def _ensure_crawler(self):
-        if self.crawler is not None and self._crawler_alive(self.crawler):
-            return self.crawler
+        if self.crawler is not None:
+            if self._injected_crawler:
+                return self.crawler
+            if self._crawler_alive(self.crawler):
+                return self.crawler
         if self.crawler is not None:
             if self.sink:
                 self.sink.log("浏览器连接已断开，正在重新连接…", level="warn", scope="session")
@@ -290,6 +312,8 @@ class Adapter:
         for page_num, statuses in crawler.iter_timeline(uid, max_pages=limit, stop_when=stop_when, source=source):
             pages = page_num
             for status in statuses:
+                if str(status.get("id") or ""):
+                    self.status_cache[str(status["id"])] = status
                 if not wanted(status):
                     continue
                 ref = status_to_ref(status)
@@ -312,14 +336,35 @@ class Adapter:
             raise ValueError("缺少 id 或 url")
         image_mode = str(args.get("imageMode") or "original")
         assets_dir = str(args.get("assetsDir") or "")
-        crawler = self._ensure_crawler()
-        detail = crawler.fetch_detail(url)
-        html = (detail or {}).get("html") or ""
+        status = self.status_cache.get(item_id) or {}
+        html, truncated = status_body(status)
+        title = str(status.get("title") or args.get("title") or "").strip()
+        route = "list"
+        detail = {}
+
+        # 路由顺序：列表缓存 → 同页详情 JSON 接口 → 单次 DOM 兜底。
+        # 任何一步拿到正文就停，绝不为了一篇正文反复导航详情页。
+        if truncated:
+            crawler = self._ensure_crawler()
+            api = crawler.fetch_status_detail(item_id)
+            if api and api.get("ok"):
+                api_html = str(api.get("html") or api.get("text") or "")
+                if api_html.strip():
+                    html = api_html
+                    title = title or str(api.get("title") or "").strip()
+                    route = "api"
+            if not html.strip():
+                detail = crawler.fetch_detail(url) or {}
+                html = str(detail.get("html") or "")
+                title = title or str(detail.get("title") or "").strip()
+                route = "dom"
+
         body_md, images = skill_htmldown.html_to_markdown(html)
         if not body_md.strip():
             self.sink and self.sink.log("正文为空：%s" % url, level="warn", scope="detail")
         saved = []
         if image_mode != "none" and images and assets_dir:
+            crawler = self._ensure_crawler()
             os.makedirs(assets_dir, exist_ok=True)
             for index, img_url in enumerate(images[:30], 1):
                 name = skill_archive.image_filename(item_id, index, img_url)
@@ -334,19 +379,21 @@ class Adapter:
                     handle.write(data)
                 saved.append({"url": img_url, "file": name, "bytes": len(data), "route": "download"})
                 self.sink.stats(ms=0, status=200, bytes_=len(data), kind="image")
+        user = status.get("user") or {}
         return {
             "item": {
                 "id": item_id,
                 "kind": args.get("kind") or ("article" if is_column({"target": url}) else "answer"),
-                "title": str((detail or {}).get("title") or args.get("title") or "").strip(),
+                "title": title or str(args.get("title") or "").strip(),
                 "url": url,
-                "author": str(args.get("author") or ""),
-                "createdAt": 0,
-                "voteup": 0,
-                "commentCount": 0,
+                "author": str(args.get("author") or status.get("screen_name") or user.get("screen_name") or ""),
+                "authorToken": str(status.get("user_id") or user.get("id") or ""),
+                "createdAt": to_ms(status.get("created_at")),
+                "voteup": int(status.get("like_count") or 0),
+                "commentCount": int(status.get("reply_count") or 0),
                 "bodyMd": body_md,
                 "images": saved,
-                "detailRoute": "dom" if detail and detail.get("ok") else "list",
+                "detailRoute": route,
                 "warnings": [] if body_md.strip() else ["正文为空"],
             }
         }
