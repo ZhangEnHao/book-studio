@@ -1314,7 +1314,17 @@ test('输出视图与设置视图能挂载', async () => {
   settings.update((store as unknown as { state: never }).state);
   await sleep(20);
   const settingsRoot = asElement(settings.root);
+  assert.ok(settingsRoot.classList.contains('view-scroll'), '设置页仍由整页滚动容器承载，滚动条留在页面最右侧');
+  assert.ok(settingsRoot.classList.contains('view-settings'), '设置页应有独立作用域类，宽度调整不波及其它页面');
   assert.ok(settingsRoot.querySelectorAll('.card').length >= 3);
+  const settingsCards = settingsRoot.children.filter(
+    (child): child is StubElement => child instanceof StubElement && child.classList.contains('card'),
+  );
+  assert.deepEqual(
+    settingsCards.map((card) => card.querySelector('h2')?.textContent),
+    ['抓取引擎', '常用设置', '关于与诊断'],
+    '三张卡片应直接挂在设置页滚动容器下，宽度规则才能全部命中且不压到外层',
+  );
   assert.ok(settingsRoot.querySelectorAll('button').some((button) => button.textContent.includes('登录知乎')));
 });
 

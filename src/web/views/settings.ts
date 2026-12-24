@@ -40,7 +40,7 @@ function loginLabelOf(pack: PackInfo | undefined): string {
 }
 
 export function mountSettingsView(ctx: ViewContext): ViewInstance {
-  const root = el('section', { class: 'view view-scroll' });
+  const root = el('section', { class: 'view view-scroll view-settings' });
   const basicsCard = el('div', { class: 'card' });
   const packsCard = el('div', { class: 'card' });
   const aboutCard = el('div', { class: 'card' });
