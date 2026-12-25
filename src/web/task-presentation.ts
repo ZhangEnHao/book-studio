@@ -72,6 +72,22 @@ export function progressPercent(progress: RunProgress | undefined | null): numbe
   return Math.max(0, Math.min(100, value));
 }
 
+/**
+ * 顶栏里的进度写法。
+ *
+ * 万级篇目时整数百分比要几百篇才跳 1%，慢任务看起来像「一直卡在 39%」；
+ * 大清单补一位小数并带上篇数，让用户一眼看出它还在往前走。
+ */
+function progressPhase(progress: RunProgress | undefined | null): string {
+  const title = progress?.stageTitle?.trim() ?? '';
+  if (!progress || !progress.total || progress.total <= 0) return title;
+  const ratio = Math.max(0, Math.min(100, (progress.done / progress.total) * 100));
+  if (progress.total >= 1000) {
+    return [title, `${ratio.toFixed(1)}%`, `${progress.done}/${progress.total}`].filter(Boolean).join(' ');
+  }
+  return [title, `${progressPercent(progress)}%`].filter(Boolean).join(' ');
+}
+
 function runModeVerb(mode: RunMode | undefined): string {
   switch (mode) {
     case 'incremental': return '正在增量更新';
@@ -120,8 +136,7 @@ export function describeActiveRuns(source: ActiveRunsInput): ActiveRunCopy | nul
     const runtime = entry?.runtime;
     const name = taskDisplayName(entry?.config);
     const progress = source.progress.get(run.taskId) ?? runtime?.progress;
-    const percent = progressPercent(progress);
-    const phase = [progress?.stageTitle?.trim() ?? '', percent ? `${percent}%` : ''].filter(Boolean).join(' ');
+    const phase = progressPhase(progress);
     const verb = runModeVerb(runtime?.mode);
     const text = `${verb}《${name}》${phase ? ` · ${phase}` : ''}`;
     const detail = [`${name}：${verb}`, phase, progress?.message?.trim() ?? ''].filter(Boolean).join(' · ');

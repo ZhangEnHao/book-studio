@@ -347,10 +347,23 @@ const detailStage: StageDef = {
     const total = pending.length;
     const concurrency = Math.max(1, state.settings.detailConcurrency || 1);
     let done = 0;
+    // 万级篇目下「每 5 篇才报一次」会让顶栏百分比几十分钟不动；
+    // 改成按时间节流：缓存命中再快也至少半秒刷一次，联网抓取每篇都立刻可见。
+    let lastReportAt = 0;
+    const reportDetail = (force = false): void => {
+      const now = Date.now();
+      if (!force && now - lastReportAt < 500) return;
+      lastReportAt = now;
+      hooks.report('progress', {
+        done,
+        total,
+        message: `${done}/${total} 篇（新抓 ${state.stats.fetched} / 缓存 ${state.stats.cached}）`,
+      });
+    };
 
     hooks.report('progress', { done: 0, total, message: `开始取正文（并发 ${concurrency}）` });
 
-    const records = await mapPool(pending, concurrency, async (ref, index) => {
+    const records = await mapPool(pending, concurrency, async (ref) => {
       hooks.throwIfCancelled();
       const cached = await store.loadItem(ref.kind, ref.id);
       const hasBody = (cached?.bodyMd ?? '').trim().length > 0;
@@ -364,9 +377,7 @@ const detailStage: StageDef = {
           state.logger.debug(`离线模式缺少本地正文：${ref.kind} ${ref.id}（跳过）`, { itemId: ref.id });
         }
         done += 1;
-        if (done % 20 === 0 || done === total) {
-          hooks.report('progress', { done, total, message: `离线读取 ${done}/${total}` });
-        }
+        reportDetail(done === total);
         return cached && hasBody ? cached : null;
       }
 
@@ -382,9 +393,7 @@ const detailStage: StageDef = {
         }
         state.stats.cached += 1;
         done += 1;
-        if (index % 10 === 0 || done === total) {
-          hooks.report('progress', { done, total, message: `缓存命中 ${state.stats.cached}` });
-        }
+        reportDetail(done === total);
         return cached as ItemRecord;
       }
 
@@ -439,9 +448,7 @@ const detailStage: StageDef = {
       await store.saveItem(record);
       state.stats.fetched += 1;
       done += 1;
-      if (done % 5 === 0 || done === total) {
-        hooks.report('progress', { done, total, message: `${done}/${total} 篇（新抓 ${state.stats.fetched}）` });
-      }
+      reportDetail(done === total);
       return record;
     });
 

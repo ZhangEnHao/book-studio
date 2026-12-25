@@ -120,6 +120,20 @@ test('顶栏运行提示：显示书名 + 运行方式 + 阶段百分比，而�
   );
 });
 
+test('顶栏运行提示：万级篇目显示一位小数和篇数，进度不再像卡住', () => {
+  const task = {
+    config: config({ name: '观察者毛豆的知乎赞同合集' }),
+    runtime: runtime('running', { mode: 'incremental' }),
+  };
+  const info = describeActiveRuns({
+    tasks: [task],
+    activeRuns: [{ taskId: 'task-a', runId: 'run-1' }],
+    progress: new Map([['task-a', progress({ done: 8915, total: 22721, message: '8915/22721 篇' })]]),
+  });
+  assert.ok(info);
+  assert.match(info!.text, /取正文 39\.2% 8915\/22721/);
+});
+
 test('顶栏运行提示：多个任务同时跑时列出书名与各自进度', () => {
   const tasks = [
     { config: config({ id: 'a', name: '书 A' }), runtime: runtime('running', { taskId: 'a', mode: 'initial' }) },
