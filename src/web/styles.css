@@ -650,6 +650,8 @@ table.data tbody tr:hover { background: var(--panel-2); cursor: pointer; }
 /* 标题列：吃掉剩余宽度并换行（长标题不再挤出一列空白或横向滚动条） */
 table.data td.wrap { white-space: normal; overflow-wrap: anywhere; }
 table.data tbody tr.selected { background: var(--accent-weak); }
+table.data tbody tr.failed { color: var(--err); }
+table.data tbody tr.failed td:first-child { box-shadow: inset 3px 0 0 var(--err); }
 
 /* ---------------------------------------------------------------- 日志控制台 */
 .log-console {

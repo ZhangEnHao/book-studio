@@ -92,6 +92,8 @@ export interface ItemRecord {
   /** 正文取自哪条降级路径：api / ssr / dom / cache。 */
   detailRoute?: string;
   warnings?: string[];
+  /** 正文抓取状态：failed 表示正文没抓到（风控/限流/空响应），下次运行会自动补抓。 */
+  status?: 'failed';
 }
 
 /** 列表阶段产出的轻量条目（不含正文）。 */
@@ -679,6 +681,8 @@ export interface DataOverview {
   imageBytes: number;
   topics: Array<{ name: string; count: number }>;
   kinds: Record<string, number>;
+  /** 正文抓取失败、需要补抓的篇数。 */
+  failedCount?: number;
   lastUpdated?: number;
   hasStore: boolean;
 }
@@ -695,4 +699,6 @@ export interface DataItemRow {
   bodyLength: number;
   url: string;
   images: number;
+  /** true 表示这篇正文没抓到，下次运行会自动补抓。 */
+  failed?: boolean;
 }

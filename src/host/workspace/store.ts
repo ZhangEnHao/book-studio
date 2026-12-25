@@ -32,6 +32,7 @@ import type {
 } from '../../shared/contracts.js';
 import { ensureDir, exists, listDir, readJson, writeJsonAtomic, writeBufferAtomic, walkSizeSync } from '../util/fsx.js';
 import { newId, plainText, sanitizeComponent } from '../util/text.js';
+import { isFailedItem, normalizeItemHealth } from './item-health.js';
 
 export interface SourceState {
   taskId: string;
@@ -218,6 +219,32 @@ export class WorkspaceStore {
     return out;
   }
 
+  /**
+   * 把历史「占位正文」记录升级成明确的失败标记（清掉占位文字、写 status=failed）。
+   * 返回本次修复的条数；重复调用幂等。
+   */
+  async repairFailedItems(): Promise<number> {
+    const names = await listDir(this.itemsDir, '.json');
+    let fixed = 0;
+    for (const name of names) {
+      const file = path.join(this.itemsDir, name);
+      const record = await readJson<ItemRecord | null>(file, null);
+      if (!record) continue;
+      const normalized = normalizeItemHealth(record);
+      if (normalized === record) continue;
+      await writeJsonAtomic(file, normalized, 0);
+      this.loadedItems.set(`${record.kind}-${record.id}`, normalized);
+      this.index.set(`${record.kind}-${record.id}`, toRow(normalized));
+      this.indexDirty = true;
+      fixed += 1;
+    }
+    // 修复可能发生在刚打开的进程里（此时内存索引是空的，或残留着半截旧索引）：
+    // 全量重建索引再落盘，不能只把改过的那几条写进去，否则其余篇目会从数据页消失。
+    await this.loadAllItems();
+    await this.flushIndex();
+    return fixed;
+  }
+
   // ---------------------------------------------------------------- 索引
   async loadIndex(): Promise<DataItemRow[]> {
     const rows = await readJson<DataItemRow[]>(path.join(this.storeDir, 'index.json'), []);
@@ -299,15 +326,22 @@ export class WorkspaceStore {
   // ---------------------------------------------------------------- 概览
   async overview(): Promise<DataOverview> {
     const source = await this.readSource();
-    const rows = await this.loadIndex();
+    let rows = await this.loadIndex();
+    // 老工作区没有 index.json：按需从条目文件重建，别在界面上显示「没有本地数据」
+    if (!rows.length && (await this.hasItems())) {
+      await this.loadAllItems();
+      rows = this.currentIndex();
+    }
     const kinds: Record<string, number> = {};
     const topicCount = new Map<string, number>();
     let imageCount = 0;
     let withComments = 0;
+    let failedCount = 0;
     for (const row of rows) {
       kinds[row.kind] = (kinds[row.kind] ?? 0) + 1;
       imageCount += row.images;
       if (row.commentsKept > 0) withComments += 1;
+      if (row.failed) failedCount += 1;
       if (row.topic) topicCount.set(row.topic, (topicCount.get(row.topic) ?? 0) + 1);
     }
     const assets = walkSizeSync(this.assetsDir);
@@ -317,6 +351,7 @@ export class WorkspaceStore {
       profile: source?.profile,
       itemCount: rows.length,
       withComments,
+      failedCount,
       imageCount,
       imageBytes: assets.bytes,
       topics: [...topicCount.entries()]
@@ -348,6 +383,7 @@ function toRow(record: ItemRecord): DataItemRow {
     bodyLength: (record.bodyMd ?? '').length,
     url: record.url,
     images: record.images?.length ?? 0,
+    failed: isFailedItem(record),
   };
 }
 

@@ -592,7 +592,7 @@ export class TaskManager {
       topics: [],
       warnings: [],
       offline: Boolean(task.offline),
-      stats: { fetched: 0, cached: 0, skipped: 0, commentFetched: 0, commentCached: 0 },
+      stats: { fetched: 0, cached: 0, skipped: 0, failed: 0, commentFetched: 0, commentCached: 0 },
       cancelled: false,
     };
 
@@ -732,7 +732,9 @@ export class TaskManager {
         mode,
         startedAt,
         finishedAt,
-        message: `完成：${summary.itemCount} 篇 / ${summary.volumes} 卷`,
+        message: state.riskControlStopped
+          ? `已因疑似风控提前停止：${summary.itemCount} 篇 / ${summary.volumes} 卷；稍后重跑会自动补抓失败项`
+          : `完成：${summary.itemCount} 篇 / ${summary.volumes} 卷`,
         result: summary,
         progress: progressByStage.get('report') ?? progressByStage.get(currentStage as never),
         stages: [...progressByStage.values()],

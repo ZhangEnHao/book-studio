@@ -135,6 +135,10 @@ async (args) => {
 
 _DETAIL_JS = """
 () => {
+    """ + _BLOCKED_CHECK_JS + """
+    const text = (document.body && document.body.innerText || '').slice(0, 400);
+    const hit = blocked({status: 200}, text);
+    if (hit) return hit;
     const bodySels = ['.article__bd__detail', '.article__bd', '#articleContent',
                       '.status-content', '.status__content', '.detail__content',
                       '.article__content', '.mb20'];
@@ -359,8 +363,13 @@ class BookCrawler(XueqiuCrawler):
                     break
 
                 if not result or not result.get("ok"):
-                    logger.warning(f"列表第 {page_num} 页失败: "
-                                   f"{(result or {}).get('error')}")
+                    message = str((result or {}).get("error") or "")
+                    logger.warning(f"列表第 {page_num} 页失败: {message}")
+                    # 连续重试后仍被风控/限流：立刻停整轮，不要静默返回半截清单
+                    if result and result.get("blocked"):
+                        raise CrawlerError(_BLOCKED_MESSAGE)
+                    if any(word in message for word in ("非 JSON", "未登录", "频率", "太频繁", "安全策略")):
+                        raise CrawlerError(_BLOCKED_MESSAGE)
                     break
 
                 statuses = result.get("statuses") or []
@@ -415,7 +424,7 @@ class BookCrawler(XueqiuCrawler):
 
         for attempt in range(1, max(1, retries) + 1):
             detail = self._fetch_detail_once(url)
-            if detail.get("ok"):
+            if detail.get("ok") or detail.get("blocked"):
                 return detail
             if attempt < retries:
                 pacer.wait(5 * attempt)

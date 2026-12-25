@@ -51,7 +51,9 @@ export interface BuildState {
   result?: BuildResultSummary;
   /** 离线重排版：跳过所有联网阶段。 */
   offline: boolean;
-  stats: { fetched: number; cached: number; skipped: number; commentFetched: number; commentCached: number };
+  stats: { fetched: number; cached: number; skipped: number; failed: number; commentFetched: number; commentCached: number };
+  /** 连续抓不到正文触发风控急停（本轮提前收尾，缓存保留）。 */
+  riskControlStopped?: boolean;
   cancelled: boolean;
 }
 

@@ -108,6 +108,8 @@ export const api = {
   },
   item: (id: string, kind: string, itemId: string) =>
     request<ItemRecord>('GET', `/api/tasks/${encodeURIComponent(id)}/item?kind=${kind}&id=${encodeURIComponent(itemId)}`),
+  repairFailed: (id: string) =>
+    request<{ fixed: number; failed: number }>('POST', `/api/tasks/${encodeURIComponent(id)}/repair-failed`),
   topics: (id: string) => request<{ topics: Record<string, string[]> }>('GET', `/api/tasks/${encodeURIComponent(id)}/topics`),
   saveTopics: (id: string, topics: Record<string, string[]>) =>
     request<{ saved: boolean }>('POST', `/api/tasks/${encodeURIComponent(id)}/topics`, { topics }),

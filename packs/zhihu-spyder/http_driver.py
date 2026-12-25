@@ -217,6 +217,8 @@ class HttpDriver:
         self.pacer = Pacer(initial_ms=int(self.delay * 1000))
         self._signature_blocked = False
         self._json_api_blocked = False
+        # 内容页 SSR 一旦 403/风控，本轮其余正文不再逐篇试探 HTTP（减少无效请求与账号风险）
+        self._http_blocked = False
         self._pool = _ConnectionPool()
         try:
             self._proxies = urllib.request.getproxies() or {}
@@ -226,6 +228,10 @@ class HttpDriver:
     # ------------------------------------------------------------ 基础设施
     def available(self):
         return bool(self.cookie)
+
+    def http_available(self):
+        """本轮 HTTP 正文路径是否还可用（403 后为 False，避免逐篇撞风控）。"""
+        return bool(self.cookie) and not self._http_blocked
 
     def close(self):
         """释放连接池里所有空闲连接（引擎关停时调用）。"""
@@ -862,7 +868,12 @@ class HttpDriver:
             except Exception as error:  # noqa: BLE001
                 self._log("正文接口不可用（%s），改用内容页 SSR" % error, level="warn")
 
-        html = self._get_html(url, kind="detail")
+        try:
+            html = self._get_html(url, kind="detail")
+        except SignatureRequired:
+            self._http_blocked = True
+            self._log("HTTP 内容页被 403/风控拦截，本轮其余正文改用浏览器模式（不再逐篇重试 HTTP）", level="warn")
+            raise
         state = _initial_state(html)
         payload = _entity_from_state(state, kind, item_id)
         if payload and payload.get("content"):

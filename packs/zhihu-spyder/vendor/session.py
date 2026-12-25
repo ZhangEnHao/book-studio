@@ -457,7 +457,14 @@ class ZhihuSession:
         except Exception:
             return False
         markers = ("验证码登录", "密码登录", "扫码登录")
-        return sum(1 for m in markers if m in text) >= 2 and "退出" not in text
+        if "退出" in text:
+            return False
+        if sum(1 for m in markers if m in text) >= 2:
+            return True
+        # 风控/安全验证页：别把它当成普通正文页继续往下解析（否则会写出 200 空正文）
+        risk_markers = ("安全验证", "请完成验证", "人机验证", "访问过于频繁", "操作过于频繁",
+                        "请求过于频繁", "账号受限", "异常流量", "请求异常已被安全策略拦截")
+        return any(m in text for m in risk_markers)
 
     def ssr_entities(self, page):
         """从当前页的 js-initialData 里取实体表。"""

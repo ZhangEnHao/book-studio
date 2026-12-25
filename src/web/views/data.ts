@@ -21,7 +21,7 @@ export function mountDataView(ctx: ViewContext): ViewInstance {
   let total = 0;
   let page = 1;
   let pageSize = 60;
-  let query = { q: '', kind: '', topic: '', sort: 'voteup', dir: 'desc', minVote: '0' };
+  let query = { q: '', kind: '', topic: '', sort: 'voteup', dir: 'desc', minVote: '0', failed: '' };
   let selected: ItemRecord | null = null;
   let mode: 'items' | 'topics' = 'items';
   let lastMode: 'items' | 'topics' | '' = '';
@@ -117,11 +117,13 @@ export function mountDataView(ctx: ViewContext): ViewInstance {
       render();
     });
 
+    const failedCount = overview?.failedCount ?? 0;
     const stats = overview
       ? el(
           'div',
           { class: 'row' },
           el('span', { class: 'chip' }, `条目 ${overview.itemCount}`),
+          failedCount ? el('span', { class: 'chip error' }, `正文失败 ${failedCount} · 待补抓`) : null,
           el('span', { class: 'chip' }, `含评论 ${overview.withComments}`),
           el('span', { class: 'chip' }, `图片 ${overview.imageCount} · ${fmtBytes(overview.imageBytes)}`),
           el('span', { class: 'chip accent' }, `主题 ${overview.topics.length}`),
@@ -138,6 +140,22 @@ export function mountDataView(ctx: ViewContext): ViewInstance {
         modeTopics,
         el('div', { style: 'flex:1' }),
         stats,
+        failedCount
+          ? buildButton('补抓失败项', 'primary', async () => {
+              try {
+                const running = state.tasks.activeRuns?.some((entry) => entry.taskId === taskId);
+                if (running) {
+                  ctx.toast('这个任务正在运行，等它结束再补抓', 'warn');
+                  return;
+                }
+                await api.repairFailed(taskId as string);
+                await api.runTask(taskId as string);
+                ctx.toast(`已标注 ${failedCount} 篇失败正文，正在补抓（进度见运行日志）`, 'info');
+              } catch (error) {
+                ctx.toast(`补抓失败：${(error as Error).message}`, 'error');
+              }
+            })
+          : null,
         buildButton('刷新', '', () => {
           overview = null;
           void ensureTask(state);
@@ -242,7 +260,26 @@ export function mountDataView(ctx: ViewContext): ViewInstance {
       void loadPage();
     });
 
-    const filters = el('div', { class: 'row', style: 'margin-bottom:10px' }, searchInput, kindSelect, topicSelect, sortSelect);
+    const failedOnly = el(
+      'button',
+      { class: `btn sm${query.failed === '1' ? ' primary' : ''}` },
+      `仅看失败${overview?.failedCount ? `（${overview.failedCount}）` : ''}`,
+    );
+    on(failedOnly, 'click', () => {
+      query = { ...query, failed: query.failed === '1' ? '' : '1' };
+      page = 1;
+      void loadPage();
+    });
+
+    const filters = el(
+      'div',
+      { class: 'row', style: 'margin-bottom:10px' },
+      searchInput,
+      kindSelect,
+      topicSelect,
+      sortSelect,
+      failedOnly,
+    );
 
     const table = el('table', { class: 'data' });
     /*
@@ -280,7 +317,10 @@ export function mountDataView(ctx: ViewContext): ViewInstance {
     for (const row of rows) {
       const tr = el(
         'tr',
-        { class: selected?.id === row.id ? 'selected' : '' },
+        {
+          class: `${selected?.id === row.id ? 'selected' : ''}${row.failed ? ' failed' : ''}`.trim(),
+          title: row.failed ? '正文抓取失败，下次运行会自动补抓' : '',
+        },
         el('td', {}, row.kind === 'answer' ? '回答' : '文章'),
         // title 属性兜住被省略号裁掉的标题（列宽固定后必然会有裁切）
         el('td', { class: 'wrap', title: row.title || '' }, row.title || '(无标题)'),
@@ -322,6 +362,7 @@ export function mountDataView(ctx: ViewContext): ViewInstance {
       el('h3', { class: 'ellipsis', style: 'max-width:60%' }, item.title || '(无标题)'),
       el('div', { class: 'spacer' }),
       el('span', { class: 'chip' }, item.kind === 'answer' ? '回答' : '文章'),
+      item.status === 'failed' || !item.bodyMd.trim() ? el('span', { class: 'chip error' }, '正文抓取失败') : null,
       el('span', { class: 'chip' }, item.topic ?? '未分类'),
       buildButton('清除', '', () => {
         selected = null;

@@ -34,7 +34,7 @@ function makeState(): BuildState {
     topics: [],
     warnings: [],
     offline: false,
-    stats: { fetched: 0, cached: 0, skipped: 0, commentFetched: 0, commentCached: 0 },
+    stats: { fetched: 0, cached: 0, skipped: 0, failed: 0, commentFetched: 0, commentCached: 0 },
     cancelled: false,
   };
 }

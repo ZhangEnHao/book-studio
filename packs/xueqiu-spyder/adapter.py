@@ -158,9 +158,27 @@ class Adapter:
         self.profile_cache = {}
         # 列表接口已带出的 status 原文；正文完整时可直接用，省掉逐篇联网请求。
         self.status_cache = {}
+        # 连续空正文计数：200 空正文也可能是风控，连续 3 篇即停本轮
+        self._empty_detail_streak = 0
 
     def bind(self, sink):
         self.sink = sink
+
+    def _blocked_error(self, reason="HTTP 567 安全策略拦截"):
+        message = (
+            "雪球暂时限制了本机访问（%s），本次抓取已停止；"
+            "请等待几小时后再试，或先用雪球 App 确认账号正常" % reason
+        )
+        self.sink and self.sink.log(message, level="warn", scope="detail")
+        return CrawlerError(message)
+
+    def _record_detail_body(self, body_md):
+        if (body_md or "").strip():
+            self._empty_detail_streak = 0
+            return
+        self._empty_detail_streak += 1
+        if self._empty_detail_streak >= 3:
+            raise self._blocked_error("连续 3 篇正文为空，疑似被风控")
 
     @staticmethod
     def _crawler_alive(crawler):
@@ -353,14 +371,7 @@ class Adapter:
             crawler = self._ensure_crawler()
             api = crawler.fetch_status_detail(item_id)
             if api and api.get("blocked"):
-                self.sink and self.sink.log(
-                    "雪球暂时限制了本机访问（HTTP 567），本次抓取已停止；请稍后再试或检查登录状态",
-                    level="warn", scope="detail",
-                )
-                raise CrawlerError(
-                    "雪球暂时限制了本机访问（HTTP 567 安全策略拦截），本次抓取已停止；"
-                    "请等待几小时后再试，或先用雪球 App 确认账号正常"
-                )
+                raise self._blocked_error(str(api.get("error") or "HTTP 567 安全策略拦截"))
             if api and api.get("ok"):
                 api_html = str(api.get("html") or api.get("text") or "")
                 api_md, api_images = skill_htmldown.html_to_markdown(api_html)
@@ -370,12 +381,15 @@ class Adapter:
                     route = "api"
             if route == "list":
                 detail = crawler.fetch_detail(url) or {}
+                if detail.get("blocked"):
+                    raise self._blocked_error(str(detail.get("error") or "HTTP 567 安全策略拦截"))
                 dom_html = str(detail.get("html") or "")
                 dom_md, dom_images = skill_htmldown.html_to_markdown(dom_html)
                 if dom_md.strip():
                     html, body_md, images = dom_html, dom_md, dom_images
                     title = title or str(detail.get("title") or "").strip()
                     route = "dom"
+        self._record_detail_body(body_md)
         if not body_md.strip():
             self.sink and self.sink.log("正文为空：%s" % url, level="warn", scope="detail")
         saved = []

@@ -62,6 +62,13 @@ class CoverFailed(RuntimeError):
 
 IMAGE_VARIANTS = ("_r.jpg", "_b.jpg", "_hd.jpg", "_xl.jpg", "_md.jpg", "_sd.jpg", "_xs.jpg", "_s.jpg", "_l.jpg")
 
+# 连续这么多篇抓不到正文，视为账号被风控（与宿主 item-health.ts 的阈值一致）
+RISK_CONTROL_EMPTY_LIMIT = 3
+
+
+class RiskControlError(CrawlerError):
+    """连续抓不到正文，判定为知乎风控；立刻停本轮，避免继续请求加重账号限制。"""
+
 
 def to_ms(value):
     """知乎时间字段有秒有毫秒，统一成毫秒。"""
@@ -181,6 +188,8 @@ class Adapter:
         self._image_pool_workers = 0
         # auto+cookie 但没配签名器时，评论接口一定走不通；记住一次，别每篇都回落并刷一条 warn
         self._http_comments_blocked = False
+        # 连续空正文计数：风控时立刻停本轮，不逐篇撞限制
+        self._empty_detail_streak = 0
 
     # ------------------------------------------------------------ 驱动选择
     @staticmethod
@@ -217,6 +226,18 @@ class Adapter:
 
     def _cookie_present(self):
         return bool((os.environ.get("ZHIHU_STUDIO_COOKIE") or "").strip())
+
+    def _record_detail_body(self, body_md):
+        """统计连续空正文；达到阈值立刻上抛，让引擎与宿主都能停下来保护账号。"""
+        if (body_md or "").strip():
+            self._empty_detail_streak = 0
+            return
+        self._empty_detail_streak += 1
+        if self._empty_detail_streak >= RISK_CONTROL_EMPTY_LIMIT:
+            raise RiskControlError(
+                "连续 %d 篇正文抓不到，疑似知乎账号被风控；已停止本轮抓取，"
+                "已抓到的缓存保留，请稍后再试或重新登录（不要连续重试）" % self._empty_detail_streak
+            )
 
     # ------------------------------------------------------------ 基础设施
     def bind(self, sink):
@@ -551,9 +572,11 @@ class Adapter:
         # ---------- HTTP 模式：走 SSR 内容页（不需要签名、不需要 Chrome）
         if mode == "http":
             driver = self._http()
-            if driver is not None:
+            # 内容页一旦判定 403/风控，本轮后续正文直接跳过 HTTP，不再逐篇白发一次请求
+            if driver is not None and getattr(driver, "http_available", lambda: driver.available())():
                 try:
                     payload = driver.item_detail(kind, item_id, url, image_mode=image_mode, assets_dir=assets_dir)
+                    self._record_detail_body(payload.get("bodyMd") or "")
                     images = []
                     if image_mode != "none" and assets_dir:
                         image_urls = _extract_image_urls(payload.get("bodyMd") or "")
@@ -563,7 +586,7 @@ class Adapter:
                     payload["images"] = images
                     return {"item": payload}
                 except Exception as error:  # noqa: BLE001
-                    if self._forced_http(args):
+                    if isinstance(error, RiskControlError) or self._forced_http(args):
                         raise
                     self.sink.log(
                         "HTTP 模式取正文失败（%s），回落到浏览器模式" % error, level="warn", scope="driver"
@@ -585,6 +608,7 @@ class Adapter:
         filled, route = crawler.fetch_detail(item)
         html = filled.get("content_html") or ""
         body_md, images = skill_htmldown.html_to_markdown(html)
+        self._record_detail_body(body_md)
 
         saved = []
         if image_mode != "none" and images and assets_dir:

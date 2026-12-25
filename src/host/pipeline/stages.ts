@@ -42,6 +42,7 @@ import { applyTopLimit, DEFAULT_SORT, describeSort, flatTopic, makeComparator, s
 import { emitEpub, emitText } from './emit.js';
 import { CancelledError, type BuildState, type StageDef, type StageHooks } from './registry.js';
 import { WorkspaceStore, bookRootFor, findWorkspaceByTarget, sanitizeComments, AVATAR_FILE, COVER_FILE } from '../workspace/store.js';
+import { RISK_CONTROL_EMPTY_LIMIT, RISK_CONTROL_MESSAGE, isFailedItem, markItemFailed, normalizeItemHealth, usableBody } from '../workspace/item-health.js';
 import { nowString, plainText, timeString } from '../util/text.js';
 import { ensureDir, readJson, readJsonSync, writeJsonAtomic } from '../util/fsx.js';
 import { probePython } from '../engine/packs.js';
@@ -105,12 +106,18 @@ export function bindEngineEvents(
   };
 }
 
-/** 有限并发映射（保持结果顺序）。 */
-async function mapPool<T, R>(items: T[], concurrency: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+/** 有限并发映射（保持结果顺序）；`shouldStop` 为真时不再启动新条目。 */
+async function mapPool<T, R>(
+  items: T[],
+  concurrency: number,
+  fn: (item: T, index: number) => Promise<R>,
+  shouldStop: () => boolean = () => false,
+): Promise<R[]> {
   const results = new Array<R>(items.length);
   let cursor = 0;
   const worker = async (): Promise<void> => {
     for (;;) {
+      if (shouldStop()) return;
       const index = cursor;
       cursor += 1;
       if (index >= items.length) return;
@@ -347,6 +354,10 @@ const detailStage: StageDef = {
     const total = pending.length;
     const concurrency = Math.max(1, state.settings.detailConcurrency || 1);
     let done = 0;
+    // 风控急停：连续抓不到正文（200 空 body / 风控页）说明账号已受限，
+    // 再逐篇请求只会加重限制；连续失败达到阈值就停本轮，缓存保留、失败项下次补抓。
+    let consecutiveEmpty = 0;
+    let riskControlStopped = false;
     // 万级篇目下「每 5 篇才报一次」会让顶栏百分比几十分钟不动；
     // 改成按时间节流：缓存命中再快也至少半秒刷一次，联网抓取每篇都立刻可见。
     let lastReportAt = 0;
@@ -365,10 +376,14 @@ const detailStage: StageDef = {
 
     const records = await mapPool(pending, concurrency, async (ref) => {
       hooks.throwIfCancelled();
-      const cached = await store.loadItem(ref.kind, ref.id);
-      const hasBody = (cached?.bodyMd ?? '').trim().length > 0;
+      if (riskControlStopped) return null;
+      const loaded = await store.loadItem(ref.kind, ref.id);
+      // 旧缓存里的占位正文在这里顺手归一成明确失败标记，避免继续被当作可用正文。
+      const cached = loaded ? normalizeItemHealth(loaded) : null;
+      if (cached && cached !== loaded) await store.saveItem(cached);
+      const hasBody = !isFailedItem(cached);
 
-      // 离线重排版：只读缓存，绝不联网（缺哪篇就跳过，不编造正文）
+      // 离线重排版：只读缓存，绝不联网（缺哪篇或失败就跳过，不编造正文）
       if (state.offline) {
         if (cached && hasBody) {
           state.stats.cached += 1;
@@ -381,9 +396,8 @@ const detailStage: StageDef = {
         return cached && hasBody ? cached : null;
       }
 
-      // 增量续爬的要点：**已经归档过的正文不再重抓**。
-      // 旧实现把 incremental 理解反了（「1 小时内抓过的也要重抓」），
-      // 结果每次增量都把上百篇正文重打一遍，既慢又容易被风控。
+      // 增量续爬的要点：**已经归档过的正文不再重抓**，但「正文抓取失败」的必须补抓。
+      // 旧实现只看 bodyMd 非空，把风控时的占位文字当成成功缓存，471 篇正文再也不会重试。
       const keepCached = cached && hasBody && !task.force;
       if (keepCached) {
         // 旧缓存没有专栏归属；重跑时若列表带出了它，就顺手补到条目上，不额外联网。
@@ -439,25 +453,38 @@ const detailStage: StageDef = {
       };
       const column = normalizeColumn(payload.column ?? ref.column ?? cached?.column);
       if (column) record.column = column;
-      if (!record.bodyMd.trim()) {
-        record.bodyMd = '（正文未能抓取，请打开原文链接查看）';
-        record.warnings = [...(record.warnings ?? []), '正文为空'];
-        state.logger.warn(`正文为空：${record.kind} ${record.id}`, { itemId: record.id });
-      }
       if (cached?.topic) record.topic = cached.topic;
-      await store.saveItem(record);
+      const failed = !usableBody(record.bodyMd);
+      const finalRecord: ItemRecord = failed ? markItemFailed(record) : record;
+      if (failed) {
+        state.stats.failed += 1;
+        consecutiveEmpty += 1;
+        state.logger.warn(`正文为空：${finalRecord.kind} ${finalRecord.id}`, { itemId: finalRecord.id });
+      } else {
+        consecutiveEmpty = 0;
+      }
+      await store.saveItem(finalRecord);
       state.stats.fetched += 1;
       done += 1;
+      if (consecutiveEmpty >= RISK_CONTROL_EMPTY_LIMIT) {
+        riskControlStopped = true;
+        state.riskControlStopped = true;
+        const hint = RISK_CONTROL_MESSAGE.replace('%d', String(consecutiveEmpty));
+        state.logger.warn(hint, { scope: 'risk-control' });
+        state.warnings.push(hint);
+      }
       reportDetail(done === total);
-      return record;
-    });
+      return finalRecord;
+    }, () => riskControlStopped);
 
     state.items = records.filter((record): record is ItemRecord => Boolean(record));
     await store.flushIndex();
-    hooks.report('success', {
+    hooks.report(riskControlStopped ? 'partial' : 'success', {
       done,
       total,
-      message: `正文 ${state.items.length} 篇（新抓 ${state.stats.fetched} / 缓存 ${state.stats.cached}）`,
+      message: `正文 ${state.items.length} 篇（新抓 ${state.stats.fetched} / 缓存 ${state.stats.cached}${
+        riskControlStopped ? ` / 风控急停，${state.stats.failed} 篇待补抓` : ''
+      }）`,
     });
   },
 };
@@ -553,7 +580,14 @@ function buildCommentNote(result: { scanned?: number; total?: number; authorRepl
 const dedupeStage: StageDef = {
   id: 'dedupe',
   async run(state, hooks) {
-    const result = dedupeItems(state.items);
+    const failed = state.items.filter((item) => isFailedItem(item));
+    if (failed.length) {
+      state.warnings.push(
+        `有 ${failed.length} 篇正文抓取失败（占位内容未写入书稿），下次运行会自动补抓`,
+      );
+      state.logger.warn(`跳过 ${failed.length} 篇正文抓取失败的条目，不写进书稿`);
+    }
+    const result = dedupeItems(state.items.filter((item) => !isFailedItem(item)));
     for (const drop of result.dropped) {
       state.logger.info(
         `除重（${drop.reason}）：保留「${drop.winnerTitle.slice(0, 20)}」，丢弃「${drop.loserTitle.slice(0, 20)}」`,
@@ -561,7 +595,7 @@ const dedupeStage: StageDef = {
     }
     state.items = result.kept;
     hooks.report('success', {
-      message: `去掉 ${result.dropped.length} 条重复，剩 ${state.items.length} 条`,
+      message: `去掉 ${result.dropped.length} 条重复，剩 ${state.items.length} 条${failed.length ? `（另有 ${failed.length} 篇正文失败待补抓）` : ''}`,
     });
   },
 };
