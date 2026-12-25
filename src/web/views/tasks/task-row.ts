@@ -63,7 +63,6 @@ export interface TaskRowView {
 export interface TaskRowHandlers {
   onEdit(task: TaskConfig): void;
   onRecognize(task: TaskConfig): void;
-  onPreview(task: TaskConfig): void;
   onRun(task: TaskConfig): void;
   onCancel(task: TaskConfig): void;
   onRebuild(task: TaskConfig): void;
@@ -110,7 +109,6 @@ export function createTaskRow(model: TaskRowModel, handlers: TaskRowHandlers): T
     { class: 'actions' },
     button('编辑', '', () => handlers.onEdit(config)),
     button('识别链接', '', () => handlers.onRecognize(config)),
-    button('预览清单', '', () => handlers.onPreview(config)),
     model.running ? cancelButton : runButton,
     button('重新排版', '', () => handlers.onRebuild(config)),
     button('打开目录', '', () => handlers.onOpenDir(config)),

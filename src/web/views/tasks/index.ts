@@ -14,7 +14,6 @@
  * 3. 配置放到右侧抽屉，页面不再有「提示写在左侧」的常驻空态卡。
  */
 import type { TaskConfig } from '../../../shared/contracts.js';
-import { kindLabel } from '../../../shared/naming.js';
 import { api } from '../../api.js';
 import { createButton } from '../../components/button.js';
 import { createDrawer, type DrawerHandle } from '../../components/drawer.js';
@@ -63,7 +62,6 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
       openEditor(TaskDraft.fromSaved(task));
       void recognize();
     },
-    onPreview: (task: TaskConfig) => void preview(task),
     onRun: (task: TaskConfig) => void runTask(task.id),
     onCancel: (task: TaskConfig) => void cancelTask(task.id),
     onRebuild: (task: TaskConfig) => void rebuild(task.id),
@@ -249,21 +247,6 @@ export function mountTasksView(ctx: ViewContext): ViewInstance {
     } finally {
       busy = false;
       refreshDrawerChrome(); // 恢复按钮可用状态
-    }
-  }
-
-  async function preview(task: TaskConfig): Promise<void> {
-    busy = true;
-    try {
-      const result = await api.preview(task.id);
-      const counts = Object.entries(result.kinds)
-        .map(([kind, count]) => `${kindLabel(kind)} ${count}`)
-        .join(' / ');
-      ctx.toast(`清单：${result.items.length} 条（${counts}）`, 'info');
-    } catch (error) {
-      ctx.toast(`预览失败：${(error as Error).message}`, 'error');
-    } finally {
-      busy = false;
     }
   }
 
