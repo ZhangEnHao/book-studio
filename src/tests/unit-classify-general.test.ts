@@ -141,12 +141,36 @@ test('只有正文命中时需达到更高门槛；标题有信号则不受该�
 test('分类签名覆盖新增的规则字段', () => {
   const rules = loadClassifyRules();
   const signature = classifySignature(rules);
-  assert.match(signature, /"classifier":12/);
+  assert.match(signature, /"classifier":13/);
   assert.notEqual(classifySignature({ ...rules, bodyWeight: 1 }), signature);
   assert.notEqual(classifySignature({ ...rules, bodyOnlyMinScore: 99 }), signature);
+  assert.notEqual(classifySignature({ ...rules, domains: [] }), signature);
   const changed = {
     ...rules,
     topics: rules.topics.map((topic, index) => (index === 0 ? { ...topic, titleOnly: ['测试专属词'] } : topic)),
   };
   assert.notEqual(classifySignature(changed), signature);
+});
+
+test('两段式领域闸口：领域命中时只在候选主题里打分，标题句式仍全局优先', () => {
+  const rules = {
+    ...loadClassifyRules(),
+    domains: [
+      { domain: '法律', match: '违法|法律制裁', topics: ['法律'] },
+      { domain: '电商', match: '电商|网店', topics: ['电商', '副业'] },
+    ],
+    titlePatterns: [
+      { topic: '社会', match: '冠姓权', priority: 20 },
+      ...(loadClassifyRules().titlePatterns ?? []),
+    ],
+  };
+  const items = [
+    item('1', '员工加班没有加班费违法吗？', '公司 领导 同事 工作 薪资'),
+    item('2', '电商客服转岗电商运营岗位机会大吗？', '创业 副业 赚钱'),
+    item('3', '如果你是女生，你会在意孩子的冠姓权吗？', ''),
+  ];
+  const result = buildTopics(items, undefined, rules);
+  assert.equal(result.assignments.get('1')?.topic, '法律');
+  assert.equal(result.assignments.get('2')?.topic, '电商');
+  assert.equal(result.assignments.get('3')?.topic, '社会');
 });

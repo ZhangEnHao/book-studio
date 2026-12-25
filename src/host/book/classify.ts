@@ -18,8 +18,8 @@ import { discoverWords, type DiscoverOptions } from './discover.js';
 import { orderSeriesItems, planSeries } from './series.js';
 
 export const OTHER_TOPIC = '其他';
-/** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀；4=单词主题 + 新词发现兜底；5=平台/写作分层 + 发现层标题准入；6=自动发现仅候选、人工表才建主题；7=语料 IDF 加权；8=标题句式规则 + 置信度门槛；9=标题专属词 + 正文降权/饱和计数；10=知乎专栏归属成组 + 篇章叙述顺序（含缺号篇章的唯一补全）；11=知乎专栏按专栏名一律成类，不限同一专栏的篇数；12=编号前缀连载（主干+序号）成组并支持「的」/空格归一。 */
-export const CLASSIFIER_VERSION = 12;
+/** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀；4=单词主题 + 新词发现兜底；5=平台/写作分层 + 发现层标题准入；6=自动发现仅候选、人工表才建主题；7=语料 IDF 加权；8=标题句式规则 + 置信度门槛；9=标题专属词 + 正文降权/饱和计数；10=知乎专栏归属成组 + 篇章叙述顺序（含缺号篇章的唯一补全）；11=知乎专栏按专栏名一律成类，不限同一专栏的篇数；12=编号前缀连载（主干+序号）成组并支持「的」/空格归一；13=两段式领域闸口：标题句式仍全局优先，关键词打分按领域限制候选主题。 */
+export const CLASSIFIER_VERSION = 13;
 /** 归入具体主题所需的最低分（规则文件里的 `minScore` 才是权威值，这里只作默认）。 */
 export const MIN_SCORE = 3;
 
@@ -49,6 +49,8 @@ export interface ClassifyRules {
   strongKeywords: string[];
   /** 标题句式规则：命中后优先于关键词打分，适合“如何评价作品”这类明确问法。 */
   titlePatterns?: Array<{ topic: string; match: string; priority?: number }>;
+  /** 两段式领域闸口：标题命中某领域后，只在列出的主题里做关键词打分；句式规则仍全局优先。 */
+  domains?: Array<{ domain: string; match: string; topics: string[] }>;
   /**
    * keywords 同时用于标题与正文；titleOnly 只用于标题。
    * 像「学习」「孩子」「关注」这类词放在正文里到处都是，只适合判断标题主题。
@@ -128,6 +130,7 @@ export function classifySignature(rules: ClassifyRules): string {
     bodyOnlyMinScore: rules.bodyOnlyMinScore ?? 0,
     strongKeywords: rules.strongKeywords,
     titlePatterns: rules.titlePatterns ?? [],
+    domains: rules.domains ?? [],
     topics: rules.topics.map(({ name, keywords, titleOnly }) => [name, keywords, titleOnly ?? []]),
   });
 }
@@ -282,12 +285,30 @@ function evidenceInCorpus(title: string, body: string, rules: ClassifyRules, sta
   return scores;
 }
 
+/**
+ * 两段式领域闸口：标题命中某领域时，只在列出的主题里做关键词打分。
+ * 闸口里的主题必须都在当前规则里（单本覆盖或测试自定义词表可能只有少数主题，此时忽略闸口）。
+ */
+function findDomainTopics(title: string, rules: ClassifyRules): Set<string> | undefined {
+  const known = new Set(rules.topics.map((topic) => topic.name));
+  for (const gate of rules.domains ?? []) {
+    if (!gate.topics.every((name) => known.has(name))) continue;
+    try {
+      if (new RegExp(gate.match, 'i').test(title ?? '')) return new Set(gate.topics);
+    } catch {
+      // 坏正则不能让整轮任务失败，跳过即可。
+    }
+  }
+  return undefined;
+}
+
 function classifyTextInCorpus(
   title: string,
   body: string,
   minScore: number | undefined,
   rules: ClassifyRules,
   stats: CorpusStats,
+  allowed?: Set<string>,
 ): [string, number] {
   const evidence = evidenceInCorpus(title, body, rules, stats);
   const floor = minScore ?? rules.minScore ?? 3;
@@ -296,6 +317,7 @@ function classifyTextInCorpus(
   let secondScore = 0;
   let bestTitle = 0;
   for (const topic of rules.topics) {
+    if (allowed && !allowed.has(topic.name)) continue;
     const hit = evidence[topic.name] ?? { title: 0, body: 0, total: 0 };
     const score = hit.total;
     if (score > bestScore) {
@@ -447,10 +469,12 @@ export function buildTopics(
       assignments.set(id, { topic: item.topic, score: 0, series: seat.name });
       continue;
     }
+    // 标题句式规则仍全局优先；只有进入关键词打分时才按领域闸口收窄候选。
     const patternTopic = matchTitlePattern(item.title ?? '', rules);
+    const allowed = findDomainTopics(item.title ?? '', rules);
     const [topic, score] = patternTopic
       ? [patternTopic, minScore ?? rules.minScore ?? 4]
-      : classifyTextInCorpus(item.title ?? '', bodyOf(item), minScore, rules, corpus);
+      : classifyTextInCorpus(item.title ?? '', bodyOf(item), minScore, rules, corpus, allowed);
     item.topic = topic;
     assignments.set(id, { topic, score });
     const bucket = byTopic.get(topic) ?? [];
