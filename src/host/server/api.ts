@@ -148,19 +148,6 @@ export function buildRouter(deps: ApiDeps): Router {
     return ok(result);
   });
 
-  /**
-   * 把历史「占位正文」升级成明确的失败标记（清掉占位文字、写 status=failed）。
-   * 下次运行会自动补抓这些条目；本来就没有失败项时是幂等的。
-   */
-  router.post('/api/tasks/:id/repair-failed', async (ctx) => {
-    const store = await tasks.workspaceFor(ctx.params.id as string);
-    if (!store) return fail('NO_STORE', '该任务还没有本地数据');
-    const fixed = await store.repairFailedItems();
-    const failed = (await store.overview()).failedCount ?? 0;
-    logs.append('info', `已标注 ${fixed} 篇正文抓取失败，当前共 ${failed} 篇待补抓（下次运行会自动重试）`, { source: 'ui' });
-    return ok({ fixed, failed });
-  });
-
   /** 离线重排版：用工作区已有数据重跑分类/排序/成书。 */
   router.post('/api/tasks/:id/rebuild', async (ctx) => {
     const body = await ctx.json<{ force?: boolean; sort?: TaskConfig['sort'] }>();

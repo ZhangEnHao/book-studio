@@ -163,6 +163,7 @@ const responses: Record<string, unknown> = {
       articlesCount: 3,
     },
     itemCount: 11,
+    failedCount: 2,
     withComments: 2,
     imageCount: 11,
     imageBytes: 1024,
@@ -1266,6 +1267,19 @@ test('数据视图：概览 + 列表 + 详情', async () => {
   assert.ok(row, '应有数据行');
   row.fire('click');
   await sleep(20);
+});
+
+test('数据视图：失败项只提示与筛选，补抓统一走任务页的增量更新', async () => {
+  const view = views.data.mountDataView(ctx as never);
+  const element = asElement(view.root);
+  view.update((store as unknown as { state: never }).state);
+  await sleep(40);
+
+  const buttons = element.querySelectorAll('button').map((button) => button.textContent ?? '');
+  assert.ok(!buttons.includes('补抓失败项'), '数据浏览页不该另起一个补抓按钮打断操作动线');
+  assert.ok(buttons.some((text) => text.includes('仅看失败')), '仍应能筛出失败项查看');
+  const chips = element.querySelectorAll('.chip').map((chip) => chip.textContent ?? '');
+  assert.ok(chips.some((text) => text.includes('正文失败 2') && text.includes('增量更新')), '失败提示应指引用增量更新补抓');
 });
 
 test('数据视图：分类编辑能切回内容列表，且能选每页条数', async () => {

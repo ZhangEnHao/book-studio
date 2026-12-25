@@ -257,5 +257,5 @@ export function primaryAction(config: TaskConfig, runtime?: TaskRuntime): Primar
   if (config.full || !config.incremental) {
     return { label: '全量重抓', hint: '不沿用增量断点，从头翻清单并重新抓取' };
   }
-  return { label: '增量更新', hint: '只补新发布的内容，已有缓存继续用' };
+  return { label: '增量更新', hint: '补新发布的内容与上次失败的正文，已有缓存继续用' };
 }

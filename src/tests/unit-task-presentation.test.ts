@@ -63,6 +63,7 @@ test('主按钮：没跑过叫「开始」，跑过的默认说「增量更新�
   const completed = primaryAction(config(), runtime('success'));
   assert.equal(completed.label, '增量更新');
   assert.match(completed.hint, /只补新发布|已有缓存/);
+  assert.match(completed.hint, /失败/, '增量更新应说明会补抓上次失败的正文');
   assert.equal(primaryAction(config(), runtime('interrupted')).label, '增量更新', '中断过的任务缓存还在，可增量继续');
 
   assert.equal(primaryAction(config({ incremental: false }), runtime('success')).label, '全量重抓');

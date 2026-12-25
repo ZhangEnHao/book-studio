@@ -123,7 +123,7 @@ export function mountDataView(ctx: ViewContext): ViewInstance {
           'div',
           { class: 'row' },
           el('span', { class: 'chip' }, `条目 ${overview.itemCount}`),
-          failedCount ? el('span', { class: 'chip error' }, `正文失败 ${failedCount} · 待补抓`) : null,
+          failedCount ? el('span', { class: 'chip error' }, `正文失败 ${failedCount} · 增量更新时补抓`) : null,
           el('span', { class: 'chip' }, `含评论 ${overview.withComments}`),
           el('span', { class: 'chip' }, `图片 ${overview.imageCount} · ${fmtBytes(overview.imageBytes)}`),
           el('span', { class: 'chip accent' }, `主题 ${overview.topics.length}`),
@@ -140,22 +140,6 @@ export function mountDataView(ctx: ViewContext): ViewInstance {
         modeTopics,
         el('div', { style: 'flex:1' }),
         stats,
-        failedCount
-          ? buildButton('补抓失败项', 'primary', async () => {
-              try {
-                const running = state.tasks.activeRuns?.some((entry) => entry.taskId === taskId);
-                if (running) {
-                  ctx.toast('这个任务正在运行，等它结束再补抓', 'warn');
-                  return;
-                }
-                await api.repairFailed(taskId as string);
-                await api.runTask(taskId as string);
-                ctx.toast(`已标注 ${failedCount} 篇失败正文，正在补抓（进度见运行日志）`, 'info');
-              } catch (error) {
-                ctx.toast(`补抓失败：${(error as Error).message}`, 'error');
-              }
-            })
-          : null,
         buildButton('刷新', '', () => {
           overview = null;
           void ensureTask(state);
