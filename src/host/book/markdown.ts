@@ -329,6 +329,53 @@ export function rewriteImageUrls(markdown: string, mapping: Record<string, strin
   return out;
 }
 
+const RE_IMAGE_ONLY_LINE = /^[ \t]*!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)[ \t]*$/;
+
+/**
+ * 折叠「同一位置连插两次」的相同图片（只处理相邻的同图，正文隔开的复用保留）。
+ *
+ * 旧缓存里有些 HTTP-SSR 正文把懒加载图与 noscript 兜底图各转了一次，
+ * 直接渲染就会在 EPUB / HTML / Markdown 里连出两张一模一样的图。
+ * 在排版阶段折叠一次，老数据不必重抓也能修好。
+ */
+export function collapseAdjacentDuplicateImages(markdown: string): string {
+  const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n');
+  const out: string[] = [];
+  let lastImageUrl: string | null = null;
+  let pendingBlank = 0;
+  let started = false;
+
+  const flushBlank = (): void => {
+    if (started) for (let i = 0; i < pendingBlank; i += 1) out.push('');
+    pendingBlank = 0;
+  };
+
+  for (const line of lines) {
+    const image = RE_IMAGE_ONLY_LINE.exec(line);
+    if (image) {
+      const url = image[1] ?? '';
+      if (url && url === lastImageUrl) {
+        pendingBlank = 0;
+        continue;
+      }
+      flushBlank();
+      out.push(line);
+      lastImageUrl = url;
+      started = true;
+      continue;
+    }
+    if (!line.trim()) {
+      if (started) pendingBlank += 1;
+      continue;
+    }
+    flushBlank();
+    out.push(line);
+    lastImageUrl = null;
+    started = true;
+  }
+  return out.join('\n');
+}
+
 /** 去掉没本地化的外部图片链接（避免电子书里出现死图）。 */
 export function stripExternalImages(markdown: string): string {
   return stripImages(markdown, /!\[[^\]]*\]\((?:https?:)?\/\/[^)]*\)/g);

@@ -1145,19 +1145,36 @@ def _to_ms(value):
 
 
 _TAG_RE = re.compile(r"<[^>]+>")
+_IMG_TAG_RE = re.compile(r"(?is)<img\b([^>]*)>")
+_IMG_ATTR_RE = re.compile(r"""([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+_IMG_SRC_KEYS = ("data-actualsrc", "data-original", "data-default-watermark-src", "data-src", "src")
+
+
+def _img_tag_to_markdown(match):
+    """一个 <img> 标签只转一张图：按懒加载属性优先级取一次地址，不重复出图。"""
+    attrs = {}
+    for key, double, single in _IMG_ATTR_RE.findall(match.group(1)):
+        attrs[key.lower()] = double or single
+    url = ""
+    for key in _IMG_SRC_KEYS:
+        value = attrs.get(key, "").strip()
+        if value and not value.lower().startswith("data:"):
+            url = ("https:" + value) if value.startswith("//") else value
+            break
+    return "\n![](%s)\n" % url if url else ""
 
 
 def _html_to_markdown(html):
     """极简 HTML → Markdown：够正文用，图片/公式交给上层再加工。"""
     text = html or ""
-    text = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", "", text)
+    # <noscript> 里的 <img> 是懒加载兜底图，和正文里的懒加载图是同一张：先整块摘掉，避免重复插图。
+    text = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", "", text)
     text = re.sub(r"(?i)<br\s*/?>", "\n", text)
     text = re.sub(r"(?i)</p>", "\n\n", text)
     text = re.sub(r"(?i)<h([1-6])[^>]*>", lambda m: "\n" + "#" * int(m.group(1)) + " ", text)
     text = re.sub(r"(?i)</h[1-6]>", "\n\n", text)
     text = re.sub(r"(?i)<li[^>]*>", "\n- ", text)
-    text = re.sub(r"(?i)<img[^>]*data-actualsrc=\"([^\"]+)\"[^>]*>", r"\n![](\1)\n", text)
-    text = re.sub(r"(?i)<img[^>]*src=\"([^\"]+)\"[^>]*>", r"\n![](\1)\n", text)
+    text = _IMG_TAG_RE.sub(_img_tag_to_markdown, text)
     text = re.sub(r"(?i)<a[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>", r"[\2](\1)", text, flags=re.S)
     text = re.sub(r"(?i)<(strong|b)[^>]*>", "**", text)
     text = re.sub(r"(?i)</(strong|b)>", "**", text)

@@ -6,7 +6,15 @@
  */
 import type { BookMeta, CommentNode, ItemRecord, RankRow } from '../../shared/contracts.js';
 import { buildFilename, cleanCommentText, quoteMd, timeString, yamlValue } from '../util/text.js';
-import { escapeAttr, escapeHtml, renderMarkdown, rewriteImageUrls, stripAllImages, stripExternalImages } from './markdown.js';
+import {
+  collapseAdjacentDuplicateImages,
+  escapeAttr,
+  escapeHtml,
+  renderMarkdown,
+  rewriteImageUrls,
+  stripAllImages,
+  stripExternalImages,
+} from './markdown.js';
 import type { TopicDraft } from './classify.js';
 import { DEFAULT_CSS } from './styles.js';
 import { coverArchivedLine, coverUpdatedLine } from './cover.js';
@@ -40,7 +48,7 @@ export function articleBodyMarkdown(item: ItemRecord, keepImages: boolean, image
     if (image.file) mapping[image.url] = `${imagePrefix}${image.file}`;
   }
   const rewritten = rewriteImageUrls(item.bodyMd ?? '', mapping);
-  return stripExternalImages(rewritten);
+  return collapseAdjacentDuplicateImages(stripExternalImages(rewritten));
 }
 
 function commentBlock(comment: CommentNode, depth: number, maxReplies?: number): string {

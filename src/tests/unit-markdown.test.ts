@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { escapeHtml, renderMarkdown, stripAllImages, stripExternalImages } from '../host/book/markdown.js';
+import { articleBodyMarkdown } from '../host/book/render.js';
 import { checkXmlBalance } from '../host/book/epub.js';
+import type { ItemRecord } from '../shared/contracts.js';
 
 test('转义：正文里的尖括号不会破坏结构', () => {
   const html = renderMarkdown('比较 a < b 且 c > d');
@@ -149,6 +151,30 @@ test('知乎正文的真实形态：公式与表情残留不炸', () => {
   const html = renderMarkdown(markdown);
   assert.equal(checkXmlBalance(html), null);
   assert.match(html, /<h3>结论<\/h3>/);
+});
+
+test('同一位置重复插入的同一张图只保留一张（旧缓存正文也能修好）', () => {
+  const url = 'https://picx.zhimg.com/50/v2-abc_720w.jpg?source=2c26e567';
+  const other = 'https://pic1.zhimg.com/50/v2-def_720w.jpg?source=2c26e567';
+  const item = {
+    id: '1',
+    kind: 'answer',
+    title: '示例',
+    url: 'https://www.zhihu.com/question/1/answer/1',
+    author: '作者',
+    createdAt: 0,
+    voteup: 0,
+    commentCount: 0,
+    bodyMd: `前面\n\n![](${url})\n\n![](${url})\n\n中间\n\n![](${other})\n\n![](${url})`,
+    images: [
+      { url, file: 'img-a.jpg' },
+      { url: other, file: 'img-b.jpg' },
+    ],
+    comments: [],
+  } as unknown as ItemRecord;
+  const body = articleBodyMarkdown(item, true, '../images/');
+  assert.equal(body, '前面\n\n![](../images/img-a.jpg)\n\n中间\n\n![](../images/img-b.jpg)\n\n![](../images/img-a.jpg)');
+  assert.equal((body.match(/img-a\.jpg/g) ?? []).length, 2, '正文里隔开的同一张图仍应保留');
 });
 
 test('XML 平衡检查能抓出未闭合标签', () => {
