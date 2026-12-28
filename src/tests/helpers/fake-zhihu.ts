@@ -36,6 +36,10 @@ export interface FakeZhihuOptions {
   repeatedPages?: number[];
   /** 「赞同」活动流里的混合内容样例（回答 + 文章）。 */
   liked?: FakeLikedItem[];
+  /** 专栏元信息；给出时启用 /api/v4/columns/<id> 与 /articles 路由（文章复用 items 里的条目）。 */
+  column?: { id: string; title: string; articlesCount?: number };
+  /** 模拟已注销账号：成员资料与回答列表返回 410 + 310000。 */
+  destroyedAuthor?: boolean;
 }
 
 export interface FakeLikedItem {
@@ -119,6 +123,61 @@ export async function startFakeZhihu(options: FakeZhihuOptions = {}): Promise<Fa
       sendJson({ error: { code: 10003, message: '请求参数异常，请升级客户端后重试。' } }, 403);
       return true;
     };
+
+    // ---------- 已注销账号：真实响应 410 + 310000（AccountDestroyError / UserRegulateError）
+    if (options.destroyedAuthor && path.startsWith('/api/v4/members/')) {
+      if (path.includes('/answers')) {
+        sendJson({ error: { message: '该账号已注销', code: 310000, name: 'AccountDestroyError' } }, 410);
+      } else if (path.includes('/questions')) {
+        sendJson({ error: { message: '该账号已注销', code: 310000, name: 'AccountDestroyError' } }, 410);
+      } else {
+        sendJson({ error: { code: 310000, name: 'UserRegulateError', message: '该账号已注销，主页无法访问' } }, 410);
+      }
+      return;
+    }
+
+    // ---------- 专栏
+    if (options.column) {
+      const columnInfo = /^\/api\/(?:v4\/)?columns\/([^/]+)$/.exec(path);
+      if (columnInfo) {
+        sendJson({
+          id: options.column.id,
+          title: options.column.title,
+          description: '专栏简介',
+          image_url: 'https://pic1.zhimg.com/v2-column.jpg',
+          articles_count: options.column.articlesCount ?? items.length,
+          followers: 42,
+        });
+        return;
+      }
+      const columnArticles = /^\/api\/v4\/columns\/([^/]+)\/articles$/.exec(path);
+      if (columnArticles) {
+        counts.json += 1;
+        const offset = Number(url.searchParams.get('offset') ?? '0');
+        const limit = Number(url.searchParams.get('limit') ?? '20');
+        const slice = items.slice(offset, offset + limit);
+        const exhausted = offset + slice.length >= items.length;
+        sendJson({
+          data: slice.map((item) => ({
+            id: item.id,
+            title: item.title,
+            created: item.created,
+            voteup_count: item.voteup,
+            comment_count: item.comments,
+            author: { name: '压力测试作者', url_token: authorToken },
+            column: { id: options.column!.id, title: options.column!.title },
+          })),
+          paging: {
+            is_end: exhausted,
+            totals: items.length,
+            next: exhausted
+              ? ''
+              : `${serverUrl()}/api/v4/columns/${options.column!.id}/articles?offset=${offset + limit}&limit=${limit}`,
+          },
+        });
+        return;
+      }
+    }
 
     // ---------- 用户资料
     if (path.startsWith('/api/v4/members/') && !path.includes('/answers') && !path.includes('/articles')) {

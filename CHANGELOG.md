@@ -25,6 +25,41 @@
 
 ## [未发布]
 
+### 2026-12-28 · feat(zhihu): 支持抓取知乎专栏（专栏链接 → 专栏文章合集）
+
+- **改了什么**
+    - 任务编辑器「内容类型」新增「知乎专栏（专栏下的全部文章）」；粘贴 `www.zhihu.com/column/<id>`、`zhuanlan.zhihu.com/column/<id>`、`zhuanlan.zhihu.com/<slug>` 链接后自动切到该类型。
+    - 专栏任务的识别、清单、正文、分类、排序、成书、EPUB 全链路可用；工作区目录带「的专栏」后缀，默认书名 `<专栏名>的知乎专栏文集`。
+    - HTTP 驱动（免 Chrome）与浏览器驱动两条路径都支持专栏；专栏接口 403/401 时仍按既有策略回落。
+- **为什么**
+    - 用户明确要求增加专栏支持；用户需要把一个专栏的文章按既有流水线整理成书。此前引擎只认作者目标，`profile.resolve` 只支持作者主页。
+    - 实现上复用文章详情/正文/评论/成书管线，专栏只解决「目标解析 + 专栏文章清单」两件事。
+- **影响面**
+    - 动了 `packs/zhihu-spyder/{pack.json,adapter.py,http_driver.py,vendor/config.py,vendor/zhihu_crawler.py}` 与宿主 `src/shared/{contracts,naming,packs}.ts`、`src/host/pipeline/stages.ts`、`src/host/workspace/store.ts`、`src/host/jobs/manager.ts`、`src/web/views/tasks/{task-editor,task-row}.ts`。
+    - `ContentSource` 增加 `'column'`，`ContentTypeId` 增加 `'zhihu_column'`（不改雪球已有的 `column` 选项）；旧任务、旧缓存与雪球引擎不受影响。知乎任务的内容类型下拉从 4 项变为 5 项。
+- **验证**
+    - Python：新增 `packs/zhihu-spyder/tests/test_http_driver_column.py`（`ColumnDriverTest` 3 项 + 销号 4 项）7 项通过。
+    - 宿主：新增 `integration-http-column.test.ts`（专栏全链路出 EPUB、已注销账号快速失败）2 项通过；`unit-multi-engine-selection` / `unit-naming` / `unit-multi-engine-ui` / `unit-ui-smoke` 62 项通过。
+    - 假知乎服务器新增 `/api/columns/<id>`、`/api/columns/<id>/articles` 路由与 `destroyedAuthor` 410 场景。
+- commit: 见 git log --grep '支持抓取知乎专栏'
+
+### 2026-12-28 · fix(zhihu): 已注销账号（410 / 310000）快速失败并明确提示
+
+- **改了什么**
+    - HTTP 驱动把 HTTP 410 或响应体 `error.code=310000`（`AccountDestroyError` / `UserRegulateError`）识别为终态，立刻抛出 `AccountDestroyed`，不再重试 3 次、不再回落 SSR。
+    - 错误提示改为「该账号已注销，知乎已不提供其历史回答（HTTP 410 / 310000）」，不再误导成「需要签名或登录」。
+    - `profile.resolve`、`source.list`、`item.detail` 中该错误都不再触发自动回落浏览器（`fatal=True`）。
+- **为什么**
+    - 用户用真实账号 `https://www.zhihu.com/people/975e91d7c7a5cdccba09d4176fa71ff7` 实测：`/api/v4/members/<token>`、`/answers`、`/questions` 全部 410 + 310000「该账号已注销」；旧代码把 410 当网络抖动重试 3 次，profile 回落到被 zse-ck 403 的主页，最终报「需要签名或登录」，把已注销说成用户登录态问题。
+    - zhihuhelp 的销号抓取原理（读 `/members/<token>/answers`）在当前知乎已失效，因此不新增销号任务类型，只做精确报错。
+- **影响面**
+    - 只改 `packs/zhihu-spyder/http_driver.py` 与 `adapter.py`；不新增任务类型、不改界面。404/403/429 等既有错误分类不变；`AccountDestroyed` 是 `HttpDriverError` 子类。
+- **验证**
+    - `test_http_driver_column.py::AccountDestroyedTest` 4 项：410 + 310000 不重试且不回退 SSR；405 无 body 也识别；403 + 310000 也识别。
+    - `integration-http-column.test.ts` 第二项：已注销账号任务 `failure`、提示含「已注销」、不含「需要签名或登录」、资料接口只请求 1 次。
+    - 真实账号实测（本机 Cookie）：`/api/v4/members/<token>` 与 `/answers` 返回 410/310000。
+- commit: 见 git log --grep '已注销账号'
+
 ### 2026-12-25 · feat(book): EPUB 按实际体积自动分卷，支持微信读书导入；HTML 保持一整本
 
 - **改了什么**

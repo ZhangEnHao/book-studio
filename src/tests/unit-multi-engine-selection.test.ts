@@ -4,11 +4,14 @@ import test from 'node:test';
 import type { PackManifest, TaskConfig } from '../shared/contracts.js';
 import {
   contentTypesForPack,
+  contentTypeOfTask,
   defaultPackId,
   detectPackIdFromTarget,
+  isColumnTargetUrl,
   listKindsForTask,
   resolvePackId,
 } from '../shared/packs.js';
+import { defaultBookTitle } from '../shared/naming.js';
 
 const ZHIHU: PackManifest = {
   id: 'zhihu-spyder',
@@ -18,7 +21,7 @@ const ZHIHU: PackManifest = {
   runtime: { command: ['{python}', '-u', 'engine.py'] },
   urlPatterns: ['^https?://(?:www\\.)?zhihu\\.com/', '^https?://zhuanlan\\.zhihu\\.com/'],
   capabilities: {
-    sources: ['author_answers', 'author_articles', 'author_liked'],
+    sources: ['author_answers', 'author_articles', 'author_liked', 'column'],
     features: ['browser_login', 'auth_status', 'profile', 'images', 'cover'],
   },
 };
@@ -68,7 +71,7 @@ test('默认引擎选支持赞同的旧引擎，不让按字母排前面的新�
 test('每个引擎只展示自己支持的内容类型', () => {
   assert.deepEqual(
     contentTypesForPack(ZHIHU).map((option) => option.id),
-    ['answer', 'article', 'mix', 'liked'],
+    ['answer', 'article', 'mix', 'liked', 'zhihu_column'],
   );
   assert.deepEqual(
     contentTypesForPack(XUEQIU).map((option) => option.id),
@@ -91,4 +94,20 @@ test('根据链接自动识别引擎：雪球链接选雪球，知乎链接选�
   assert.equal(detectPackIdFromTarget('https://zhuanlan.zhihu.com/p/123', packs), 'zhihu-spyder');
   assert.equal(detectPackIdFromTarget('1720252828', packs), '');
   assert.equal(detectPackIdFromTarget('治雨', packs), '');
+});
+
+test('知乎专栏是独立内容类型：来源 column、清单 kind=column、默认书名带专栏文集', () => {
+  const option = contentTypesForPack(ZHIHU).find((entry) => entry.id === 'zhihu_column');
+  assert.ok(option, '知乎引擎应提供专栏内容类型');
+  assert.equal(option?.source, 'column');
+  assert.deepEqual(option?.kinds, ['article']);
+  assert.equal(option?.listKind, 'column');
+  assert.deepEqual(listKindsForTask(task({ contentType: 'zhihu_column', source: 'column', kinds: ['article'] }), ZHIHU), ['column']);
+  assert.equal(defaultBookTitle('我的专栏', ['article'], 'column', '知乎'), '我的专栏的知乎专栏文集');
+  assert.equal(contentTypeOfTask(task({ contentType: 'zhihu_column', source: 'column', kinds: ['article'] }), ZHIHU).id, 'zhihu_column');
+  // 专栏链接只有知乎引擎认识，且雪球不因此出现知乎专栏选项
+  assert.equal(isColumnTargetUrl('https://www.zhihu.com/column/zhuanlan-c1'), true);
+  assert.equal(isColumnTargetUrl('https://zhuanlan.zhihu.com/my-column'), true);
+  assert.equal(isColumnTargetUrl('https://zhuanlan.zhihu.com/p/700056180'), false);
+  assert.equal(contentTypesForPack(XUEQIU).some((entry) => entry.id === 'zhihu_column'), false);
 });

@@ -11,6 +11,8 @@
 - **文章专栏**：只在详情 SSR `article.column` 出现，列表 JSON 无；个别文章实测 `hasColumn=false`、`contributions=[]`（第四章没挂进自身专栏），`articlesCount` 可能滞后。专栏不是唯一证据，宿主还有标题篇章序号规则与唯一缺号补全。
 - **图片 URL 重复**：知乎常把同一张图挂多个 URL，过去会因 URL 不同而重复进包；按字节去重有效。
 - **深分页**：知乎对列表接口有约 1000 条的隐式上限，触到上限后转 HTML 分页续抓；真实风控边界需要真实登录态验证，本机回归用假服务器覆盖。
+- **已注销账号**（2026-12-28 实测 `people/975e91d7c7a5cdccba09d4176fa71ff7`）：`/api/v4/members/<token>`、`/answers`、`/questions` 全部 HTTP 410 + `error.code=310000`（`UserRegulateError` / `AccountDestroyError`「该账号已注销」）；`/people/<token>` 是 zse-ck 403。这是终态，不重试也不回落浏览器。`/api/v3/moments/<token>/activities` 仍 200，但返回的是他人的 feed 流（本人赞同过/推荐的内容），不是其本人创作，不能用来恢复销号作者文集。
+- **专栏**（2026-12-28 实测）：专栏元信息在 `https://zhuanlan.zhihu.com/api/columns/<id>`（title/description/articles_count/followers），文章清单在 `https://www.zhihu.com/api/v4/columns/<id>/articles?offset=&limit=`（游标 `paging.next`/`is_end`/`totals`，无 include）；文章详情仍走既有 `/api/v4/articles/<id>`。链接形态有 `www.zhihu.com/column/<id>`、`zhuanlan.zhihu.com/column/<id>`、`zhuanlan.zhihu.com/<slug>`（`/p/<id>` 是文章，不是专栏）。专栏页 SSR 常不列文章，HTTP 模式抓不到清单时需回落浏览器。
 - **风控与空正文**（2026-12-22 实测）：账号被风控时 HTTP 内容页反复 403，浏览器打开内容页 200 却没有正文；
   每篇在「接口 → SSR → DOM」之间重试约 7.5s，曾连写 471 个空正文占位、耗掉一小时并加重限制。
   现在：HTTP 内容页 403 后本轮停用 HTTP，不再逐篇白发 403；浏览器连续 3 篇抓不到正文即抛

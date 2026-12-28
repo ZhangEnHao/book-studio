@@ -23,7 +23,7 @@ function pack(id: string, name: string, loginLabel: string): PackInfo {
     runtime: { command: ['{python}', '-u', 'engine.py'] },
     capabilities: xueqiu
       ? { sources: ['author_articles', 'author_answers', 'author_activity'], features: ['browser_login', 'auth_status', 'profile', 'images', 'selftest', 'cover'] }
-      : { sources: ['author_answers', 'author_articles', 'author_liked'], features: ['browser_login', 'auth_status', 'cookie_import', 'http_driver', 'profile', 'comments', 'images', 'selftest', 'cover'] },
+      : { sources: ['author_answers', 'author_articles', 'author_liked', 'column'], features: ['browser_login', 'auth_status', 'cookie_import', 'http_driver', 'profile', 'comments', 'images', 'selftest', 'cover'] },
     urlPatterns: xueqiu
       ? ['^https?://(?:www\\.)?xueqiu\\.com/']
       : ['^https?://(?:www\\.)?zhihu\\.com/'],
@@ -181,7 +181,7 @@ test('新建任务：默认跟随设置页选中的引擎，内容类型与登�
     const packSelect2 = panel.querySelector('[data-field="packId"]') as StubElement;
     selectValue(packSelect2, 'zhihu-spyder');
     const typeSelect2 = panel.querySelector('[data-field="contentType"]') as StubElement;
-    assert.deepEqual(optionsOf(typeSelect2), ['answer', 'article', 'mix', 'liked']);
+    assert.deepEqual(optionsOf(typeSelect2), ['answer', 'article', 'mix', 'liked', 'zhihu_column']);
     const commentSwitch2 = panel.querySelectorAll('label.switch').find((label) => label.textContent.includes('抓评论'));
     assert.equal(commentSwitch2?.style.display, '', '知乎支持评论时显示评论开关');
   });
@@ -217,7 +217,7 @@ test('新建任务：粘贴链接自动切换到对应引擎', async () => {
     (targetInput as unknown as { value: string }).value = 'https://www.zhihu.com/people/solana';
     targetInput.fire('input');
     assert.equal(valueOf(packSelect), 'zhihu-spyder', '知乎链接自动切知乎引擎');
-    assert.deepEqual(optionsOf(typeSelect), ['answer', 'article', 'mix', 'liked'], '内容类型同步切换');
+    assert.deepEqual(optionsOf(typeSelect), ['answer', 'article', 'mix', 'liked', 'zhihu_column'], '内容类型同步切换');
 
     (targetInput as unknown as { value: string }).value = 'https://xueqiu.com/u/1720252828';
     targetInput.fire('input');

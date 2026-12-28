@@ -77,7 +77,7 @@ export function createTaskRow(model: TaskRowModel, handlers: TaskRowHandlers): T
   const titleText = el('span', { class: 'task-title-text' });
   const statusChip = el('span', { class: 'chip' });
   const durationChip = el('span', { class: 'chip' });
-  const kindChip = el('span', { class: 'chip' }, contentTypeLabel(config.kinds));
+  const kindChip = el('span', { class: 'chip' }, contentTypeLabel(config.kinds, config.source));
   const commentChip = el('span', { class: 'chip accent' }, '含评论');
   const flatChip = el('span', { class: 'chip' }, '平铺');
   const offlineChip = el('span', { class: 'chip warn' }, '离线');
@@ -134,8 +134,8 @@ export function createTaskRow(model: TaskRowModel, handlers: TaskRowHandlers): T
   let currentRunButton: HTMLElement = model.running ? cancelButton : runButton;
 
   function patch(next: TaskRowModel): void {
-    titleText.textContent = normalizeBookName(next.config.name) || `未命名（${contentTypeLabel(next.config.kinds)}）`;
-    kindChip.textContent = contentTypeLabel(next.config.kinds);
+    titleText.textContent = normalizeBookName(next.config.name) || `未命名（${contentTypeLabel(next.config.kinds, next.config.source)}）`;
+    kindChip.textContent = contentTypeLabel(next.config.kinds, next.config.source);
     commentChip.style.display = next.config.withComments ? '' : 'none';
     flatChip.style.display = next.config.flat ? '' : 'none';
     offlineChip.style.display = next.config.offline ? '' : 'none';

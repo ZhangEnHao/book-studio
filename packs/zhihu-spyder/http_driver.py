@@ -103,6 +103,30 @@ class HttpDriverError(Exception):
     """网络或解析类失败。"""
 
 
+class AccountDestroyed(HttpDriverError):
+    """账号已注销（HTTP 410 / 310000 AccountDestroyError 或 UserRegulateError）。
+
+    fatal=True：分页策略与适配器见它会立刻上抛，不再重试、也不误导用户去刷新登录态
+    或回落浏览器——知乎服务端已明确不再提供该账号的历史内容。
+    """
+
+    fatal = True
+
+
+def _is_account_destroyed(status, body=b""):
+    """精确识别「账号已注销」终态，避免把 410 当普通网络抖动重试。"""
+    if int(status or 0) == 410:
+        return True
+    text = body.decode("utf-8", "replace") if isinstance(body, (bytes, bytearray)) else str(body or "")
+    if "310000" not in text:
+        return False
+    try:
+        error = (json.loads(text) or {}).get("error") or {}
+    except Exception:  # noqa: BLE001
+        return False
+    return str(error.get("code")) == "310000" or error.get("name") in ("AccountDestroyError", "UserRegulateError")
+
+
 class _ConnectionPool:
     """按线程复用的 HTTP/HTTPS 长连接。
 
@@ -394,6 +418,11 @@ class HttpDriver:
                     body = error.read()
                 except Exception:
                     body = b""
+                if _is_account_destroyed(error.code, body):
+                    self._report_stats(url, started, sleep_total, error.code, len(body), kind=kind)
+                    raise AccountDestroyed(
+                        "该账号已注销，知乎已不提供其历史回答（HTTP %s / 310000）" % error.code
+                    )
                 if Pacer.is_throttle_status(error.code):
                     self.pacer.on_throttle(error.code)
                 self._report_stats(url, started, sleep_total, error.code, len(body), kind=kind)
@@ -486,6 +515,8 @@ class HttpDriver:
                 "followersCount": int(data.get("follower_count") or 0),
                 "source": "http-api",
             }
+        except AccountDestroyed:
+            raise
         except SignatureRequired:
             self._log("资料接口需要签名，改用个人主页 SSR 取资料", level="warn")
             return self._profile_from_html(token)
@@ -535,6 +566,207 @@ class HttpDriver:
             "pinsCount": _count_of(record, "pins_count", counts.get("pin", 0)),
             "followersCount": int(record.get("follower_count") or record.get("followerCount") or 0),
             "source": "http-ssr",
+        }
+
+    # ------------------------------------------------------------ 专栏
+    @staticmethod
+    def resolve_column_id(target):
+        """从专栏链接或 slug/id 解析出专栏标识。
+
+        支持 `https://zhuanlan.zhihu.com/<slug>`、`https://zhuanlan.zhihu.com/column/<id>`、
+        `https://www.zhihu.com/column/<id>`，以及裸 slug/id。
+        `zhuanlan.zhihu.com/p/<id>` 是文章不是专栏，明确拒绝。
+        """
+        text = (target or "").strip().strip('"\'')
+        match = re.match(
+            r"^https?://(?:www\.)?zhihu\.com/column/([A-Za-z0-9_\-]+)",
+            text,
+            re.I,
+        )
+        if match:
+            return match.group(1)
+        match = re.match(r"^https?://zhuanlan\.zhihu\.com/(?!p/|api/)([A-Za-z0-9_\-]+)", text, re.I)
+        if match:
+            slug = match.group(1)
+            if slug.lower() != "column":
+                return slug
+            match2 = re.match(r"^https?://zhuanlan\.zhihu\.com/column/([A-Za-z0-9_\-]+)", text, re.I)
+            if match2:
+                return match2.group(1)
+        if re.fullmatch(r"[A-Za-z0-9_\-]{2,60}", text) and not text.isdigit():
+            return text
+        if re.fullmatch(r"\d{3,20}", text):
+            return text
+        raise HttpDriverError("无法从「%s」解析出专栏标识，请直接给专栏链接" % target)
+
+    def column_profile(self, target):
+        """取专栏元信息，合成宿主 AuthorProfile 契约（token = 专栏 id）。"""
+        column_id = self.resolve_column_id(target)
+        urls = [
+            "%s/api/columns/%s" % (ZHIHU_HOME.rstrip("/").replace("www.zhihu.com", "zhuanlan.zhihu.com"),
+                                   urllib.parse.quote(column_id)),
+        ]
+        data = None
+        for index, url in enumerate(urls):
+            try:
+                data = self._get_json(url, retries=1 if index else None, kind="profile")
+                if isinstance(data, dict) and (data.get("title") or data.get("id")):
+                    break
+                data = None
+            except AccountDestroyed:
+                raise
+            except Exception as error:  # noqa: BLE001
+                self._log("专栏资料接口失败（%s），改用专栏页 SSR" % error, level="warn")
+                data = None
+        if data is None:
+            data = self._column_profile_from_html(column_id)
+        real_id = str(data.get("id") or data.get("url_token") or column_id)
+        title = str(data.get("title") or data.get("name") or real_id)
+        description = str(data.get("description") or data.get("intro") or "")
+        image = data.get("image_url") or data.get("avatar_url") or ""
+        followers = data.get("followers") or data.get("follower_count") or 0
+        count = data.get("articles_count") or data.get("articlesCount") or 0
+        return {
+            "token": real_id,
+            "screenName": title,
+            "headline": description[:200],
+            "description": description,
+            "avatarUrl": image,
+            "profileUrl": "%s/column/%s" % (
+                ZHIHU_HOME.rstrip("/").replace("www.zhihu.com", "zhuanlan.zhihu.com"),
+                real_id,
+            ),
+            "answersCount": 0,
+            "articlesCount": int(count or 0),
+            "pinsCount": 0,
+            "followersCount": int(followers or 0) if isinstance(followers, (int, float)) else 0,
+            "source": "http-column",
+        }
+
+    def _column_profile_from_html(self, column_id):
+        """专栏页 SSR 兜底：从 js-initialData 里取专栏实体。"""
+        url = "%s/column/%s" % (
+            ZHIHU_HOME.rstrip("/").replace("www.zhihu.com", "zhuanlan.zhihu.com"),
+            urllib.parse.quote(column_id),
+        )
+        html = self._get_html(url, kind="profile")
+        state = _initial_state(html)
+        entities = (state or {}).get("entities") or {}
+        bucket = entities.get("columns") or {}
+        record = bucket.get(str(column_id)) or (list(bucket.values())[0] if bucket else {}) or {}
+        if not record:
+            raise HttpDriverError("专栏页里没解析到专栏资料：%s" % column_id)
+        return record
+
+    def column_items(self, column_id, max_pages=None, page_size=20, seen=None, on_item=None, column_title=""):
+        """列专栏文章（游标分页），产出 kind='article' 的条目。
+
+        专栏文章列表 `/api/v4/columns/<id>/articles` 无 include 参数，
+        详情继续走现有 `/api/v4/articles/<id>` 与内容页 SSR。
+        """
+        label = "http.column"
+        seen = seen if seen is not None else set()
+        policy = PaginationPolicy(
+            max_pages=max_pages,
+            sleep_seconds=self.delay,
+            jitter_seconds=0.6,
+            repeat_limit=1 if seen else REPEAT_PAGE_LIMIT,
+            interval_seconds=self.pacer.current_seconds,
+            acquire_seconds=self.pacer.acquire,
+            on_log=lambda msg, level="info": self._log(msg, level=level),
+            on_progress=lambda done, total, msg: self._progress(label, done, total, msg),
+        )
+        first_url = "%s/api/v4/columns/%s/articles?offset=0&limit=%s" % (
+            ZHIHU_HOME,
+            urllib.parse.quote(str(column_id)),
+            int(page_size or 20),
+        )
+
+        def fetch_page(url):
+            data = self._get_json(url, kind="list")
+            if isinstance(data, dict) and data.get("error"):
+                raise HttpDriverError("专栏接口返回错误：%s" % (data.get("error") or {}).get("message"))
+            rows = data.get("data") or []
+            paging = data.get("paging") or {}
+            return PageOutcome(
+                rows=rows,
+                is_end=bool(paging.get("is_end")),
+                next_url=as_https(paging.get("next")),
+                total=int(paging.get("totals") or 0),
+            )
+
+        collected = []
+        try:
+            pages = policy.run(
+                fetch_page,
+                lambda raw: self._normalize_column_article(raw, column_id, column_title),
+                first_url,
+                seen=seen,
+                label=label,
+            )
+            try:
+                while True:
+                    item = next(pages)
+                    collected.append(item)
+                    if on_item:
+                        on_item(item)
+            except StopIteration as finished:
+                stop_reason = str(finished.value or "")
+        except SignatureRequired:
+            self._json_api_blocked = True
+            self._log("专栏文章接口需要签名或登录（403/401），改用专栏页 SSR", level="warn")
+            return self._column_items_via_html(column_id, seen, on_item, collected, column_title)
+        return collected
+
+    def _column_items_via_html(self, column_id, seen, on_item, collected=None, column_title=""):
+        """专栏页 SSR 兜底：多数部署下 js-initialData 不列文章，抓不到就明确停下。"""
+        collected = collected if collected is not None else []
+        url = "%s/column/%s" % (
+            ZHIHU_HOME.rstrip("/").replace("www.zhihu.com", "zhuanlan.zhihu.com"),
+            urllib.parse.quote(str(column_id)),
+        )
+        html = self._get_html(url, kind="list")
+        rows = _list_rows_from_state(_initial_state(html), "article")
+        if not rows:
+            self._log(
+                "专栏页 SSR 里没有文章清单（清单要浏览器执行脚本才出现），HTTP 模式抓不到专栏文章",
+                level="warn",
+            )
+            return collected
+        for raw in rows:
+            item = self._normalize_column_article(raw, column_id, column_title)
+            item_id = str(item.get("id") or "")
+            if not item_id or item_id in seen:
+                continue
+            seen.add(item_id)
+            collected.append(item)
+            if on_item:
+                on_item(item)
+        return collected
+
+    @staticmethod
+    def _normalize_column_article(row, column_id, column_title=""):
+        row = row or {}
+        item_id = str(row.get("id") or "")
+        author = row.get("author") if isinstance(row.get("author"), dict) else {}
+        column = row.get("column") if isinstance(row.get("column"), dict) else {}
+        title = str(row.get("title") or "").strip()
+        column_info = _column_to_contract(column) or {
+            "id": str(column.get("id") or column_id),
+            "title": str(column.get("title") or column_title or ""),
+        }
+        return {
+            "id": item_id,
+            "kind": "article",
+            "url": "https://zhuanlan.zhihu.com/p/%s" % item_id,
+            "title": title,
+            "question": "",
+            "createdAt": _to_ms(row.get("created") or row.get("created_time")),
+            "voteup": int(row.get("voteup_count") or 0),
+            "commentCount": int(row.get("comment_count") or 0),
+            "author": str(author.get("name") or "").strip(),
+            "authorToken": str(author.get("url_token") or "").strip(),
+            "column": column_info,
         }
 
     # ------------------------------------------------------------ 列表

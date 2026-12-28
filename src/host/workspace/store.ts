@@ -76,7 +76,9 @@ export function bookRootFor(
   const id = sanitizeComponent((token ?? '').trim(), 40);
   const base = id ? `${name}-${id}` : name;
   // 同一作者的原创文集与赞同合集是两本书，各有各的清单/正文缓存/元数据。
-  return path.join(outputDir, source === 'liked' ? `${base}的赞同` : base);
+  // 专栏是另一个目标（栏目而非作者），单独加后缀，避免与作者文集互相覆盖。
+  const suffix = source === 'liked' ? '的赞同' : source === 'column' ? '的专栏' : '';
+  return path.join(outputDir, `${base}${suffix}`);
 }
 
 export class WorkspaceStore {
@@ -424,6 +426,8 @@ export function newBuildId(): string {
 export function normalizeTargetKey(raw: string): string {
   return (raw ?? '')
     .trim()
+    .replace(/^https?:\/\/(?:www\.)?zhihu\.com\/column\//i, '')
+    .replace(/^https?:\/\/zhuanlan\.zhihu\.com\/column\//i, '')
     .replace(/^https?:\/\/(?:www\.)?zhihu\.com\/(?:people|org)\//i, '')
     .replace(/^https?:\/\/zhuanlan\.zhihu\.com\//i, '')
     .split(/[/?#]/)[0]

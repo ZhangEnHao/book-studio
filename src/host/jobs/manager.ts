@@ -60,14 +60,16 @@ function workspaceKeyOf(task: TaskConfig): string {
     .toLowerCase()
     .replace(/^https?:\/\/(www\.)?[^/]+\/(?:people|u|user)\//, '')
     .replace(/[/?#].*$/, '');
-  return `${task.packId ?? ''}|${task.source === 'liked' ? 'liked' : 'authored'}|${target}`;
+  const source = task.source === 'liked' ? 'liked' : task.source === 'column' ? 'column' : 'authored';
+  return `${task.packId ?? ''}|${source}|${target}`;
 }
 
 /** 同时运行的联网任务上限；离线重排版不联网，不占这个名额。 */
 const MAX_PARALLEL_NETWORK_RUNS = 2;
 
 export function createTask(partial: Partial<TaskConfig> = {}, settings?: AppSettings): TaskConfig {
-  const source = partial.source === 'liked' ? 'liked' : 'authored';
+  const source = partial.source === 'liked' ? 'liked' : partial.source === 'column' ? 'column' : 'authored';
+  const defaultKinds: TaskConfig['kinds'] = source === 'column' ? ['article'] : ['answer', 'article'];
   return {
     id: partial.id ?? newId('task'),
     target: partial.target ?? '',
@@ -79,7 +81,7 @@ export function createTask(partial: Partial<TaskConfig> = {}, settings?: AppSett
     fetchDriver: partial.fetchDriver,
     name: partial.name,
     authorName: partial.authorName,
-    kinds: source === 'liked' ? ['answer', 'article'] : partial.kinds?.length ? partial.kinds : ['answer', 'article'],
+    kinds: source === 'liked' ? ['answer', 'article'] : partial.kinds?.length ? partial.kinds : defaultKinds,
     source,
     sort: partial.sort?.length ? partial.sort : DEFAULT_SORT.map((rule) => ({ ...rule })),
     flat: partial.flat ?? false,
@@ -484,7 +486,7 @@ export class TaskManager {
       })) {
         if (event.t !== 'item') continue;
         items.push(event.item);
-        const actualKind = kind === 'liked' ? String(event.item.kind || '') : kind;
+        const actualKind = kind === 'liked' || kind === 'column' ? String(event.item.kind || '') : kind;
         kinds[actualKind] = (kinds[actualKind] ?? 0) + 1;
       }
     }

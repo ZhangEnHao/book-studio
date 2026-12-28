@@ -183,6 +183,17 @@ def parse_target(raw):
     text = (raw or "").strip().strip('"\'')
     if not text:
         raise CrawlerError("目标为空")
+    # 专栏：www.zhihu.com/column/<id>、zhuanlan.zhihu.com/column/<id>、zhuanlan.zhihu.com/<slug>
+    # 注意先排除 zhuanlan.zhihu.com/p/<id>（文章页，不是专栏）。
+    column_match = re.match(r"^(?:https?://)?(?:www\.)?zhihu\.com/column/([A-Za-z0-9_\-]+)", text, re.I)
+    if column_match:
+        return "column", column_match.group(1)
+    column_match = re.match(r"^(?:https?://)?zhuanlan\.zhihu\.com/column/([A-Za-z0-9_\-]+)", text, re.I)
+    if column_match:
+        return "column", column_match.group(1)
+    column_match = re.match(r"^(?:https?://)?zhuanlan\.zhihu\.com/(?!p/|api/)([A-Za-z0-9_\-]+)", text, re.I)
+    if column_match:
+        return "column", column_match.group(1)
     if text.isdigit():
         return "id", text
 
@@ -480,6 +491,76 @@ class ZhihuCrawler:
                 last_count = total
         finally:
             page.close()
+
+    # ------------------------------------------------------------ 专栏
+    def get_column_profile(self, column_id):
+        """专栏元信息，返回与用户资料同形的 dict（token=专栏 id）。"""
+        key = str(column_id)
+        cached = self._profile_cache.get("column:" + key)
+        if cached:
+            return cached
+        self.session.warm_url = config.COLUMN_URL.format(id=key)
+        data = self.session.api(config.COLUMN_API.format(id=key))
+        record = data.get("column") if isinstance(data, dict) and isinstance(data.get("column"), dict) else data
+        if not isinstance(record, dict) or not (record.get("title") or record.get("id")):
+            raise CrawlerError(f"专栏资料返回异常结构：{str(data)[:160]}")
+        real_id = str(record.get("id") or record.get("url_token") or key)
+        profile = {
+            "token": real_id,
+            "member_id": "",
+            "screen_name": str(record.get("title") or real_id).strip(),
+            "headline": str(record.get("description") or record.get("intro") or "").strip()[:200],
+            "description": str(record.get("description") or record.get("intro") or "").strip(),
+            "avatar_url": str(record.get("image_url") or record.get("avatar_url") or ""),
+            "followers_count": int(record.get("followers") or record.get("follower_count") or 0),
+            "answers_count": 0,
+            "articles_count": int(record.get("articles_count") or 0),
+            "pins_count": 0,
+            "profile_url": config.COLUMN_URL.format(id=real_id),
+            "source": "column-api",
+        }
+        self._profile_cache["column:" + key] = profile
+        return profile
+
+    def iter_column_articles(self, column_id, column_title="", max_pages=None, stop_when=None):
+        """逐条产出专栏文章（游标分页），与 iter_items 同形的条目契约。"""
+        key = str(column_id)
+        template = config.COLUMN_ARTICLES_API
+        url = template.format(id=key, offset=0, limit=config.PAGE_SIZE)
+        seen = set()
+        stall = 0
+        limit = max_pages or 10 ** 6
+        for page in range(1, int(limit) + 1):
+            data = self.session.api(url)
+            rows = data.get("data") or []
+            if not rows:
+                return
+            items = []
+            for row in rows:
+                item = self._normalize(KIND_ARTICLE, row)
+                if not item["id"] or item["id"] in seen:
+                    continue
+                seen.add(item["id"])
+                if column_title and not item.get("column"):
+                    item["column"] = {"id": key, "title": column_title}
+                items.append(item)
+            for item in items:
+                yield item
+            paging = data.get("paging") or {}
+            logger.info("专栏 %s 第 %s 页：新增 %s 条（累计 %s）", key, page, len(items), len(seen))
+            if stop_when and items and stop_when(items):
+                return
+            if paging.get("is_end"):
+                return
+            stall = stall + 1 if not items else 0
+            if stall >= 2:
+                logger.info("专栏连续两页没有新内容，停止翻页")
+                return
+            next_url = _as_https(paging.get("next"))
+            if next_url:
+                url = next_url
+            else:
+                url = template.format(id=key, offset=page * config.PAGE_SIZE, limit=config.PAGE_SIZE)
 
     # ------------------------------------------------------------ 赞同列表
     def iter_liked(self, profile, max_pages=None):

@@ -12,7 +12,7 @@
  * 赞同内容里的单篇仍然是 answer / article，来源只决定「从哪里列清单」；
  * 下游分类、排序、成书只认条目自身的 kind。
  */
-export type ContentSource = 'authored' | 'liked';
+export type ContentSource = 'authored' | 'liked' | 'column';
 
 /** 内容类型。引擎包必须声明自己支持哪些（见 EngineSourceId）。 */
 export type ItemKind =

@@ -222,8 +222,9 @@ const configStage: StageDef = {
     const task = state.task;
     if (!task.target?.trim()) throw new Error('目标为空：请填作者主页链接、标识或昵称');
     if (!task.kinds?.length) task.kinds = ['answer', 'article'];
-    task.source = task.source === 'liked' ? 'liked' : 'authored';
+    task.source = task.source === 'liked' ? 'liked' : task.source === 'column' ? 'column' : 'authored';
     if (task.source === 'liked') task.kinds = ['answer', 'article'];
+    if (task.source === 'column') task.kinds = ['article'];
     if (!task.sort?.length) task.sort = DEFAULT_SORT.map((rule) => ({ ...rule }));
     if (task.commentScan <= 0) task.commentScan = 100;
     if (task.commentTop <= 0) task.commentTop = 50;
@@ -262,6 +263,7 @@ const resolveStage: StageDef = {
     const engine = requireEngine(state);
     const profile = await engine.call<{ profile?: AuthorProfile } | AuthorProfile>('profile.resolve', {
       target: task.target,
+      column: task.source === 'column',
       driver: task.fetchDriver ?? state.settings.fetchDriver,
     }, callOptions(hooks));
     const resolved = (profile as { profile?: AuthorProfile }).profile ?? (profile as AuthorProfile);
@@ -288,13 +290,17 @@ const resolveStage: StageDef = {
     state.logger.info(
       task.source === 'liked'
         ? `赞同合集：${resolved.screenName}（${resolved.token}）· 抓取其赞同过的回答与文章`
-        : `作者：${resolved.screenName}（${resolved.token}）· 主页显示 回答 ${resolved.answersCount} / 文章 ${resolved.articlesCount}`,
+        : task.source === 'column'
+          ? `专栏：${resolved.screenName}（${resolved.token}）· 主页显示 文章 ${resolved.articlesCount} 篇`
+          : `作者：${resolved.screenName}（${resolved.token}）· 主页显示 回答 ${resolved.answersCount} / 文章 ${resolved.articlesCount}`,
     );
     hooks.report('success', {
       message:
         task.source === 'liked'
           ? `${resolved.screenName} · 赞同合集`
-          : `${resolved.screenName} · 回答 ${resolved.answersCount} / 文章 ${resolved.articlesCount}`,
+          : task.source === 'column'
+            ? `${resolved.screenName} · 专栏 · 文章 ${resolved.articlesCount} 篇`
+            : `${resolved.screenName} · 回答 ${resolved.answersCount} / 文章 ${resolved.articlesCount}`,
     });
   },
 };
@@ -483,6 +489,7 @@ const detailStage: StageDef = {
       }, callOptions(hooks));
       const payload = (result?.item ?? {}) as Partial<ItemRecord>;
       const liked = task.source === 'liked';
+      const externalAuthor = liked || task.source === 'column';
       const record: ItemRecord = {
         id: String(ref.id),
         kind: ref.kind,
@@ -490,8 +497,8 @@ const detailStage: StageDef = {
         title: payload.title?.trim() || ref.title || `无标题${String(ref.id).slice(-4)}`,
         question: payload.question || ref.question || '',
         url: payload.url || ref.url,
-        author: payload.author || ref.author || (liked ? '原作者未知' : profile?.screenName || ''),
-        authorToken: payload.authorToken || ref.authorToken || (liked ? undefined : profile?.token),
+        author: payload.author || ref.author || (liked ? '原作者未知' : task.source === 'column' ? '未知作者' : profile?.screenName || ''),
+        authorToken: payload.authorToken || ref.authorToken || (externalAuthor ? undefined : profile?.token),
         createdAt: payload.createdAt || ref.createdAt || 0,
         updatedAt: payload.updatedAt,
         // 详情拿不到统计时（0 或缺失）用清单里的值兜底，别让 0 覆盖真实数据
@@ -598,7 +605,8 @@ const commentsStage: StageDef = {
           id: item.id,
           url: item.url,
           // 赞同内容是别人写的：答主是原作者，不是整理赞同合集的用户。
-          target: task.source === 'liked' ? item.authorToken ?? '' : profile?.token ?? '',
+          // 专栏文章也是各位作者写的，不是专栏本身。
+          target: task.source === 'liked' || task.source === 'column' ? item.authorToken ?? '' : profile?.token ?? '',
           scan: task.commentScan,
           top: task.commentTop,
           replies: task.commentReplies,
@@ -1195,6 +1203,9 @@ export function emptyListMessage(
       return `${name} 的赞同清单里没有符合过滤条件的内容：检查「只抓前 N 篇」「时间范围」「数量上限」这些条件`;
     }
     return `${name} 的赞同内容没抓到：可能没有公开赞同、登录态失效，或对方隐藏了赞同内容。请确认已登录，或把抓取方式改成「浏览器」后重试`;
+  }
+  if (task?.source === 'column') {
+    return `专栏《${name}》里没抓到文章：可能专栏没有公开文章、登录态失效，或该专栏的清单要浏览器执行脚本才出现。请确认已登录，或把抓取方式改成「浏览器」后重试`;
   }
   if (profile && total === 0) {
     return `${name} 没有公开内容（主页显示 回答 0 / 文章 0），换一个作者或确认主页链接是否正确`;

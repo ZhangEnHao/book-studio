@@ -7,6 +7,7 @@
 字段名在这一层统一转换成宿主的 camelCase 契约，技能保持自己的 snake_case 习惯。
 """
 import os
+import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
@@ -51,6 +52,29 @@ except Exception:  # noqa: BLE001
 
 KIND_MAP = {"answer": KIND_ANSWER, "article": KIND_ARTICLE, "answers": KIND_ANSWER, "articles": KIND_ARTICLE}
 KIND_LIST_LIKED = "liked"
+KIND_LIST_COLUMN = "column"
+
+
+def is_column_target(target):
+    """专栏链接判定（URL 形态）；裸 id 只有在 kind=column 时才当专栏。"""
+    text = str(target or "").strip()
+    return bool(
+        re.match(r"^https?://(?:www\.)?zhihu\.com/column/[A-Za-z0-9_\-]+", text, re.I)
+        or re.match(r"^https?://zhuanlan\.zhihu\.com/(?!p/|api/)[A-Za-z0-9_\-]+", text, re.I)
+    )
+
+
+def _resolve_column_id_browser(target):
+    if http_driver_module is not None:
+        return http_driver_module.HttpDriver.resolve_column_id(target)
+    text = str(target or "").strip().strip('"\'')
+    match = re.match(r"^https?://(?:www\.)?zhihu\.com/column/([A-Za-z0-9_\-]+)", text, re.I)
+    if match:
+        return match.group(1)
+    match = re.match(r"^https?://zhuanlan\.zhihu\.com/(?!p/|api/)([A-Za-z0-9_\-]+)", text, re.I)
+    if match:
+        return match.group(1)
+    return text
 
 
 class CoverUnsupported(RuntimeError):
@@ -297,7 +321,7 @@ class Adapter:
             features.append("cover")
 
         return {
-            "engine": {"id": "zhihu-spyder", "version": "1.2.0", "protocol": 1},
+            "engine": {"id": "zhihu-spyder", "version": "1.4.0", "protocol": 1},
             "runtime": {
                 "python": sys.version.split()[0],
                 "platform": platform.platform(),
@@ -307,7 +331,7 @@ class Adapter:
                 "markdown": _module_version("markdown"),
             },
             "capabilities": {
-                "sources": ["author_answers", "author_articles", "author_liked"],
+                "sources": ["author_answers", "author_articles", "author_liked", "column"],
                 "features": features,
             },
         }
@@ -397,30 +421,38 @@ class Adapter:
         if not target:
             raise ValueError("目标为空")
         mode = self._want_mode(args)
+        column = bool(args.get("column")) or is_column_target(target)
         if mode == "http":
             driver = self._http()
             if driver is not None:
                 try:
+                    if column:
+                        return {"profile": driver.column_profile(target)}
                     return {"profile": driver.profile(target)}
                 except Exception as error:  # noqa: BLE001
-                    if not self._cookie_present() or self._forced_http(args):
+                    if getattr(error, "fatal", False) or not self._cookie_present() or self._forced_http(args):
                         raise
                     self.sink.log(
                         "HTTP 模式解析资料失败（%s），自动回落到浏览器模式" % error, level="warn", scope="driver"
                     )
+        if column:
+            crawler = self._ensure_crawler()
+            column_id = _resolve_column_id_browser(target)
+            return {"profile": profile_to_contract(crawler.get_column_profile(column_id))}
         profile = self._profile(target)
         return {"profile": profile_to_contract(profile)}
 
     def source_list(self, args):
         raw_kind = str(args.get("kind") or "answer")
         liked = raw_kind == KIND_LIST_LIKED
-        kind = None if liked else KIND_MAP.get(raw_kind)
-        if not liked and not kind:
+        column = raw_kind == KIND_LIST_COLUMN
+        kind = None if (liked or column) else KIND_MAP.get(raw_kind)
+        if not liked and not column and not kind:
             raise ValueError("未知内容类型：%s" % args.get("kind"))
         target = str(args.get("target") or "").strip()
         max_pages = args.get("maxPages")
         mode = self._want_mode(args)
-        label = "赞同" if liked else ("回答" if kind == KIND_ANSWER else "文章")
+        label = "赞同" if liked else ("专栏" if column else ("回答" if kind == KIND_ANSWER else "文章"))
         # 增量续爬：宿主把已经归档过的 id 传下来，翻到整页都是旧内容就停
         known_ids = {str(value) for value in (args.get("knownIds") or []) if str(value).strip()}
         stop_on_known = bool(args.get("stopOnKnownPage")) and bool(known_ids)
@@ -434,7 +466,7 @@ class Adapter:
         if mode == "http":
             driver = self._http()
             if driver is not None:
-                token = self._resolve_token_http(driver, target)
+                token = "" if column else self._resolve_token_http(driver, target)
                 count = 0
 
                 def emit(item):
@@ -459,6 +491,37 @@ class Adapter:
                             scope="list",
                         )
                         return {"count": len(collected), "totals": len(collected), "mode": "http"}
+                    if column:
+                        column_id = driver.resolve_column_id(target)
+                        column_title = ""
+                        try:
+                            column_title = str(driver.column_profile(column_id).get("screenName") or "")
+                        except Exception:  # noqa: BLE001  标题只用于补条目归属，拿不到不阻塞列清单
+                            column_title = ""
+                        collected = driver.column_items(
+                            column_id,
+                            max_pages=max_pages,
+                            seen=set(known_ids) if stop_on_known else set(),
+                            on_item=emit,
+                            column_title=column_title,
+                        )
+                        if not collected:
+                            try:
+                                expected = int(driver.column_profile(column_id).get("articlesCount") or 0)
+                            except Exception:  # noqa: BLE001
+                                expected = 1
+                            if expected > 0:
+                                raise RuntimeError(
+                                    "HTTP 模式没抓到专栏清单（专栏显示 %s 篇文章）：这个专栏的清单要浏览器执行脚本才出现"
+                                    % expected
+                                )
+                        fresh = [item for item in collected if not stop_on_known or str(item.get("id")) not in known_ids]
+                        self.sink.log(
+                            "专栏列表完成：取到 %s 条、其中新增 %s 条（HTTP 模式）"
+                            % (len(collected), len(fresh)),
+                            scope="list",
+                        )
+                        return {"count": len(fresh), "totals": len(collected), "mode": "http"}
                     collected = driver.list_items(
                         token, kind, max_pages=max_pages, seen=set(known_ids) if stop_on_known else set(), on_item=emit
                     )
@@ -487,15 +550,19 @@ class Adapter:
                     )
                     return {"count": len(fresh), "totals": len(collected), "mode": "http"}
                 except Exception as error:  # noqa: BLE001
-                    if self._forced_http(args):
+                    if getattr(error, "fatal", False) or self._forced_http(args):
                         raise
                     self.sink.log(
                         "HTTP 模式列表失败（%s），自动回落到浏览器模式" % error, level="warn", scope="driver"
                     )
 
         # ---------- 浏览器模式
-        profile = self._profile(target)
         crawler = self._ensure_crawler()
+        if column:
+            column_id = _resolve_column_id_browser(target)
+            profile = crawler.get_column_profile(column_id)
+        else:
+            profile = self._profile(target)
 
         count = 0
         totals = 0
@@ -505,6 +572,13 @@ class Adapter:
         self.sink.log("开始翻 %s 列表…" % label, scope="list")
         if liked:
             listed = crawler.iter_liked(profile, max_pages=int(max_pages) if max_pages else None)
+        elif column:
+            listed = crawler.iter_column_articles(
+                profile.get("token") or target,
+                column_title=profile.get("screen_name") or "",
+                max_pages=int(max_pages) if max_pages else None,
+                stop_when=(lambda items: all(str(i.get("id")) in known_ids for i in items)) if stop_on_known else None,
+            )
         else:
             listed = crawler.iter_items(
                 profile,
@@ -586,7 +660,7 @@ class Adapter:
                     payload["images"] = images
                     return {"item": payload}
                 except Exception as error:  # noqa: BLE001
-                    if isinstance(error, RiskControlError) or self._forced_http(args):
+                    if isinstance(error, RiskControlError) or getattr(error, "fatal", False) or self._forced_http(args):
                         raise
                     self.sink.log(
                         "HTTP 模式取正文失败（%s），回落到浏览器模式" % error, level="warn", scope="driver"

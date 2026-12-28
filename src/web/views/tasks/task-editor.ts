@@ -10,6 +10,7 @@ import { contentTypeSuffix, defaultBookTitle } from '../../../shared/naming.js';
 import {
   contentTypesForPack,
   contentTypeOfTask,
+  isColumnTargetUrl,
   isVisiblePack,
   resolvePackId,
 } from '../../../shared/packs.js';
@@ -82,6 +83,11 @@ export function createTaskEditor(
           : '';
         if (detected && detected !== draft.config.packId) {
           draft.setPack(detected, optionsFor(detected));
+          sync();
+        }
+        // 粘进知乎专栏链接时，直接切到「知乎专栏」内容类型（用户不需要再选一次）
+        if (isColumnTargetUrl(value) && optionsFor(draft.config.packId).some((option) => option.id === 'zhihu_column')) {
+          draft.setContentType('zhihu_column');
           sync();
         }
         handlers.onChange();

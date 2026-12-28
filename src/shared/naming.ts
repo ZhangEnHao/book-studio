@@ -14,7 +14,7 @@ export type ContentKind = 'answer' | 'article';
 
 export type TaskKinds = TaskConfig['kinds'];
 
-export type ContentTypeId = 'answer' | 'article' | 'mix' | 'liked' | 'column' | 'posts' | 'status';
+export type ContentTypeId = 'answer' | 'article' | 'mix' | 'liked' | 'column' | 'posts' | 'status' | 'zhihu_column';
 
 export interface ContentTypeOption {
   id: ContentTypeId;
@@ -71,6 +71,15 @@ export const CONTENT_TYPES: readonly ContentTypeOption[] = [
     suffix: '动态合集',
     listKind: 'answer',
   },
+  {
+    id: 'zhihu_column',
+    label: '知乎专栏',
+    taskType: '专栏下的全部文章',
+    kinds: ['article'],
+    source: 'column',
+    suffix: '专栏文集',
+    listKind: 'column',
+  },
 ];
 
 const KIND_LABEL: Record<string, string> = {
@@ -104,6 +113,7 @@ export function contentTypeOf(
   source: ContentSource = 'authored',
 ): ContentTypeOption {
   if (source === 'liked') return CONTENT_TYPES.find((option) => option.id === 'liked') as ContentTypeOption;
+  if (source === 'column') return CONTENT_TYPES.find((option) => option.id === 'zhihu_column') as ContentTypeOption;
   const set = new Set<string>(normalizeKinds(kinds));
   const hit = CONTENT_TYPES.find(
     (option) =>

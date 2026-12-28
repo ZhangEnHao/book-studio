@@ -39,6 +39,11 @@ ANSWER_URL = "https://www.zhihu.com/question/{qid}/answer/{aid}"
 ARTICLE_URL = "https://zhuanlan.zhihu.com/p/{id}"
 PIN_URL = "https://www.zhihu.com/pin/{id}"
 
+# 专栏
+COLUMN_URL = "https://zhuanlan.zhihu.com/column/{id}"
+COLUMN_API = "https://www.zhihu.com/api/v4/columns/{id}"
+COLUMN_ARTICLES_API = "https://www.zhihu.com/api/v4/columns/{id}/articles?offset={offset}&limit={limit}"
+
 # ---------------------------------------------------------------- 抓取参数
 REQUEST_DELAY = 2.0          # 每次请求基础间隔（秒）
 DELAY_JITTER = 0.6           # 随机抖动，避免机械节奏

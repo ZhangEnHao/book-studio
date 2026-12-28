@@ -44,6 +44,7 @@ export function contentTypesForPack(pack: PackCapability): ContentTypeOption[] {
     if (option.id === 'answer') return sources.has('author_answers');
     if (option.id === 'article') return sources.has('author_articles');
     if (option.id === 'mix') return sources.has('author_answers') && sources.has('author_articles');
+    if (option.id === 'zhihu_column') return sources.has('column');
     return false;
   });
 }
@@ -72,6 +73,13 @@ export function detectPackIdFromTarget(
   return '';
 }
 
+/** 把「专栏链接」这类非作者目标认出来（供界面自动切换内容类型）。 */
+export function isColumnTargetUrl(target: string | undefined): boolean {
+  const text = (target ?? '').trim();
+  return /^https?:\/\/(?:www\.)?zhihu\.com\/column\/[A-Za-z0-9_-]+/i.test(text)
+    || /^https?:\/\/zhuanlan\.zhihu\.com\/(?!p\/|api\/)[A-Za-z0-9_-]+/i.test(text);
+}
+
 /** 任务当前选中的内容类型：优先已保存的 contentType，兼容只存了 kinds/source 的老任务。 */
 export function contentTypeOfTask(
   task: Pick<TaskConfig, 'contentType' | 'kinds' | 'source'>,
@@ -81,9 +89,10 @@ export function contentTypeOfTask(
   const explicit = options.find((option) => option.id === task.contentType);
   if (explicit) return explicit;
   const set = new Set(task.kinds ?? []);
+  const taskSource = task.source === 'liked' ? 'liked' : task.source === 'column' ? 'column' : 'authored';
   const sameKinds = options.filter(
     (option) =>
-      option.source === (task.source === 'liked' ? 'liked' : 'authored')
+      option.source === taskSource
       && option.kinds.length === set.size
       && option.kinds.every((kind) => set.has(kind)),
   );
@@ -93,6 +102,7 @@ export function contentTypeOfTask(
 /** 列清单阶段要向引擎请求的 kind 列表。 */
 export function listKindsForTask(task: Pick<TaskConfig, 'contentType' | 'kinds' | 'source'>, pack?: PackCapability): string[] {
   if (task.source === 'liked') return ['liked'];
+  if (task.source === 'column') return ['column'];
   const option = contentTypeOfTask(task, pack);
   if (option.listKind) return [option.listKind];
   return [...(task.kinds ?? ['answer', 'article'])];
