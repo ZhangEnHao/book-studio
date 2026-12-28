@@ -758,11 +758,14 @@ class HttpDriver:
 
     @staticmethod
     def _normalize_column_item(row, column_id, column_title=""):
-        """专栏条目 → 宿主 ItemRef 契约（按 row['type'] 分派 answer / article / pin）。"""
+        """专栏条目 → 宿主 ItemRef 契约（按 row['type'] 分派 answer / article / pin）。
+
+        不支持的类型（如 zvideos）返回空 id 占位，让 PaginationPolicy 跳过而不是抛异常。
+        """
         row = row or {}
         item_id = str(row.get("id") or "")
         if not item_id:
-            return None
+            return {"id": ""}
         raw_type = str(row.get("type") or "answer").strip().lower()
         author = row.get("author") if isinstance(row.get("author"), dict) else {}
         column = row.get("column") if isinstance(row.get("column"), dict) else {}
@@ -808,7 +811,7 @@ class HttpDriver:
                 "question": "",
             })
             return base
-        return None
+        return {"id": ""}
 
     # ------------------------------------------------------------ 列表
     def liked_items(self, token, max_pages=None, page_size=10, seen=None, on_item=None):

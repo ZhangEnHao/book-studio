@@ -25,6 +25,20 @@
 
 ## [未发布]
 
+### 2026-12-28 · fix(zhihu): 专栏里混入未支持类型（视频等）时跳过而不是报错
+
+- **改了什么**
+    - 专栏 `/items` 里 `type` 不在 answer/article/pin 的条目（如 zvideo）归一化成空 id，由 `PaginationPolicy` 跳过，不再抛 `AttributeError`。
+    - 空清单提示文案从「没抓到文章」改为「没抓到内容」。
+- **为什么**
+    - 用户问「专栏中可能会有回答、文章，都兼容了吗」；复查发现 `/items` 可能混入视频等未支持类型，旧归一化返回 None 会让 `PaginationPolicy` 在 `item.get('id')` 上崩掉。
+- **影响面**
+    - 只改 `packs/zhihu-spyder/http_driver.py` 与 `src/host/pipeline/stages.ts` 一句提示文案；支持的 answer/article/pin 行为不变。
+- **验证**
+    - `test_http_driver_column.py` 增加 zvideo 行：7 项通过（3 个支持条目全部取回、zvideo 跳过）。
+    - `integration-http-column.test.js` 2 项通过（专栏同时取回 answer 与 article）；`check:pacing` / `check:docs` / `build` 通过。
+- commit: 见 git log --grep '专栏里混入未支持类型'
+
 ### 2026-12-28 · fix(zhihu): 专栏清单改走 /items，修复多为回答的专栏抓不到内容
 
 - **改了什么**

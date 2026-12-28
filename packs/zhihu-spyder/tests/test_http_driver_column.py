@@ -94,7 +94,7 @@ def _column_routes(path):
             "description": "专栏简介",
             "image_url": "https://pic1.zhimg.com/column.jpg",
             "articles_count": 0,
-            "items_count": 3,
+            "items_count": 4,
             "followers": 123,
         }, ensure_ascii=False)
     if path.startswith("/api/v4/columns/zhuanlan-c1/articles"):
@@ -122,10 +122,16 @@ def _column_routes(path):
                         "comment_count": 2,
                         "author": {"name": "作者乙", "url_token": "author-b"},
                     },
+                    {
+                        "id": "9990001",
+                        "type": "zvideo",
+                        "title": "一条视频（不支持，应跳过而不是抛错）",
+                        "created": 1600000100,
+                    },
                 ],
                 "paging": {
                     "is_end": False,
-                    "totals": 3,
+                    "totals": 4,
                     "next": "__BASE__/api/v4/columns/zhuanlan-c1/items?offset=20&limit=20",
                 },
             }, ensure_ascii=False)
@@ -139,7 +145,7 @@ def _column_routes(path):
                 "comment_count": 0,
                 "author": {"name": "作者丙", "url_token": "author-c"},
             }],
-            "paging": {"is_end": True, "totals": 3, "next": ""},
+            "paging": {"is_end": True, "totals": 4, "next": ""},
         }, ensure_ascii=False)
     return 404, json.dumps({"error": {"name": "NotFound", "message": "no route"}})
 
@@ -228,7 +234,7 @@ class ColumnDriverTest(unittest.TestCase):
             self.assertEqual(profile["token"], "zhuanlan-c1")
             self.assertEqual(profile["screenName"], "我的专栏")
             # 专栏里可以是回答：总数取 items_count（articles_count 为 0 也不能当成空专栏）
-            self.assertEqual(profile["articlesCount"], 3)
+            self.assertEqual(profile["articlesCount"], 4)
             self.assertEqual(profile["answersCount"], 0)
             self.assertEqual(profile["headline"], "专栏简介")
         finally:
