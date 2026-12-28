@@ -85,3 +85,41 @@ test('体育与游戏不再借道影视：这两个主题各自成章', () => {
   assert.equal(result.assignments.get('2')?.topic, '游戏');
   assert.equal(result.assignments.get('3')?.topic, '影视');
 });
+
+test('兜底主题「评价」：没有领域词的看法题归评价，领域明确的仍归领域', () => {
+  const rules = loadClassifyRules();
+  assert.ok(rules.topics.some((topic) => topic.name === '评价'), '词表里应有兜底主题「评价」');
+  assert.equal(rules.fallback?.topic, '评价');
+  const cases: Array<[string, string]> = [
+    ['如何看待杨振宁这个人？', '评价'],
+    ['如何评价王耀武？', '评价'],
+    ['如何看待全世界的右转风潮?', '评价'],
+    ['如何评价这部电影？', '影视'],
+    ['如何评价这个社会现象？', '社会'],
+    ['如何看待新能源汽车行业的发展？', '汽车'],
+  ];
+  for (const [title, expected] of cases) {
+    const [got] = classifyText(title, '', undefined, rules);
+    assert.equal(got, expected, `「${title}」期望 ${expected}，实际 ${got}`);
+  }
+});
+
+test('兜底只在规则判不出来时生效：有主题词就不改判', () => {
+  const rules: ClassifyRules = {
+    version: 1,
+    minScore: 4,
+    titleWeight: 6,
+    bodyLimit: 3000,
+    bodyWeight: 1,
+    strongKeywords: [],
+    topics: [
+      { name: '评价', keywords: [] },
+      { name: '汽车', keywords: ['汽车'] },
+    ],
+    fallback: { topic: '评价', match: '^如何评价' },
+  };
+  const [fallbackHit] = classifyText('如何评价某位名人', '', undefined, rules);
+  assert.equal(fallbackHit, '评价');
+  const [domainWins] = classifyText('如何评价这款汽车', '', undefined, rules);
+  assert.equal(domainWins, '汽车');
+});

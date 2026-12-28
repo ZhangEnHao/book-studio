@@ -18,8 +18,8 @@ import { discoverWords, type DiscoverOptions } from './discover.js';
 import { orderSeriesItems, planSeries } from './series.js';
 
 export const OTHER_TOPIC = '其他';
-/** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀；4=单词主题 + 新词发现兜底；5=平台/写作分层 + 发现层标题准入；6=自动发现仅候选、人工表才建主题；7=语料 IDF 加权；8=标题句式规则 + 置信度门槛；9=标题专属词 + 正文降权/饱和计数；10=知乎专栏归属成组 + 篇章叙述顺序（含缺号篇章的唯一补全）；11=知乎专栏按专栏名一律成类，不限同一专栏的篇数；12=编号前缀连载（主干+序号）成组并支持「的」/空格归一；13=两段式领域闸口：标题句式仍全局优先，关键词打分按领域限制候选主题；14=括号编号连载（主干（N）：副标题）成组；15=无专栏文章按同标题主干并入已知专栏；16=ASCII 词按词边界匹配（通识词表扩容到 29 个主题）；17=按天/周/期计数的连载（主干（第 N 天）·副标题）成组，同名无序号篇当引子排最前；18=尾部「第N<量词>」不限量词（更/季/讲/夜…），问句不算。 */
-export const CLASSIFIER_VERSION = 18;
+/** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀；4=单词主题 + 新词发现兜底；5=平台/写作分层 + 发现层标题准入；6=自动发现仅候选、人工表才建主题；7=语料 IDF 加权；8=标题句式规则 + 置信度门槛；9=标题专属词 + 正文降权/饱和计数；10=知乎专栏归属成组 + 篇章叙述顺序（含缺号篇章的唯一补全）；11=知乎专栏按专栏名一律成类，不限同一专栏的篇数；12=编号前缀连载（主干+序号）成组并支持「的」/空格归一；13=两段式领域闸口：标题句式仍全局优先，关键词打分按领域限制候选主题；14=括号编号连载（主干（N）：副标题）成组；15=无专栏文章按同标题主干并入已知专栏；16=ASCII 词按词边界匹配（通识词表扩容到 29 个主题）；17=按天/周/期计数的连载（主干（第 N 天）·副标题）成组，同名无序号篇当引子排最前；18=尾部「第N<量词>」不限量词（更/季/讲/夜…），问句不算；19=兜底主题「评价」：规则判不出来且标题是「如何评价/如何看待」时归它。 */
+export const CLASSIFIER_VERSION = 19;
 /** 归入具体主题所需的最低分（规则文件里的 `minScore` 才是权威值，这里只作默认）。 */
 export const MIN_SCORE = 3;
 
@@ -51,6 +51,12 @@ export interface ClassifyRules {
   titlePatterns?: Array<{ topic: string; match: string; priority?: number }>;
   /** 两段式领域闸口：标题命中某领域后，只在列出的主题里做关键词打分；句式规则仍全局优先。 */
   domains?: Array<{ domain: string; match: string; topics: string[] }>;
+  /**
+   * 兜底主题：规则判不出来（本该归「其他」）时，标题命中 `match` 就归到 `topic`。
+   * 用于「如何评价某人/某事」这类**没有领域词**的看法题——它们是形式题，不是领域题。
+   * 只在没有别的主题能判时生效：`如何评价这部电影` 仍归影视，`如何看待新能源汽车` 仍归汽车。
+   */
+  fallback?: { topic: string; match: string };
   /**
    * keywords 同时用于标题与正文；titleOnly 只用于标题。
    * 像「学习」「孩子」「关注」这类词放在正文里到处都是，只适合判断标题主题。
@@ -131,6 +137,7 @@ export function classifySignature(rules: ClassifyRules): string {
     strongKeywords: rules.strongKeywords,
     titlePatterns: rules.titlePatterns ?? [],
     domains: rules.domains ?? [],
+    fallback: rules.fallback ?? null,
     topics: rules.topics.map(({ name, keywords, titleOnly }) => [name, keywords, titleOnly ?? []]),
   });
 }
@@ -330,6 +337,21 @@ function findDomainTopics(title: string, rules: ClassifyRules): Set<string> | un
   return undefined;
 }
 
+/**
+ * 兜底主题：规则判不出来时的去处（如「如何评价…」「如何看待…」这类看法题）。
+ * 主题必须在词表里；正则写坏了就当没有，不能让整轮分类失败。
+ */
+function fallbackTopic(title: string, rules: ClassifyRules): string {
+  const fallback = rules.fallback;
+  if (!fallback?.topic || !fallback.match) return OTHER_TOPIC;
+  if (!rules.topics.some((topic) => topic.name === fallback.topic)) return OTHER_TOPIC;
+  try {
+    return new RegExp(fallback.match, 'i').test(title ?? '') ? fallback.topic : OTHER_TOPIC;
+  } catch {
+    return OTHER_TOPIC;
+  }
+}
+
 function classifyTextInCorpus(
   title: string,
   body: string,
@@ -357,11 +379,11 @@ function classifyTextInCorpus(
       secondScore = score;
     }
   }
-  if (bestScore <= 0 || bestScore < floor) return [OTHER_TOPIC, bestScore];
+  if (bestScore <= 0 || bestScore < floor) return [fallbackTopic(title, rules), bestScore];
   // 标题完全没命中任何主题词时，正文必须给出足够强的证据；否则长回答里的顺带提及会把整篇带走。
-  if (bestTitle <= 0 && bestScore < (rules.bodyOnlyMinScore ?? 0)) return [OTHER_TOPIC, bestScore];
+  if (bestTitle <= 0 && bestScore < (rules.bodyOnlyMinScore ?? 0)) return [fallbackTopic(title, rules), bestScore];
   if ((rules.minMargin ?? 0) > 0 && bestScore - secondScore < (rules.minMargin ?? 0)) {
-    return [OTHER_TOPIC, bestScore];
+    return [fallbackTopic(title, rules), bestScore];
   }
   return [bestName, bestScore];
 }
@@ -419,8 +441,8 @@ export function classifyText(
       bestTitle = hit.title;
     }
   }
-  if (bestScore <= 0 || bestScore < floor) return [OTHER_TOPIC, bestScore];
-  if (bestTitle <= 0 && bestScore < (rules.bodyOnlyMinScore ?? 0)) return [OTHER_TOPIC, bestScore];
+  if (bestScore <= 0 || bestScore < floor) return [fallbackTopic(title, rules), bestScore];
+  if (bestTitle <= 0 && bestScore < (rules.bodyOnlyMinScore ?? 0)) return [fallbackTopic(title, rules), bestScore];
   return [bestName, bestScore];
 }
 
