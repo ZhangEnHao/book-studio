@@ -58,11 +58,13 @@ export function normalizeSeriesName(name: string | null | undefined): string {
  * 编号前缀连载：「主干 + 序号」贴在标题前部，序号后面跟冒号/空格/标点。
  *
  * 雪球专栏常见这种写法（如「投资交易之道1：投资本质四句话」「中远海控22 基本面…」），
+ * 知乎专栏也常见「主干（16）：副标题」「主干：（4）副标题」，
  * 序号可能出现在第二个冒号前（「我与考拉有个约会 澳洲：第三次的遇见5：阅尽千帆」），
  * 因此沿分隔符逐个尝试前缀，而不是只取第一个冒号前的内容。
  */
-const NUMBERED_SEPARATOR = /[：:，,。.\s\-—（(【\[|]/;
+const NUMBERED_SEPARATOR = /[：:，,。.\s\-—（()）【\[|]/;
 const TRAILING_NUMBER = /^(.{2,30}?)\s*(\d{1,3}|[一二三四五六七八九十百零两]{1,6})$/;
+const BRACKETED_NUMBER = /^(.{2,30}?)\s*[（(]\s*(\d{1,3}|[一二三四五六七八九十百零两]{1,6})\s*[)）]$/;
 const QUESTION_START = /^(?:如何|为什么|怎么|怎样|什么|谁|是否|哪些|哪个|多少|聊聊|谈谈|关于|推荐|请问)/;
 
 /** 编号连载的分组键：忽略「的」、空格与标点，归并「资本运营恪守的原则」/「资本运营恪守原则」。 */
@@ -82,16 +84,23 @@ export function numberedSeriesMarker(title: string): [string | null, number | nu
     if (NUMBERED_SEPARATOR.test(text[i] as string)) boundaries.push(i);
   }
   boundaries.sort((a, b) => a - b);
-  for (const boundary of boundaries) {
-    const prefix = cleanPrefix(text.slice(0, boundary));
-    const match = TRAILING_NUMBER.exec(prefix);
-    if (!match) continue;
-    const stem = cleanPrefix(match[1] as string);
-    const bare = seriesGroupKey(stem);
-    if (bare.length < 3 || /^\d/.test(bare) || QUESTION_START.test(bare)) continue;
-    const number = cnToInt(match[2] as string);
-    if (number === null || number <= 0) continue;
-    return [stem, number];
+  // 括号编号优先于裸数字：「马尼拉湾的夕阳（16）：…」若在「）」前截断会先被裸数字
+  // 误读成「马尼拉湾的夕阳（」，先把所有边界里的括号编号都试完再回退裸数字。
+  for (const pattern of [BRACKETED_NUMBER, TRAILING_NUMBER]) {
+    for (const boundary of boundaries) {
+      const prefix = cleanPrefix(text.slice(0, boundary));
+      const match = pattern.exec(prefix);
+      if (!match) continue;
+      const stem = cleanPrefix(match[1] as string);
+      // 冒号后的「（1）」多半是篇内分节（如「资本运营恪守的原则1：能力圈原则（1）」），
+      // 不该盖过前面真正的编号前缀；同样不对过长主干用括号数字认系列。
+      if (pattern === BRACKETED_NUMBER && (stem.includes('：') || stem.includes(':') || stem.length > 20)) continue;
+      const bare = seriesGroupKey(stem);
+      if (bare.length < 3 || /^\d/.test(bare) || QUESTION_START.test(bare)) continue;
+      const number = cnToInt(match[2] as string);
+      if (number === null || number <= 0) continue;
+      return [stem, number];
+    }
   }
   return [null, null];
 }
@@ -111,7 +120,7 @@ function cleanPrefix(text: string): string {
   return normalizeSeriesName(
     text
       .trim()
-      .replace(/^[：:，,、.。\-—·\s]+|[：:，,、.。\-—·\s]+$/g, ''),
+      .replace(/^[：:，,、.。\-—·\s（(]+|[：:，,、.。\-—·\s]+$/g, ''),
   );
 }
 
