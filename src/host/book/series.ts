@@ -2,13 +2,14 @@
  * 系列识别与叙述顺序（通用规则，不认识任何具体作者或作品）。
  *
  * 证据按可靠性排序：
- * 1. 标题自身带系列名与回/章序号（《甲》第一回、甲之三、甲（2）…），或编号前缀连载（甲1：…）；
+ * 1. 标题自身带系列名与回/章/天序号（《甲》第一回、甲之三、甲（2）、甲（第30天）…），或编号前缀连载（甲1：…）；
  * 2. 知乎文章自带的专栏归属：专栏名就是分类名，同一专栏的所有文章都归到该专栏名下（不限篇数）；
  * 3. 只写「第二章：…」的篇章：只有当一组已有明确起点的篇章恰好缺这个序号时才补入，
  *    且这种补全必须在候选之间唯一，避免把别处的散篇硬凑进来。
  *
  * 排序是「读故事」的顺序，不是热度：引子/序章在最前，章回按数字升序（支持中文数字与阿拉伯数字），
  * 没有序号的文章再按发表时间升序兜底；同名同序号按条目 id 稳定。
+ * 与系列同名、标题里没写序号的那篇（总述/开篇）当引子（0）排在最前。
  */
 import type { ItemRecord } from '../../shared/contracts.js';
 
@@ -126,8 +127,7 @@ export function titleStemKey(title: string | null | undefined): string | null {
   return key.length >= 3 && !/^\d/.test(key) ? key : null;
 }
 
-const INTRO_WORDS = '引子|序章|序幕|楔子|序言|前言|前传|开篇';
-const BRACKETED_INTRO = new RegExp(
+const INTRO_WORDS = '引子|序章|序幕|楔子|序言|前言|前传|开篇';const BRACKETED_INTRO = new RegExp(
   `^[《「『]\\s*([^》」』]{2,40})\\s*[》」』]\\s*(?:${INTRO_WORDS})(?:[：:，,。.、\\s]|$)`,
 );
 const PLAIN_INTRO = new RegExp(`^(?:${INTRO_WORDS})(?:[：:，,。.、\\s]|$)`);
@@ -136,6 +136,18 @@ const ZHI_MARKER = new RegExp(
   `之\\s*(?:第\\s*)?([${CN_NUMERAL}]{1,8})\\s*(?:[部篇讲章回卷集节幕])?(?=$|[\\s：:，,。.、；;！!？?（(])`,
 );
 const DI_MARKER = new RegExp(`第\\s*([${CN_NUMERAL}]{1,8})\\s*[部篇讲章回卷集节幕]`);
+
+/**
+ * 按「天/日/周/月/期/课」计数的连载：「主干（第30天）」「主干（第100天·收官）」。
+ * 只认计时/计次量词且必须收在标题尾部，避免把「第一天上班」「第二天就下跌」这类叙述算成连载。
+ */
+const UNIT_UNITS = '天日周月期课';
+const BRACKETED_UNIT_TAIL = new RegExp(
+  `[（(]\\s*第\\s*([${CN_NUMERAL}]{1,6})\\s*[${UNIT_UNITS}]\\s*(?:[·・，,、。:：\\-—\\s][^（）()]*)?[)）]\\s*$`,
+);
+const BARE_UNIT_TAIL = new RegExp(
+  `(?:^|[\\s，,。.、；;：:—\\-·－])第\\s*([${CN_NUMERAL}]{1,6})\\s*[${UNIT_UNITS}]\\s*$`,
+);
 
 function cleanPrefix(text: string): string {
   return normalizeSeriesName(
@@ -176,6 +188,13 @@ export function explicitSeriesMarker(title: string): [string | null, number | nu
       return [null, null];
     }
     return [head.length >= 2 ? head : null, cnToInt(tail[1] as string)];
+  }
+  // 「主干（第30天）」「主干（第100天·收官）」：按天/周/期计数的连载，序号带量词。
+  const unitTail = BRACKETED_UNIT_TAIL.exec(text) ?? BARE_UNIT_TAIL.exec(text);
+  if (unitTail) {
+    const head = cleanPrefix(text.slice(0, unitTail.index));
+    const number = cnToInt(unitTail[1] as string);
+    if (head.length >= 2 && number !== null && number > 0) return [head, number];
   }
   const zhi = ZHI_MARKER.exec(text);
   if (zhi) {
@@ -261,6 +280,24 @@ export function planSeries(items: ItemRecord[], minDocs = SERIES_MIN_DOCS): Seri
     if (ids.length < minDocs) continue;
     for (const id of ids) {
       assigned.set(id, { name, number: marks.get(id)?.number ?? null, source: 'title' });
+    }
+  }
+
+  // 与系列同名、但标题里没写序号的那篇（总述 / 开篇 / 第 0 篇）当引子归队，排在有序号的篇目前面。
+  // 只认归一后完全同名的标题，不做模糊匹配。
+  const byTitleKey = new Map<string, string[]>();
+  for (const item of items) {
+    const key = seriesGroupKey(item.title);
+    if (!key) continue;
+    const bucket = byTitleKey.get(key) ?? [];
+    bucket.push(String(item.id));
+    byTitleKey.set(key, bucket);
+  }
+  for (const name of titleGroups.keys()) {
+    if ((titleGroups.get(name) ?? []).length < minDocs) continue;
+    for (const id of byTitleKey.get(seriesGroupKey(name)) ?? []) {
+      if (assigned.has(id)) continue;
+      assigned.set(id, { name, number: 0, source: 'title' });
     }
   }
 
@@ -447,6 +484,8 @@ export function detectSeries(items: ItemRecord[], minDocs = SERIES_MIN_DOCS): Se
 export function orderSeriesItems(ids: string[], itemsById: Map<string, ItemRecord>): string[] {
   const rank = (item: ItemRecord | undefined): number | null => {
     if (!item) return null;
+    // 分组时已算好的序号（含引子 0、补号与专栏内序号）优先于再从标题里推一遍。
+    if (typeof item.seriesNo === 'number' && Number.isFinite(item.seriesNo)) return item.seriesNo;
     const number = seriesMarker(item.title ?? '')[1];
     return typeof number === 'number' && Number.isFinite(number) ? number : null;
   };
