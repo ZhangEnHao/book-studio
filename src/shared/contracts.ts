@@ -91,6 +91,8 @@ export interface ItemRecord {
   fetchedAt: number;
   /** 正文取自哪条降级路径：api / ssr / dom / cache。 */
   detailRoute?: string;
+  /** 赞同/评论统计已核实（旧 HTTP-SSR 缓存缺统计，联网时补抓一次后置位）。 */
+  statsVerified?: boolean;
   warnings?: string[];
   /** 正文抓取状态：failed 表示正文没抓到（风控/限流/空响应），下次运行会自动补抓。 */
   status?: 'failed';

@@ -12,6 +12,7 @@
 分页一律走 `pagination.PaginationPolicy`（游标 + 节流 + 容错），
 所以 1000 条以上不会因为「一次性并发枚举 offset」而整批失败。
 """
+import html
 import json
 import http.client
 import io
@@ -877,11 +878,12 @@ class HttpDriver:
         state = _initial_state(html)
         payload = _entity_from_state(state, kind, item_id)
         if payload and payload.get("content"):
-            return self._detail_payload(kind, item_id, url, payload, route="http-ssr")
+            return self._detail_payload(kind, item_id, url, payload, route="http-ssr", html_text=html)
         # 最后兜底：直接从 HTML 里抠 .RichText 容器
         body_html = _extract_rich_text(html)
         if not body_html:
             raise HttpDriverError("内容页里没解析到正文：%s" % url)
+        html_vote, html_comment = _stats_from_html(html)
         return {
             "id": str(item_id),
             "kind": kind,
@@ -890,14 +892,14 @@ class HttpDriver:
             "url": url,
             "author": "",
             "createdAt": 0,
-            "voteup": 0,
-            "commentCount": 0,
+            "voteup": html_vote,
+            "commentCount": html_comment,
             "bodyMd": _html_to_markdown(body_html),
             "images": [],
             "detailRoute": "http-dom",
         }
 
-    def _detail_payload(self, kind, item_id, url, data, route):
+    def _detail_payload(self, kind, item_id, url, data, route, html_text=""):
         body_md = _html_to_markdown(data.get("content") or "")
         author = data.get("author") if isinstance(data.get("author"), dict) else {}
         question = data.get("question") if isinstance(data.get("question"), dict) else {}
@@ -906,6 +908,14 @@ class HttpDriver:
         if kind == "answer" and question_title:
             # 回答的标题就是所属问题；详情接口的 title 字段有时是空或旧值。
             title = question_title
+        voteup = _parse_count(data.get("voteup_count") or data.get("voteupCount"))
+        comment_count = _parse_count(data.get("comment_count") or data.get("commentCount"))
+        # SSR 的 js-initialData 常常只有正文，没有赞数/评论数；从页面按钮文案补齐
+        # （与浏览器驱动 vendor/zhihu_crawler.py 的 _DOM_STATS_JS 对齐）。
+        if (not voteup or not comment_count) and html_text:
+            html_vote, html_comment = _stats_from_html(html_text)
+            voteup = voteup or html_vote
+            comment_count = comment_count or html_comment
         payload = {
             "id": str(item_id),
             "kind": kind,
@@ -915,8 +925,8 @@ class HttpDriver:
             "author": (author.get("name") or "").strip(),
             "authorToken": (author.get("url_token") or "").strip(),
             "createdAt": _to_ms(data.get("created_time") or data.get("created")),
-            "voteup": int(data.get("voteup_count") or 0),
-            "commentCount": int(data.get("comment_count") or 0),
+            "voteup": voteup,
+            "commentCount": comment_count,
             "bodyMd": body_md,
             "images": [],
             "detailRoute": route,
@@ -1057,6 +1067,73 @@ def _initial_state(html):
         return (json.loads(match.group(1)) or {}).get("initialState") or {}
     except Exception:
         return {}
+
+
+# 详情页按钮上的统计文案：SSR 的 js-initialData 里没有，只能从 HTML 按钮上读
+# （与浏览器驱动 vendor/zhihu_crawler.py 的 _DOM_STATS_JS / _first_number 对齐）
+_SCRIPT_BLOCK_RE = re.compile(r"(?is)<(script|style|noscript)\b[^>]*>.*?</\1>")
+_STAT_BLOCK_RE = re.compile(r"(?is)<(button|a|div|span)\b([^>]*)>(.*?)</\1>")
+_STAT_ATTR_TEMPLATE = r"""(?i)\b%s\s*=\s*(?:"([^"]*)"|'([^']*)')"""
+
+
+def _first_number(text):
+    """从「赞同 1.2 万」「21 条评论」「1,234」里抠第一个数字。"""
+    text = str(text or "").replace(",", "").replace(" ", "").strip()
+    match = re.search(r"(\d+(?:\.\d+)?)(万|k|K)?", text)
+    if not match:
+        return 0
+    value = float(match.group(1))
+    unit = match.group(2)
+    if unit == "万":
+        value *= 10000
+    elif unit and unit.lower() == "k":
+        value *= 1000
+    return int(value)
+
+
+def _parse_count(value):
+    """整数、数字字符串或「1.2万」等统一成整数。"""
+    if value is None or value == "":
+        return 0
+    if isinstance(value, (int, float)):
+        return int(value or 0)
+    return _first_number(value)
+
+
+def _attr_text(attrs, name):
+    match = re.search(_STAT_ATTR_TEMPLATE % re.escape(name), attrs or "")
+    return html.unescape((match.group(1) or match.group(2) or "")) if match else ""
+
+
+def _stats_from_html(html_text):
+    """从详情页 HTML 的按钮文案里取 (赞同数, 评论数)；取不到返回 (0, 0)。"""
+    text = _SCRIPT_BLOCK_RE.sub(" ", html_text or "")
+    vote = 0
+    comment = 0
+    for match in _STAT_BLOCK_RE.finditer(text):
+        attrs, body = match.group(2), match.group(3)
+        plain = html.unescape(re.sub(r"(?s)<[^>]+>", " ", body))
+        plain = re.sub(r"\s+", " ", plain).strip()
+        if len(plain) > 120:
+            continue
+        label = " ".join(
+            filter(None, (_attr_text(attrs, "aria-label"), _attr_text(attrs, "title"), plain))
+        )
+        if not vote and (
+            "VoteButton" in attrs
+            or "赞同" in label
+            or ("VoteButton" in attrs and plain.replace(",", "").isdigit())
+        ):
+            vote = _first_number(plain) or _first_number(label)
+        if not comment and (
+            re.search(r"""\bid=["']comment-count["']""", attrs, re.I)
+            or "条评论" in label
+            or ("评论" in label and any(ch.isdigit() for ch in label))
+        ):
+            comment = _first_number(plain) or _first_number(label)
+        if vote and comment:
+            break
+    return vote, comment
 
 
 def _list_rows_from_state(state, kind):

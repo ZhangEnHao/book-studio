@@ -82,6 +82,54 @@ function callOptions(hooks: StageHooks, idleTimeoutMs = engineIdleMs()): { signa
 }
 
 /**
+ * 旧 HTTP-SSR 缓存里的赞同/评论数恒为 0（当时只从 js-initialData 读，
+ * 实际计数在页面按钮文案里）。只在联网运行时补抓一次统计，不重抓正文与图片。
+ */
+function needsStatsRefresh(item: ItemRecord): boolean {
+  if (item.statsVerified || item.voteup || item.commentCount) return false;
+  return item.detailRoute === 'http-ssr' || item.detailRoute === 'http-dom';
+}
+
+async function refreshCachedStats(
+  state: BuildState,
+  store: WorkspaceStore,
+  cached: ItemRecord,
+  ref: ItemRef,
+  profile: AuthorProfile | null | undefined,
+  hooks: StageHooks,
+): Promise<boolean> {
+  const liveEngine = requireEngine(state);
+  try {
+    const result = await liveEngine.call<{ item?: Partial<ItemRecord> }>('item.detail', {
+      target: profile?.token ?? '',
+      kind: ref.kind,
+      source: state.task.source,
+      id: ref.id,
+      url: ref.url,
+      title: ref.title ?? '',
+      question: ref.question ?? '',
+      imageMode: 'none',
+      imageConcurrency: 1,
+      assetsDir: '',
+      driver: state.task.fetchDriver ?? state.settings.fetchDriver,
+    }, callOptions(hooks));
+    const payload = result?.item ?? {};
+    cached.voteup = Number(payload.voteup) || Number(ref.voteup) || 0;
+    cached.commentCount = Number(payload.commentCount) || Number(ref.commentCount) || 0;
+    cached.statsVerified = true;
+    await store.saveItem(cached);
+    return true;
+  } catch (error) {
+    // 补统计失败不影响成书：保留旧缓存，下次联网运行再试，别让几百篇统计把整本书拖挂。
+    state.logger.warn(`补抓统计失败，沿用缓存：${ref.kind} ${ref.id}（${(error as Error).message}）`, {
+      itemId: ref.id,
+      scope: 'detail',
+    });
+    return false;
+  }
+}
+
+/**
  * 引擎事件 → 日志/进度。引擎自己的日志文案原样保留 scope，界面能按来源过滤。
  *
  * `keepCounts`：正文/评论阶段引擎会吐「图片 1/5」这类篇内进度，
@@ -362,6 +410,7 @@ const detailStage: StageDef = {
     // 万级篇目下「每 5 篇才报一次」会让顶栏百分比几十分钟不动；
     // 改成按时间节流：缓存命中再快也至少半秒刷一次，联网抓取每篇都立刻可见。
     let lastReportAt = 0;
+    let statsRefreshed = 0;
     const reportDetail = (force = false): void => {
       const now = Date.now();
       if (!force && now - lastReportAt < 500) return;
@@ -406,6 +455,10 @@ const detailStage: StageDef = {
           cached.column = ref.column;
           await store.saveItem(cached);
         }
+        if (needsStatsRefresh(cached)) {
+          const ok = await refreshCachedStats(state, store, cached, ref, profile, hooks);
+          if (ok) statsRefreshed += 1;
+        }
         state.stats.cached += 1;
         done += 1;
         reportDetail(done === total);
@@ -441,8 +494,10 @@ const detailStage: StageDef = {
         authorToken: payload.authorToken || ref.authorToken || (liked ? undefined : profile?.token),
         createdAt: payload.createdAt || ref.createdAt || 0,
         updatedAt: payload.updatedAt,
-        voteup: Number(payload.voteup ?? ref.voteup ?? 0),
-        commentCount: Number(payload.commentCount ?? ref.commentCount ?? 0),
+        // 详情拿不到统计时（0 或缺失）用清单里的值兜底，别让 0 覆盖真实数据
+        voteup: Number(payload.voteup) || Number(ref.voteup) || 0,
+        commentCount: Number(payload.commentCount) || Number(ref.commentCount) || 0,
+        statsVerified: true,
         bodyMd: payload.bodyMd ?? '',
         images: payload.images ?? [],
         comments: (cached?.comments as CommentNode[] | undefined) ?? [],
@@ -480,6 +535,9 @@ const detailStage: StageDef = {
 
     state.items = records.filter((record): record is ItemRecord => Boolean(record));
     await store.flushIndex();
+    if (statsRefreshed) {
+      state.logger.info(`补抓旧缓存赞同/评论统计：${statsRefreshed} 篇`, { scope: 'detail' });
+    }
     hooks.report(riskControlStopped ? 'partial' : 'success', {
       done,
       total,
