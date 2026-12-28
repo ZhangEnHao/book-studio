@@ -209,6 +209,8 @@ export interface TaskConfig {
   offline: boolean;
   /** 一本书最多容纳多少篇，超过则自动分卷；0 = 不分卷。 */
   volumeLimit: number;
+  /** 每本 EPUB 最多多少 MB，超过则按实际体积自动分卷；0 = 不限（微信读书导入建议填 50）。 */
+  volumeBytes?: number;
 }
 
 export type TaskStatus =

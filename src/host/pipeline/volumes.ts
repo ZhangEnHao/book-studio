@@ -14,6 +14,96 @@ export interface VolumePlan {
   dirName: string;
 }
 
+export interface EpubVolumePlan extends VolumePlan {
+  /** 单篇就超过体积上限、无法再拆开的篇目 id（仅供日志提示，不丢篇）。 */
+  oversized: string[];
+}
+
+export interface EpubVolumeOptions {
+  topics: TopicDraft[];
+  itemsById: Map<string, ItemRecord>;
+  /** 每篇预计进 EPUB 的字节数（正文 XHTML + 分摊到的图片字节）。 */
+  itemBytes: Map<string, number>;
+  /** 每卷最大字节数；<=0 不限。 */
+  maxBytes?: number;
+  /** 每卷最多篇数；<=0 不限（来自任务的「单本最多 N 篇分卷」）。 */
+  maxItems?: number;
+  /** 单卷固定开销（封面/目录/OPF 等），用来给体积预算留余量。 */
+  overheadBytes?: number;
+}
+
+const DEFAULT_OVERHEAD_BYTES = 256 * 1024;
+
+/**
+ * EPUB 按实际体积分卷：逐主题、逐篇累加估算字节，超预算就开新卷。
+ *
+ * 与「按篇数分卷」不同，这里算的是真正决定微信读书能否导入的字节数；
+ * 图片体积按「首次引用的篇目」分摊，避免跨篇共用同一张图时被重复计算。
+ * 单篇自身就超过上限时只能独占一卷（不能把一篇文章劈开），通过 oversized 提示。
+ */
+export function planEpubVolumes(options: EpubVolumeOptions): EpubVolumePlan[] {
+  const { topics, itemsById, itemBytes } = options;
+  const overhead = options.overheadBytes ?? DEFAULT_OVERHEAD_BYTES;
+  const budget = options.maxBytes && options.maxBytes > 0 ? Math.max(1, options.maxBytes - overhead) : Infinity;
+  const maxItems = options.maxItems && options.maxItems > 0 ? options.maxItems : Infinity;
+  const allItems = collect(topics, itemsById);
+
+  if (budget === Infinity && maxItems === Infinity) {
+    return [{ index: 1, count: 1, topics, items: allItems, dirName: '', oversized: [] }];
+  }
+
+  const chunks: Array<{ topics: TopicDraft[]; oversized: string[] }> = [];
+  let currentTopics: TopicDraft[] = [];
+  let currentBytes = 0;
+  let currentItems = 0;
+  let oversized: string[] = [];
+  /** 每个主题已经在几卷里出现过：0 = 原名，1 =「（续1）」，依此类推。 */
+  const topicVolumes = new Map<string, number>();
+
+  const flush = (): void => {
+    if (currentItems === 0) return;
+    chunks.push({ topics: currentTopics, oversized });
+    currentTopics = [];
+    currentBytes = 0;
+    currentItems = 0;
+    oversized = [];
+  };
+
+  for (const topic of topics) {
+    for (const id of topic.items) {
+      const cost = itemBytes.get(id) ?? 0;
+      if (currentItems > 0 && (currentBytes + cost > budget || currentItems + 1 > maxItems)) flush();
+      let target = currentTopics.find(
+        (item) => item.name === topic.name || item.name.startsWith(`${topic.name}（续`),
+      );
+      if (!target) {
+        const seq = topicVolumes.get(topic.name) ?? 0;
+        target = { ...topic, name: seq === 0 ? topic.name : `${topic.name}（续${seq}）`, items: [] };
+        currentTopics.push(target);
+        topicVolumes.set(topic.name, seq + 1);
+      }
+      target.items.push(id);
+      currentBytes += cost;
+      currentItems += 1;
+      if (cost > budget) {
+        oversized.push(id);
+        flush();
+      }
+    }
+  }
+  flush();
+
+  const count = chunks.length;
+  return chunks.map((chunk, index) => ({
+    index: index + 1,
+    count,
+    topics: renumber(chunk.topics),
+    items: collect(chunk.topics, itemsById),
+    dirName: count > 1 ? `第${index + 1}卷` : '',
+    oversized: chunk.oversized,
+  }));
+}
+
 export function planVolumes(
   topics: TopicDraft[],
   itemsById: Map<string, ItemRecord>,

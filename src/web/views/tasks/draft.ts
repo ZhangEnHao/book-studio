@@ -52,6 +52,7 @@ export function blankTask(packs: readonly PackInfo[] = [], activePackId = ''): T
     force: false,
     offline: false,
     volumeLimit: 0,
+    volumeBytes: 0,
   };
 }
 

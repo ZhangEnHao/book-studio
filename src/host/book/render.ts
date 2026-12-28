@@ -528,7 +528,8 @@ export function buildSingleFileHtml(ctx: RenderContext, imagesById: Map<string, 
     for (const id of topic.items) {
       const item = ctx.itemsById.get(id);
       if (!item) continue;
-      let body = articleBodyMarkdown(item, ctx.keepImages, '');
+      // 全量 HTML 在书根目录，相对路径指向 _assets/；单文件不内嵌 base64（两万篇的书会把内存撑爆）
+      let body = articleBodyMarkdown(item, ctx.keepImages, '_assets/');
       if (ctx.keepImages) {
         for (const image of item.images ?? []) {
           const dataUrl = imagesById.get(image.file)?.dataUrl;

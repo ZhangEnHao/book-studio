@@ -25,6 +25,24 @@
 
 ## [未发布]
 
+### 2026-12-25 · feat(book): EPUB 按实际体积自动分卷，支持微信读书导入；HTML 保持一整本
+
+- **改了什么**
+    - 任务编辑器新增「每卷最大 N MB」字段（默认 0 = 不限，微信读书建议 50）；填写后 EPUB 在打书阶段按真实字节自动分卷，每卷一个 `第N卷/` 目录，不设上限时仍在书根目录、与 HTML 同级同名。
+    - HTML 与 Markdown 保持一整本不拆；HTML 图片改为相对 `_assets/` 引用，不再为全部图片构造 base64，两万篇的书不会把内存撑爆。
+    - 图片压缩改为分批（默认 1500 张/批）+ 磁盘文件引用：不把整本书几 GB 原图读进 Node，也不会因单进程超时退化回原图；长动图改用 `method=2` 编码，避免 120 帧以上的 GIF 把 libwebp 拖垮。
+- **为什么**
+    - 用户抓取 `zhihu.com/people/mu-jing-long-28` 赞同合集 22723 篇，担心单本 EPUB 太大无法导入微信读书。实测同一作者原创文集 707 篇已产出 226 MB EPUB；赞同合集当前已抓 12269 篇、正文 59.2 MB、44134 张不同图片原图合计 5.7 GB（含 24.7 MB PNG、17.2 MB GIF），旧流程会一次性把图片装入内存并撞 10 分钟超时退回原图。
+    - 用户明确要求：体积上限做成任务内可自定义、默认无上限；HTML 不拆；不改动其本机已有任务配置。
+- **影响面**
+    - 改了 `src/host/pipeline/volumes.ts`（新增 `planEpubVolumes`）、`emit.ts`、`book/epub-images.ts`、`book/epub.ts`、`book/render.ts`、`shared/contracts.ts`、`host/jobs/manager.ts`、`web/views/tasks/{draft,task-editor}.ts` 与 `packs/zhihu-spyder/imageopt.py`；HTTP 与浏览器两条抓取路径共用同一条成书管线，均生效。
+    - `TaskConfig.volumeBytes` 为可选字段，默认 0，旧任务与旧测试配置不用改；既有的「单本最多 N 篇分卷」仍可同时生效。单篇自身超过上限时独占一卷并给出提示，不会丢篇。
+    - 原图缓存、Markdown、单文件 HTML 内容不变；旧书用「离线重排版」即可按新上限重新出卷。
+- **验证**
+    - 真实数据子集实跑（只读复制 300 篇 / 1154 张图 / 149.5 MB 原图，设 50 MB/卷）：压掉 68.4 MB、156 张变小，输出 2 本 EPUB（48 MB + 31.9 MB）、0 校验警告、HTML 1.71 MB 单文件不拆、耗时 107.7s。
+    - 新增 `unit-epub-volumes`、`unit-epub-image-batch`、`unit-epub-size-split`、`unit-task-volume-field` 与 Python `test_imageopt`；`node --test` 全量 390 项（366 通过、24 跳过、0 失败），Python 19 + 7 项通过，`check:pacing` / `check:docs` 通过。
+- commit: 见 git log --grep 'EPUB 按实际体积自动分卷'
+
 ### 2026-12-24 · change(cover): 封面副标题改为两行展示
 
 - **改了什么**

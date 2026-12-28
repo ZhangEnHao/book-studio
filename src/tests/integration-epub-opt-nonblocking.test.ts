@@ -74,6 +74,7 @@ test('图片压缩还在跑时，HTTP 服务仍能立即响应页面请求', { t
     const plan = await (pending as Promise<Awaited<ReturnType<typeof prepareEpubImages>>>);
     assert.equal(plan.images.length, 1, '压缩失败/无结果时按原图打包');
     assert.equal(plan.stats.usedOptimizer, true);
+    await plan.cleanup();
   } finally {
     await server.close();
     await tasks.shutdown();

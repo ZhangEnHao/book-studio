@@ -265,6 +265,9 @@ export function createTaskEditor(
   const volumeField = track(
     numberField('单本最多 N 篇分卷', draft.config.volumeLimit || null, (value) => draft.patch({ volumeLimit: value ?? 0 }), '0 = 不分卷'),
   );
+  const volumeMbField = track(
+    numberField('每卷最大 N MB', draft.config.volumeBytes || null, (value) => draft.patch({ volumeBytes: value ?? 0 }), '0 = 不限；微信读书建议 50'),
+  );
 
   // ---------- 开关与分类表
   const flag = (label: string, key: 'withComments' | 'flat' | 'useTaxonomy' | 'incremental' | 'full' | 'force' | 'offline'): FieldHandle<HTMLInputElement> =>
@@ -314,7 +317,8 @@ export function createTaskEditor(
     sortHost,
     el('div', { class: 'grid-2' }, topField.root, pageField.root),
     el('div', { class: 'grid-2' }, daysField.root, limitField.root),
-    el('div', { class: 'grid-2' }, volumeField.root, taxonomyField.root),
+    el('div', { class: 'grid-2' }, volumeField.root, volumeMbField.root),
+    taxonomyField.root,
     el(
       'div',
       { class: 'field' },

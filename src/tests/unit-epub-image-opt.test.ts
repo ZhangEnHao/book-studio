@@ -81,8 +81,9 @@ test(
       error: () => undefined,
     } as unknown as ScopedLogger;
 
+    let plan!: Awaited<ReturnType<typeof prepareEpubImages>>;
     try {
-      const plan = await prepareEpubImages({ images: [...originals.values()], store, pythonPath: PYTHON, logger });
+      plan = await prepareEpubImages({ images: [...originals.values()], store, pythonPath: PYTHON, logger });
       assert.equal(plan.stats.usedOptimizer, true, 'Pillow 可用时应走压缩');
       assert.equal(plan.images.length, 2, '重复图片应只留一份');
       assert.equal(plan.fileMap.get('copy.png'), plan.fileMap.get('a.png'));
@@ -90,13 +91,14 @@ test(
       const png = plan.images.find((image) => image.mediaType === 'image/jpeg');
       assert.ok(png, 'PNG 应转成 JPEG');
       assert.ok(png.file.endsWith('.jpg'), `实际文件名：${png.file}`);
-      assert.ok(png.bytes.byteLength < (originals.get('a.png')?.bytes.byteLength ?? 0), 'JPEG 应更小');
+      assert.ok(fs.statSync(png.path!).size < originals.get('a.png')!.bytes!.byteLength, 'JPEG 应更小');
 
       const anim = plan.images.find((image) => image.mediaType === 'image/webp');
       assert.ok(anim, '动图应转成 WebP');
       assert.ok(anim.file.endsWith('.webp'), `实际文件名：${anim.file}`);
-      assert.ok(anim.bytes.byteLength < (originals.get('anim.gif')?.bytes.byteLength ?? 0), 'WebP 动图应更小');
+      assert.ok(fs.statSync(anim.path!).size < originals.get('anim.gif')!.bytes!.byteLength, 'WebP 动图应更小');
     } finally {
+      await plan?.cleanup();
       fs.rmSync(root, { recursive: true, force: true });
     }
   },

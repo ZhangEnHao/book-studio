@@ -101,6 +101,7 @@ export function createTask(partial: Partial<TaskConfig> = {}, settings?: AppSett
     force: partial.force ?? false,
     offline: partial.offline ?? false,
     volumeLimit: partial.volumeLimit ?? 0,
+    volumeBytes: partial.volumeBytes ?? 0,
   };
 }
 

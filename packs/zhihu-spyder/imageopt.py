@@ -115,11 +115,15 @@ def save_jpeg(image: Image.Image, quality: int, icc: bytes | None) -> bytes:
 
 
 def optimize_animated(source: Image.Image, data: bytes, max_edge: int, quality: int) -> bytes | None:
+    # 长动图（上百帧）用 method=6 + minimize_size 会把 libwebp 拖到几十秒甚至撑爆内存，
+    # method=2 在画面几乎无差别的前提下快一个数量级；超大帧数直接保留原图，不冒险。
+    if source.n_frames > 300:
+        return None
     frames: list[Image.Image] = []
     durations: list[int] = []
     for index in range(source.n_frames):
         source.seek(index)
-        frames.append(fit(source.convert("RGBA"), max_edge))
+        frames.append(fit(source.convert("RGB"), min(max_edge, 1200)))
         durations.append(max(10, int(source.info.get("duration") or 100)))
     loop = int(source.info.get("loop") or 0)
     kwargs = {
@@ -127,19 +131,11 @@ def optimize_animated(source: Image.Image, data: bytes, max_edge: int, quality: 
         "append_images": frames[1:],
         "duration": durations,
         "loop": loop,
-        "quality": quality,
-        "method": 6,
+        "quality": min(quality, 84),
+        "method": 2,
     }
-    icc = source.info.get("icc_profile")
-    if icc:
-        kwargs["icc_profile"] = icc
     with tempfile.TemporaryFile() as fp:
-        try:
-            frames[0].save(fp, "WEBP", minimize_size=True, **kwargs)
-        except TypeError:  # 老 Pillow 没有 minimize_size
-            fp.seek(0)
-            fp.truncate()
-            frames[0].save(fp, "WEBP", **kwargs)
+        frames[0].save(fp, "WEBP", **kwargs)
         fp.seek(0)
         result = fp.read()
     return result if len(result) < len(data) else None

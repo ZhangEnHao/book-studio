@@ -4,6 +4,7 @@
  *
  * 打完立刻自检（结构 + XML 良构），有问题在界面里以 warning 展示，而不是等用户导入阅读器才发现。
  */
+import fs from 'node:fs';
 import path from 'node:path';
 
 import type { BookMeta, ItemRecord } from '../../shared/contracts.js';
@@ -25,8 +26,21 @@ import type { TopicDraft } from './classify.js';
 
 export interface EpubImage {
   file: string;
-  bytes: Uint8Array;
   mediaType: string;
+  /** 内存字节（小批量或测试直接构造时用）。 */
+  bytes?: Uint8Array;
+  /** 磁盘路径（万级图片分批优化后返回，避免整本书的图片驻留内存）。 */
+  path?: string;
+}
+
+export function imageByteLength(image: EpubImage): number {
+  return image.bytes?.byteLength ?? fs.statSync(image.path ?? '').size;
+}
+
+export function readEpubImageBytes(image: EpubImage): Uint8Array {
+  if (image.bytes) return image.bytes;
+  if (!image.path) throw new Error(`图片 ${image.file} 既没有字节也没有路径`);
+  return fs.readFileSync(image.path);
 }
 
 export interface EpubOptions {
@@ -118,7 +132,7 @@ export function buildEpubBuffer(options: EpubOptions): Buffer {
   );
   for (const image of images) {
     // 图片已是压缩格式；让 ZIP 写入器试一次 deflate，只在真能变小时才压缩。
-    zip.add({ name: `OEBPS/images/${image.file}`, data: image.bytes });
+    zip.add({ name: `OEBPS/images/${image.file}`, data: readEpubImageBytes(image) });
   }
 
   const coverImage = images.find((image) => image.file === coverFile);
