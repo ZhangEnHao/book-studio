@@ -69,7 +69,7 @@ const MAX_PARALLEL_NETWORK_RUNS = 2;
 
 export function createTask(partial: Partial<TaskConfig> = {}, settings?: AppSettings): TaskConfig {
   const source = partial.source === 'liked' ? 'liked' : partial.source === 'column' ? 'column' : 'authored';
-  const defaultKinds: TaskConfig['kinds'] = source === 'column' ? ['article'] : ['answer', 'article'];
+  const defaultKinds: TaskConfig['kinds'] = ['answer', 'article'];
   return {
     id: partial.id ?? newId('task'),
     target: partial.target ?? '',

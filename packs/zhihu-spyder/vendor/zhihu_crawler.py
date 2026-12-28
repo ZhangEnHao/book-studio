@@ -514,7 +514,12 @@ class ZhihuCrawler:
             "avatar_url": str(record.get("image_url") or record.get("avatar_url") or ""),
             "followers_count": int(record.get("followers") or record.get("follower_count") or 0),
             "answers_count": 0,
-            "articles_count": int(record.get("articles_count") or 0),
+            # items_count 是条目总数（专栏里常是回答而不是文章，articles_count 可能为 0）
+            "articles_count": int(
+                record.get("items_count")
+                if record.get("items_count") is not None
+                else (record.get("articles_count") or 0)
+            ),
             "pins_count": 0,
             "profile_url": config.COLUMN_URL.format(id=real_id),
             "source": "column-api",
@@ -522,14 +527,19 @@ class ZhihuCrawler:
         self._profile_cache["column:" + key] = profile
         return profile
 
-    def iter_column_articles(self, column_id, column_title="", max_pages=None, stop_when=None):
-        """逐条产出专栏文章（游标分页），与 iter_items 同形的条目契约。"""
+    def iter_column_items(self, column_id, column_title="", max_pages=None, stop_when=None):
+        """逐条产出专栏内容（游标分页），与 iter_items 同形的条目契约。
+
+        实测专栏里多是**回答**而不是文章（c_1241439636796358656：items_count=20 /
+        articles_count=0）；/articles 对这类专栏永远为空，必须走 /items 并按 type 归一化。
+        """
         key = str(column_id)
-        template = config.COLUMN_ARTICLES_API
+        template = config.COLUMN_ITEMS_API
         url = template.format(id=key, offset=0, limit=config.PAGE_SIZE)
         seen = set()
         stall = 0
         limit = max_pages or 10 ** 6
+        kind_by_type = {"answer": KIND_ANSWER, "article": KIND_ARTICLE, "pin": KIND_PIN}
         for page in range(1, int(limit) + 1):
             data = self.session.api(url)
             rows = data.get("data") or []
@@ -537,7 +547,11 @@ class ZhihuCrawler:
                 return
             items = []
             for row in rows:
-                item = self._normalize(KIND_ARTICLE, row)
+                kind = kind_by_type.get(str((row or {}).get("type") or "").lower())
+                if not kind:
+                    logger.info("专栏 %s 跳过未支持的类型：%s", key, (row or {}).get("type"))
+                    continue
+                item = self._normalize(kind, row)
                 if not item["id"] or item["id"] in seen:
                     continue
                 seen.add(item["id"])

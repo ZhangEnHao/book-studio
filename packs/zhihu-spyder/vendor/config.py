@@ -42,7 +42,8 @@ PIN_URL = "https://www.zhihu.com/pin/{id}"
 # 专栏
 COLUMN_URL = "https://zhuanlan.zhihu.com/column/{id}"
 COLUMN_API = "https://www.zhihu.com/api/v4/columns/{id}"
-COLUMN_ARTICLES_API = "https://www.zhihu.com/api/v4/columns/{id}/articles?offset={offset}&limit={limit}"
+# 专栏里装的多是「回答」而不是文章：完整清单在 /items（回答/文章/想法混合），/articles 常常为空
+COLUMN_ITEMS_API = "https://www.zhihu.com/api/v4/columns/{id}/items?offset={offset}&limit={limit}"
 
 # ---------------------------------------------------------------- 抓取参数
 REQUEST_DELAY = 2.0          # 每次请求基础间隔（秒）

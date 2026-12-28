@@ -321,7 +321,7 @@ class Adapter:
             features.append("cover")
 
         return {
-            "engine": {"id": "zhihu-spyder", "version": "1.4.0", "protocol": 1},
+            "engine": {"id": "zhihu-spyder", "version": "1.4.1", "protocol": 1},
             "runtime": {
                 "python": sys.version.split()[0],
                 "platform": platform.platform(),
@@ -573,7 +573,7 @@ class Adapter:
         if liked:
             listed = crawler.iter_liked(profile, max_pages=int(max_pages) if max_pages else None)
         elif column:
-            listed = crawler.iter_column_articles(
+            listed = crawler.iter_column_items(
                 profile.get("token") or target,
                 column_title=profile.get("screen_name") or "",
                 max_pages=int(max_pages) if max_pages else None,

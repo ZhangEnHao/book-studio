@@ -152,27 +152,52 @@ export async function startFakeZhihu(options: FakeZhihuOptions = {}): Promise<Fa
       }
       const columnArticles = /^\/api\/v4\/columns\/([^/]+)\/articles$/.exec(path);
       if (columnArticles) {
+        // 真实知乎（2026-12-28 实测）：专栏里多是回答，/articles 对这类专栏返回 totals=0。
+        sendJson({ data: [], paging: { is_end: true, totals: 0, next: '' } });
+        return;
+      }
+      const columnItems = /^\/api\/v4\/columns\/([^/]+)\/items$/.exec(path);
+      if (columnItems) {
         counts.json += 1;
         const offset = Number(url.searchParams.get('offset') ?? '0');
         const limit = Number(url.searchParams.get('limit') ?? '20');
         const slice = items.slice(offset, offset + limit);
         const exhausted = offset + slice.length >= items.length;
         sendJson({
-          data: slice.map((item) => ({
-            id: item.id,
-            title: item.title,
-            created: item.created,
-            voteup_count: item.voteup,
-            comment_count: item.comments,
-            author: { name: '压力测试作者', url_token: authorToken },
-            column: { id: options.column!.id, title: options.column!.title },
-          })),
+          data: slice.map((item, index) => {
+            const type = (offset + index) % 2 === 0 ? 'answer' : 'article';
+            const column = { id: options.column!.id, title: options.column!.title };
+            if (type === 'answer') {
+              return {
+                id: item.id,
+                type: 'answer',
+                created_time: item.created,
+                voteup_count: item.voteup,
+                comment_count: item.comments,
+                question: { id: '10000', title: item.title },
+                author: { name: '压力测试作者', url_token: authorToken },
+                content: `<p>${item.body}</p>`,
+                column,
+              };
+            }
+            return {
+              id: item.id,
+              type: 'article',
+              title: item.title,
+              created: item.created,
+              voteup_count: item.voteup,
+              comment_count: item.comments,
+              author: { name: '压力测试作者', url_token: authorToken },
+              content: `<p>${item.body}</p>`,
+              column,
+            };
+          }),
           paging: {
             is_end: exhausted,
             totals: items.length,
             next: exhausted
               ? ''
-              : `${serverUrl()}/api/v4/columns/${options.column!.id}/articles?offset=${offset + limit}&limit=${limit}`,
+              : `${serverUrl()}/api/v4/columns/${options.column!.id}/items?offset=${offset + limit}&limit=${limit}`,
           },
         });
         return;

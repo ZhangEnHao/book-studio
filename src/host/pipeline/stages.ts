@@ -224,7 +224,8 @@ const configStage: StageDef = {
     if (!task.kinds?.length) task.kinds = ['answer', 'article'];
     task.source = task.source === 'liked' ? 'liked' : task.source === 'column' ? 'column' : 'authored';
     if (task.source === 'liked') task.kinds = ['answer', 'article'];
-    if (task.source === 'column') task.kinds = ['article'];
+    // 专栏里的条目可能是回答，也可能是文章（实测「人生翻盘指南」20 条全是回答），两类都保留。
+    if (task.source === 'column') task.kinds = ['answer', 'article'];
     if (!task.sort?.length) task.sort = DEFAULT_SORT.map((rule) => ({ ...rule }));
     if (task.commentScan <= 0) task.commentScan = 100;
     if (task.commentTop <= 0) task.commentTop = 50;

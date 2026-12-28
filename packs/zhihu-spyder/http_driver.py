@@ -625,7 +625,11 @@ class HttpDriver:
         description = str(data.get("description") or data.get("intro") or "")
         image = data.get("image_url") or data.get("avatar_url") or ""
         followers = data.get("followers") or data.get("follower_count") or 0
-        count = data.get("articles_count") or data.get("articlesCount") or 0
+        # 专栏里装的可能是回答而不是文章（items_count 才是条目总数，articles_count 常为 0）；
+        # 宿主只有一个 articlesCount 字段，用它承载「清单总条数」。
+        count = data.get("items_count")
+        if count is None:
+            count = data.get("articles_count") or data.get("articlesCount") or 0
         return {
             "token": real_id,
             "screenName": title,
@@ -659,10 +663,12 @@ class HttpDriver:
         return record
 
     def column_items(self, column_id, max_pages=None, page_size=20, seen=None, on_item=None, column_title=""):
-        """列专栏文章（游标分页），产出 kind='article' 的条目。
+        """列专栏内容（游标分页），按条目自身的 type 产出 answer/article/pin。
 
-        专栏文章列表 `/api/v4/columns/<id>/articles` 无 include 参数，
-        详情继续走现有 `/api/v4/articles/<id>` 与内容页 SSR。
+        2026-12-28 实测：专栏里装的多是**回答**而不是文章（例如 `c_1241439636796358656`：
+        `items_count=20 / articles_count=0`）。`/api/v4/columns/<id>/articles` 只给文章，
+        对这类专栏永远返回空；完整清单在 `/api/v4/columns/<id>/items`，是回答/文章/想法的混合列表。
+        所以这里一律走 `/items`，按 `row['type']` 归一化。
         """
         label = "http.column"
         seen = seen if seen is not None else set()
@@ -676,7 +682,7 @@ class HttpDriver:
             on_log=lambda msg, level="info": self._log(msg, level=level),
             on_progress=lambda done, total, msg: self._progress(label, done, total, msg),
         )
-        first_url = "%s/api/v4/columns/%s/articles?offset=0&limit=%s" % (
+        first_url = "%s/api/v4/columns/%s/items?offset=0&limit=%s" % (
             ZHIHU_HOME,
             urllib.parse.quote(str(column_id)),
             int(page_size or 20),
@@ -699,7 +705,7 @@ class HttpDriver:
         try:
             pages = policy.run(
                 fetch_page,
-                lambda raw: self._normalize_column_article(raw, column_id, column_title),
+                lambda raw: self._normalize_column_item(raw, column_id, column_title),
                 first_url,
                 seen=seen,
                 label=label,
@@ -714,27 +720,33 @@ class HttpDriver:
                 stop_reason = str(finished.value or "")
         except SignatureRequired:
             self._json_api_blocked = True
-            self._log("专栏文章接口需要签名或登录（403/401），改用专栏页 SSR", level="warn")
+            self._log("专栏内容接口需要签名或登录（403/401），改用专栏页 SSR", level="warn")
             return self._column_items_via_html(column_id, seen, on_item, collected, column_title)
         return collected
 
     def _column_items_via_html(self, column_id, seen, on_item, collected=None, column_title=""):
-        """专栏页 SSR 兜底：多数部署下 js-initialData 不列文章，抓不到就明确停下。"""
+        """专栏页 SSR 兜底：实测专栏页 js-initialData 里 answers/articles 都是空的，
+        清单只能靠接口或浏览器渲染拿到，抓不到就明确停下让上层回落浏览器。"""
         collected = collected if collected is not None else []
         url = "%s/column/%s" % (
             ZHIHU_HOME.rstrip("/").replace("www.zhihu.com", "zhuanlan.zhihu.com"),
             urllib.parse.quote(str(column_id)),
         )
         html = self._get_html(url, kind="list")
-        rows = _list_rows_from_state(_initial_state(html), "article")
+        state = _initial_state(html)
+        rows = []
+        for kind in ("answer", "article", "pin"):
+            rows.extend(_list_rows_from_state(state, kind))
         if not rows:
             self._log(
-                "专栏页 SSR 里没有文章清单（清单要浏览器执行脚本才出现），HTTP 模式抓不到专栏文章",
+                "专栏页 SSR 里没有内容清单（清单要浏览器执行脚本才出现），HTTP 模式抓不到专栏内容",
                 level="warn",
             )
             return collected
         for raw in rows:
-            item = self._normalize_column_article(raw, column_id, column_title)
+            item = self._normalize_column_item(raw, column_id, column_title)
+            if item is None:
+                continue
             item_id = str(item.get("id") or "")
             if not item_id or item_id in seen:
                 continue
@@ -745,29 +757,58 @@ class HttpDriver:
         return collected
 
     @staticmethod
-    def _normalize_column_article(row, column_id, column_title=""):
+    def _normalize_column_item(row, column_id, column_title=""):
+        """专栏条目 → 宿主 ItemRef 契约（按 row['type'] 分派 answer / article / pin）。"""
         row = row or {}
         item_id = str(row.get("id") or "")
+        if not item_id:
+            return None
+        raw_type = str(row.get("type") or "answer").strip().lower()
         author = row.get("author") if isinstance(row.get("author"), dict) else {}
         column = row.get("column") if isinstance(row.get("column"), dict) else {}
-        title = str(row.get("title") or "").strip()
         column_info = _column_to_contract(column) or {
             "id": str(column.get("id") or column_id),
             "title": str(column.get("title") or column_title or ""),
         }
-        return {
+        created_at = _to_ms(row.get("created_time") or row.get("created"))
+        voteup = row.get("voteup_count") if row.get("voteup_count") is not None else row.get("like_count")
+        base = {
             "id": item_id,
-            "kind": "article",
-            "url": "https://zhuanlan.zhihu.com/p/%s" % item_id,
-            "title": title,
-            "question": "",
-            "createdAt": _to_ms(row.get("created") or row.get("created_time")),
-            "voteup": int(row.get("voteup_count") or 0),
+            "createdAt": created_at,
+            "voteup": int(voteup or 0),
             "commentCount": int(row.get("comment_count") or 0),
             "author": str(author.get("name") or "").strip(),
             "authorToken": str(author.get("url_token") or "").strip(),
             "column": column_info,
         }
+        if raw_type == "article":
+            base.update({
+                "kind": "article",
+                "url": "https://zhuanlan.zhihu.com/p/%s" % item_id,
+                "title": str(row.get("title") or "").strip(),
+                "question": "",
+            })
+            return base
+        if raw_type == "answer":
+            question = row.get("question") if isinstance(row.get("question"), dict) else {}
+            qid = str(question.get("id") or "")
+            question_title = str(question.get("title") or "").strip()
+            base.update({
+                "kind": "answer",
+                "url": "%s/question/%s/answer/%s" % (ZHIHU_HOME, qid, item_id),
+                "title": question_title or str(row.get("title") or "").strip(),
+                "question": question_title,
+            })
+            return base
+        if raw_type == "pin":
+            base.update({
+                "kind": "pin",
+                "url": "%s/pin/%s" % (ZHIHU_HOME, item_id),
+                "title": (str(row.get("excerpt_title") or row.get("excerpt") or "想法"))[:60],
+                "question": "",
+            })
+            return base
+        return None
 
     # ------------------------------------------------------------ 列表
     def liked_items(self, token, max_pages=None, page_size=10, seen=None, on_item=None):

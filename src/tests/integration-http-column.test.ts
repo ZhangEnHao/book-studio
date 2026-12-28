@@ -97,7 +97,8 @@ test('专栏全链路：识别专栏 → 列文章 → 取正文 → EPUB，书�
     assert.ok(store.root.endsWith('的专栏'), `专栏工作区应带「的专栏」后缀：${store.root}`);
     const items = await store.loadAllItems();
     assert.equal(items.length, 12);
-    assert.ok(items.every((item) => item.kind === 'article'));
+    assert.ok(items.some((item) => item.kind === 'answer'), '专栏里的回答应被收进来');
+    assert.ok(items.some((item) => item.kind === 'article'), '专栏里的文章也应被收进来');
     assert.ok(items.every((item) => item.bodyMd.trim().length > 0));
 
     const epubPath = path.join(store.root, '我的专栏的知乎专栏文集.epub');

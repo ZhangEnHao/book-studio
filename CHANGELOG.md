@@ -25,6 +25,25 @@
 
 ## [未发布]
 
+### 2026-12-28 · fix(zhihu): 专栏清单改走 /items，修复多为回答的专栏抓不到内容
+
+- **改了什么**
+    - 专栏清单从 `/api/v4/columns/<id>/articles` 改为 `/api/v4/columns/<id>/items`，按每条 `type` 归一化成 answer / article / pin。
+    - 专栏任务保留回答+文章两类条目（此前被强制成只有 article）；专栏总数取 `items_count`。
+    - 浏览器驱动的专栏清单同样改走 `/items`（`iter_column_items`）。
+- **为什么**
+    - 用户反馈专栏 `https://www.zhihu.com/column/c_1241439636796358656`（「人生翻盘指南」）报「没抓到文章」。
+    - 实测该专栏 `items_count=20`、`articles_count=0`，20 条全是**回答**；`/articles` 返回 `totals=0`。真正清单在 `/items`（200，20 条）。
+    - 上一版把专栏固定当文章列，且 `kinds` 强制成 `['article']`，即使拿到回答也会被宿主过滤掉。
+- **影响面**
+    - 改了 `packs/zhihu-spyder/http_driver.py`、`vendor/{config,zhihu_crawler}.py`、`adapter.py`、`pack.json`（升到 1.4.1）与 `src/shared/naming.ts`、`src/host/pipeline/stages.ts`、`src/host/jobs/manager.ts`。
+    - `zhihu_column` 内容类型 kinds 从 `['article']` 变为 `['answer','article']`；已有专栏任务的旧缓存若为空，重跑即可重新列清单。
+- **验证**
+    - 真实账号实测该专栏：`column_profile` → `articlesCount=20`；`column_items` 取回 20 条（均 answer，`is_end` 停止）；抽一条 `item_detail` 拿到正文 2819 字符。
+    - Python：`test_http_driver_column.py` 7 项通过（含 /items 混合类型与不调用 /articles 的断言）。
+    - 宿主：`integration-http-column.test.js` 2 项、`unit-multi-engine-selection` / `unit-naming` / `unit-multi-engine-ui` 共 21 项通过。
+- commit: 见 git log --grep '专栏清单改走'
+
 ### 2026-12-28 · feat(zhihu): 支持抓取知乎专栏（专栏链接 → 专栏文章合集）
 
 - **改了什么**

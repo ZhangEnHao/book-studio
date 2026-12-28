@@ -93,36 +93,53 @@ def _column_routes(path):
             "title": "我的专栏",
             "description": "专栏简介",
             "image_url": "https://pic1.zhimg.com/column.jpg",
-            "articles_count": 2,
+            "articles_count": 0,
+            "items_count": 3,
             "followers": 123,
         }, ensure_ascii=False)
     if path.startswith("/api/v4/columns/zhuanlan-c1/articles"):
+        # 实测专栏里多是回答：/articles 永远为空
+        return 200, json.dumps({"data": [], "paging": {"is_end": True, "totals": 0, "next": ""}})
+    if path.startswith("/api/v4/columns/zhuanlan-c1/items"):
         if "offset=0" in path:
             return 200, json.dumps({
-                "data": [{
-                    "id": "700056180",
-                    "title": "第一篇文章",
-                    "created": 1600000000,
-                    "voteup_count": 321,
-                    "comment_count": 45,
-                    "author": {"name": "作者甲", "url_token": "author-a"},
-                }],
+                "data": [
+                    {
+                        "id": "700056180",
+                        "type": "answer",
+                        "created_time": 1600000000,
+                        "voteup_count": 321,
+                        "comment_count": 45,
+                        "question": {"id": "888", "title": "为什么专栏里也会有回答？"},
+                        "author": {"name": "作者甲", "url_token": "author-a"},
+                    },
+                    {
+                        "id": "700056181",
+                        "type": "article",
+                        "title": "第一篇文章",
+                        "created": 1600003600,
+                        "voteup_count": 7,
+                        "comment_count": 2,
+                        "author": {"name": "作者乙", "url_token": "author-b"},
+                    },
+                ],
                 "paging": {
                     "is_end": False,
-                    "totals": 2,
-                    "next": "__BASE__/api/v4/columns/zhuanlan-c1/articles?offset=20&limit=20",
+                    "totals": 3,
+                    "next": "__BASE__/api/v4/columns/zhuanlan-c1/items?offset=20&limit=20",
                 },
             }, ensure_ascii=False)
         return 200, json.dumps({
             "data": [{
-                "id": "700056181",
-                "title": "第二篇文章",
-                "created": 1600003600,
-                "voteup_count": 7,
-                "comment_count": 2,
-                "author": {"name": "作者乙", "url_token": "author-b"},
+                "id": "700056182",
+                "type": "pin",
+                "excerpt_title": "一条想法",
+                "created": 1600007200,
+                "like_count": 3,
+                "comment_count": 0,
+                "author": {"name": "作者丙", "url_token": "author-c"},
             }],
-            "paging": {"is_end": True, "totals": 2, "next": ""},
+            "paging": {"is_end": True, "totals": 3, "next": ""},
         }, ensure_ascii=False)
     return 404, json.dumps({"error": {"name": "NotFound", "message": "no route"}})
 
@@ -210,7 +227,8 @@ class ColumnDriverTest(unittest.TestCase):
             profile = driver.column_profile("https://www.zhihu.com/column/zhuanlan-c1")
             self.assertEqual(profile["token"], "zhuanlan-c1")
             self.assertEqual(profile["screenName"], "我的专栏")
-            self.assertEqual(profile["articlesCount"], 2)
+            # 专栏里可以是回答：总数取 items_count（articles_count 为 0 也不能当成空专栏）
+            self.assertEqual(profile["articlesCount"], 3)
             self.assertEqual(profile["answersCount"], 0)
             self.assertEqual(profile["headline"], "专栏简介")
         finally:
@@ -218,25 +236,29 @@ class ColumnDriverTest(unittest.TestCase):
             http_driver.ZHIHU_HOME = old
             server.close()
 
-    def test_column_items_follows_cursor_and_emits_article_refs(self):
+    def test_column_items_follows_cursor_and_emits_mixed_refs(self):
         server = _Server(_column_routes)
         driver, old = _driver(server.base_url)
         try:
             items = driver.column_items("zhuanlan-c1", column_title="我的专栏")
-            self.assertEqual([item["id"] for item in items], ["700056180", "700056181"])
-            self.assertTrue(all(item["kind"] == "article" for item in items))
-            self.assertEqual(items[0]["title"], "第一篇文章")
+            self.assertEqual([item["id"] for item in items], ["700056180", "700056181", "700056182"])
+            self.assertEqual([item["kind"] for item in items], ["answer", "article", "pin"])
+            self.assertEqual(items[0]["title"], "为什么专栏里也会有回答？")
+            self.assertEqual(items[0]["question"], "为什么专栏里也会有回答？")
             self.assertEqual(items[0]["createdAt"], 1600000000000)
             self.assertEqual(items[0]["voteup"], 321)
             self.assertEqual(items[0]["commentCount"], 45)
             self.assertEqual(items[0]["author"], "作者甲")
             self.assertEqual(items[0]["authorToken"], "author-a")
-            self.assertEqual(items[0]["url"], "https://zhuanlan.zhihu.com/p/700056180")
+            self.assertTrue(items[0]["url"].endswith("/question/888/answer/700056180"), items[0]["url"])
+            self.assertEqual(items[1]["url"], "https://zhuanlan.zhihu.com/p/700056181")
+            self.assertTrue(items[2]["url"].endswith("/pin/700056182"), items[2]["url"])
             self.assertEqual(items[0]["column"]["id"], "zhuanlan-c1")
             self.assertEqual(items[0]["column"]["title"], "我的专栏")
-            # 两页都抓了，第二页 is_end 停止
-            article_requests = [r for r in server.requests if "/columns/" in r]
-            self.assertEqual(len(article_requests), 2, article_requests)
+            # 走 /items 而不是 /articles（专栏里常是回答，/articles 会返回空）
+            self.assertFalse(any("/columns/zhuanlan-c1/articles" in r for r in server.requests), server.requests)
+            item_requests = [r for r in server.requests if "/columns/zhuanlan-c1/items" in r]
+            self.assertEqual(len(item_requests), 2, item_requests)
         finally:
             driver.close()
             http_driver.ZHIHU_HOME = old

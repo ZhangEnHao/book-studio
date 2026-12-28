@@ -74,8 +74,8 @@ export const CONTENT_TYPES: readonly ContentTypeOption[] = [
   {
     id: 'zhihu_column',
     label: '知乎专栏',
-    taskType: '专栏下的全部文章',
-    kinds: ['article'],
+    taskType: '专栏下的全部内容（回答 + 文章）',
+    kinds: ['answer', 'article'],
     source: 'column',
     suffix: '专栏文集',
     listKind: 'column',

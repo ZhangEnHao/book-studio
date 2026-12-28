@@ -100,11 +100,11 @@ test('知乎专栏是独立内容类型：来源 column、清单 kind=column、�
   const option = contentTypesForPack(ZHIHU).find((entry) => entry.id === 'zhihu_column');
   assert.ok(option, '知乎引擎应提供专栏内容类型');
   assert.equal(option?.source, 'column');
-  assert.deepEqual(option?.kinds, ['article']);
+  assert.deepEqual(option?.kinds, ['answer', 'article']);
   assert.equal(option?.listKind, 'column');
-  assert.deepEqual(listKindsForTask(task({ contentType: 'zhihu_column', source: 'column', kinds: ['article'] }), ZHIHU), ['column']);
-  assert.equal(defaultBookTitle('我的专栏', ['article'], 'column', '知乎'), '我的专栏的知乎专栏文集');
-  assert.equal(contentTypeOfTask(task({ contentType: 'zhihu_column', source: 'column', kinds: ['article'] }), ZHIHU).id, 'zhihu_column');
+  assert.deepEqual(listKindsForTask(task({ contentType: 'zhihu_column', source: 'column', kinds: ['answer', 'article'] }), ZHIHU), ['column']);
+  assert.equal(defaultBookTitle('我的专栏', ['answer', 'article'], 'column', '知乎'), '我的专栏的知乎专栏文集');
+  assert.equal(contentTypeOfTask(task({ contentType: 'zhihu_column', source: 'column', kinds: ['answer', 'article'] }), ZHIHU).id, 'zhihu_column');
   // 专栏链接只有知乎引擎认识，且雪球不因此出现知乎专栏选项
   assert.equal(isColumnTargetUrl('https://www.zhihu.com/column/zhuanlan-c1'), true);
   assert.equal(isColumnTargetUrl('https://zhuanlan.zhihu.com/my-column'), true);
