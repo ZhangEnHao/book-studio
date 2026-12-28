@@ -177,6 +177,29 @@ test('同一位置重复插入的同一张图只保留一张（旧缓存正文�
   assert.equal((body.match(/img-a\.jpg/g) ?? []).length, 2, '正文里隔开的同一张图仍应保留');
 });
 
+test('同一张图换了 CDN 子域也算重复（不同本地文件名也不重复插图）', () => {
+  const picx = 'https://picx.zhimg.com/50/v2-e712681abfb97fafe6bf0f6eb7a5dbae_720w.jpg?source=2c26e567';
+  const pic1 = 'https://pic1.zhimg.com/50/v2-e712681abfb97fafe6bf0f6eb7a5dbae_720w.jpg?source=2c26e567';
+  const item = {
+    id: '78745936662',
+    kind: 'answer',
+    title: '为什么今年看不到返乡潮呢？',
+    url: 'https://www.zhihu.com/question/8594375974/answer/78745936662',
+    author: '作者',
+    createdAt: 0,
+    voteup: 0,
+    commentCount: 0,
+    bodyMd: `前文\n\n![](${picx})\n\n![](${pic1})`,
+    images: [
+      { url: picx, file: 'img-3509da64ab53981a.jpg' },
+      { url: pic1, file: 'img-4bc394b927223639.jpg' },
+    ],
+    comments: [],
+  } as unknown as ItemRecord;
+  const body = articleBodyMarkdown(item, true, '_assets/');
+  assert.equal(body, '前文\n\n![](_assets/img-3509da64ab53981a.jpg)');
+});
+
 test('XML 平衡检查能抓出未闭合标签', () => {
   assert.equal(checkXmlBalance('<p>a</p>'), null);
   assert.match(String(checkXmlBalance('<p>a')), /未闭合/);

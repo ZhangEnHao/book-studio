@@ -47,8 +47,11 @@ export function articleBodyMarkdown(item: ItemRecord, keepImages: boolean, image
   for (const image of item.images ?? []) {
     if (image.file) mapping[image.url] = `${imagePrefix}${image.file}`;
   }
-  const rewritten = rewriteImageUrls(item.bodyMd ?? '', mapping);
-  return collapseAdjacentDuplicateImages(stripExternalImages(rewritten));
+  // 先按原始图片地址折叠相邻同图（同一张图可能挂 picx/pic1 两个 CDN 地址、
+  // 对应两个不同本地文件名），再把保留下来的地址换成本地路径。
+  const collapsed = collapseAdjacentDuplicateImages(item.bodyMd ?? '');
+  const rewritten = rewriteImageUrls(collapsed, mapping);
+  return stripExternalImages(rewritten);
 }
 
 function commentBlock(comment: CommentNode, depth: number, maxReplies?: number): string {

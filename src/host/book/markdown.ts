@@ -332,16 +332,35 @@ export function rewriteImageUrls(markdown: string, mapping: Record<string, strin
 const RE_IMAGE_ONLY_LINE = /^[ \t]*!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)[ \t]*$/;
 
 /**
+ * 知乎图片地址归一：CDN 子域（pic1/picx/pica）、`/50/` 前缀、尺寸后缀与查询串
+ * 都是同一张图的不同分发地址，不能当成两张不同的图片。
+ * 非知乎地址保持原样，避免把 `?v=1` / `?v=2` 这类真正不同的图误合并。
+ */
+export function canonicalImageKey(url: string): string {
+  const text = String(url ?? '').trim();
+  if (!/^https?:\/\/[^/]*zhimg\.com\//i.test(text) && !/^\/\/[^/]*zhimg\.com\//i.test(text)) {
+    return text;
+  }
+  return text
+    .replace(/^(?:https?:)?\/\/[^/]+\//i, '')
+    .replace(/^\d+\//, '')
+    .replace(/_(?:\d+w|hd|xl|r|b|md|sd|xs|s|l)(?=\.[a-z0-9]+(?:[?&]|$))/i, '')
+    .split('?')[0]!
+    .toLowerCase();
+}
+
+/**
  * 折叠「同一位置连插两次」的相同图片（只处理相邻的同图，正文隔开的复用保留）。
  *
  * 旧缓存里有些 HTTP-SSR 正文把懒加载图与 noscript 兜底图各转了一次，
+ * 甚至同一张图挂着 picx / pic1 两个 CDN 地址，下载成了两个不同文件名；
  * 直接渲染就会在 EPUB / HTML / Markdown 里连出两张一模一样的图。
  * 在排版阶段折叠一次，老数据不必重抓也能修好。
  */
 export function collapseAdjacentDuplicateImages(markdown: string): string {
   const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n');
   const out: string[] = [];
-  let lastImageUrl: string | null = null;
+  let lastImageKey: string | null = null;
   let pendingBlank = 0;
   let started = false;
 
@@ -353,14 +372,14 @@ export function collapseAdjacentDuplicateImages(markdown: string): string {
   for (const line of lines) {
     const image = RE_IMAGE_ONLY_LINE.exec(line);
     if (image) {
-      const url = image[1] ?? '';
-      if (url && url === lastImageUrl) {
+      const key = canonicalImageKey(image[1] ?? '');
+      if (key && key === lastImageKey) {
         pendingBlank = 0;
         continue;
       }
       flushBlank();
       out.push(line);
-      lastImageUrl = url;
+      lastImageKey = key;
       started = true;
       continue;
     }
@@ -370,7 +389,7 @@ export function collapseAdjacentDuplicateImages(markdown: string): string {
     }
     flushBlank();
     out.push(line);
-    lastImageUrl = null;
+    lastImageKey = null;
     started = true;
   }
   return out.join('\n');
