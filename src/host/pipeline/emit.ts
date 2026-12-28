@@ -15,7 +15,7 @@ import type { TopicDraft } from '../book/classify.js';
 import { buildRanking } from '../book/order.js';
 import { articleMarkdown, articleXhtml, buildSingleFileHtml, indexMarkdown, type RenderContext } from '../book/render.js';
 import { buildEpubBuffer, checkEpubBuffer, imageByteLength, type EpubImage } from '../book/epub.js';
-import { prepareEpubImages, type EpubImagePlan } from '../book/epub-images.js';
+import { planVisualImageDedupe, prepareEpubImages, type EpubImagePlan } from '../book/epub-images.js';
 import { ensureDir, writeBufferAtomic, writeTextAtomic } from '../util/fsx.js';
 import { buildFilename, formatBytes, numberSuffix, sanitizeComponent } from '../util/text.js';
 import type { WorkspaceStore } from '../workspace/store.js';
@@ -110,7 +110,18 @@ export async function emitText(run: EmitRun): Promise<EmitTextResult> {
   const { store, task, topics, itemsById, logger } = run;
   const allItems = [...itemsById.values()];
   // 图片按路径列出，字节留给 emitEpub 分批按需读取
-  const images = await listImages(store, run.keepImages ? allItems : []);
+  let images = await listImages(store, run.keepImages ? allItems : []);
+  // 知乎按用户加水印会把同一张图变成不同地址、不同字节的副本；
+  // 视觉去重后三种产物共用一份正本，既不再重复插图，也省下重复图片的体积。
+  const visualMap = run.keepImages
+    ? await planVisualImageDedupe({ images, store, pythonPath: run.pythonPath, logger })
+    : new Map<string, string>();
+  if (visualMap.size) {
+    images = images.filter((image) => !visualMap.has(image.file));
+  }
+  const visualItemsById = visualMap.size
+    ? remapRenderContextImages({ itemsById } as RenderContext, visualMap).itemsById
+    : itemsById;
   const writtenMd = new Set<string>();
   const relPaths = new Map<string, string>();
   const takenByTopic = new Map<string, Set<string>>();
@@ -123,7 +134,7 @@ export async function emitText(run: EmitRun): Promise<EmitTextResult> {
     const taken = takenByTopic.get(topic.dir) ?? new Set<string>();
     takenByTopic.set(topic.dir, taken);
     for (const id of topic.items) {
-      const item = itemsById.get(id);
+      const item = visualItemsById.get(id);
       if (!item) continue;
       const filename = buildFilename(item.createdAt, item.title, taken);
       taken.add(filename);
@@ -151,7 +162,7 @@ export async function emitText(run: EmitRun): Promise<EmitTextResult> {
   const renderCtx: RenderContext = {
     meta: { ...meta, ranking },
     topics,
-    itemsById,
+    itemsById: visualItemsById,
     keepImages: run.keepImages,
     volumeIndex: 1,
     volumeCount: 1,
@@ -173,7 +184,7 @@ export async function emitText(run: EmitRun): Promise<EmitTextResult> {
   logger.info(`Markdown + 单文件版 HTML 完成：${allItems.length} 篇 · ${topics.length} 个主题`);
 
   return {
-    ctx: { run, renderCtx, topics, itemsById, images, writtenMd, textBytes: bytes, html: [singlePath] },
+    ctx: { run, renderCtx, topics, itemsById: visualItemsById, images, writtenMd, textBytes: bytes, html: [singlePath] },
     markdownIndex,
     html: [singlePath],
     bytes,

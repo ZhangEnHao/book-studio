@@ -16,6 +16,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 
 import { PROJECT_ROOT } from '../config.js';
+import { formatBytes } from '../util/text.js';
 import type { ScopedLogger } from '../logbus.js';
 import type { WorkspaceStore } from '../workspace/store.js';
 import { imageByteLength, type EpubImage } from './epub.js';
@@ -108,6 +109,75 @@ const defaultRunner: ImageOptRunner = (command, args, options) =>
     child.on('close', (status) => resolve({ status }));
     child.on('error', (error) => resolve({ status: null, error }));
   });
+
+export interface VisualDedupeOptions {
+  images: EpubImage[];
+  store: WorkspaceStore;
+  pythonPath: string;
+  logger: ScopedLogger;
+}
+
+/**
+ * 视觉近重复合并：找出知乎按用户加水印产生的同一张图的不同副本。
+ *
+ * 同一张图加水印后 URL 与字节都不同，按地址/字节去重漏掉，正文便在同一位置
+ * 连插两张、EPUB 里还多塞一份体积。这里在成书前统一算一次视觉指纹，
+ * 把副本映射到体积更小的正本；Markdown / 单文件 HTML / EPUB 共用这份映射。
+ * Python/Pillow 不可用时返回空映射，按原有行为出书，不影响可用性。
+ */
+export async function planVisualImageDedupe(options: VisualDedupeOptions): Promise<Map<string, string>> {
+  const empty = new Map<string, string>();
+  if (!options.images.length || !options.pythonPath?.trim() || !fs.existsSync(path.join(PROJECT_ROOT, 'packs', 'zhihu-spyder', 'image_dedupe.py'))) {
+    return empty;
+  }
+  const script = path.join(PROJECT_ROOT, 'packs', 'zhihu-spyder', 'image_dedupe.py');
+  let workDir = '';
+  try {
+    workDir = fs.mkdtempSync(path.join(options.store.storeDir, 'visual-dedupe-'));
+    const inputFile = path.join(workDir, 'input.json');
+    const outputFile = path.join(workDir, 'output.json');
+    const payload = {
+      items: options.images.map((image) => ({
+        file: image.file,
+        path: image.path ?? options.store.assetPath(image.file),
+      })),
+    };
+    fs.writeFileSync(inputFile, JSON.stringify(payload), 'utf8');
+    const logFile = path.join(workDir, 'dedupe.log');
+    const fd = fs.openSync(logFile, 'w');
+    let run: ImageOptRunResult;
+    try {
+      run = await defaultRunner(options.pythonPath, [script, inputFile, outputFile], {
+        cwd: path.dirname(script),
+        timeout: BATCH_TIMEOUT_MS,
+        stdio: ['ignore', fd, fd],
+      });
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (run.status !== 0 || !fs.existsSync(outputFile)) {
+      const detail = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').trim().split('\n').slice(-2).join(' ') : '';
+      options.logger.warn(`视觉去重不可用，按原图打包：${detail || run.error?.message || `退出码 ${run.status}`}`);
+      return empty;
+    }
+    const parsed = JSON.parse(fs.readFileSync(outputFile, 'utf8')) as {
+      map?: Record<string, string>;
+      stats?: { merged?: number };
+    };
+    const map = new Map<string, string>(Object.entries(parsed.map ?? {}));
+    if (map.size) {
+      options.logger.info(`视觉去重：合并 ${map.size} 张重复水印图（省下约 ${formatBytes(
+        options.images.filter((image) => map.has(image.file)).reduce((sum, image) => sum + imageByteLength(image), 0),
+      )}）`);
+    }
+    return map;
+  } catch (error) {
+    options.logger.warn(`视觉去重不可用，按原图打包：${(error as Error).message}`);
+    return empty;
+  } finally {
+    if (workDir) await fsp.rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
 
 export interface PrepareImagesOptions {
   images: EpubImage[];

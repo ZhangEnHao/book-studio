@@ -200,6 +200,29 @@ test('同一张图换了 CDN 子域也算重复（不同本地文件名也不重
   assert.equal(body, '前文\n\n![](_assets/img-3509da64ab53981a.jpg)');
 });
 
+test('视觉去重映射后指向同一本地文件的相邻图片只保留一张', () => {
+  const a = 'https://picx.zhimg.com/50/v2-11111111111111111111111111111111_720w.jpg?source=x';
+  const b = 'https://picx.zhimg.com/50/v2-22222222222222222222222222222222_720w.jpg?source=x';
+  const item = {
+    id: '1',
+    kind: 'answer',
+    title: '示例',
+    url: 'https://www.zhihu.com/question/1/answer/1',
+    author: '作者',
+    createdAt: 0,
+    voteup: 0,
+    commentCount: 0,
+    bodyMd: `前文\n\n![](${a})\n\n![](${b})`,
+    images: [
+      { url: a, file: 'img-canonical.jpg' },
+      { url: b, file: 'img-canonical.jpg' },
+    ],
+    comments: [],
+  } as unknown as ItemRecord;
+  const body = articleBodyMarkdown(item, true, '_assets/');
+  assert.equal(body, '前文\n\n![](_assets/img-canonical.jpg)');
+});
+
 test('XML 平衡检查能抓出未闭合标签', () => {
   assert.equal(checkXmlBalance('<p>a</p>'), null);
   assert.match(String(checkXmlBalance('<p>a')), /未闭合/);
