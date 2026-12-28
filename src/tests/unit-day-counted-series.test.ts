@@ -26,7 +26,7 @@ function article(id: string, title: string, createdAt = 0): ItemRecord {
   };
 }
 
-test('「主干（第N天）」抽出系列名与天数；带副标题后缀的也能认', () => {
+test('「主干（第N<量词>）」抽出系列名与序号；量词不限，只要收在标题尾部', () => {
   assert.deepEqual(
     seriesMarker('如果自媒体还能赚钱，那我就用100天做一次真实实验（第29天）'),
     ['如果自媒体还能赚钱，那我就用100天做一次真实实验', 29],
@@ -38,6 +38,9 @@ test('「主干（第N天）」抽出系列名与天数；带副标题后缀的�
   assert.deepEqual(seriesMarker('减肥日记（第100天·收官）'), ['减肥日记', 100]);
   assert.deepEqual(seriesMarker('减肥日记（第十天）'), ['减肥日记', 10], '中文数字也认');
   assert.deepEqual(seriesMarker('跑步记录 第 7 天'), ['跑步记录', 7], '裸写「第 N 天」也认');
+  assert.deepEqual(seriesMarker('音乐手记（第3更）'), ['音乐手记', 3], '量词不限，周更连载也认');
+  assert.deepEqual(seriesMarker('播客笔记（第2季）'), ['播客笔记', 2], '不靠量词白名单');
+  assert.deepEqual(seriesMarker('如何评价《某某综艺》第二季'), [null, null], '问句里的「第 N 季」不是连载');
 });
 
 test('叙述里的序数不是连载：第一次、第二天、第一周都不成系列', () => {

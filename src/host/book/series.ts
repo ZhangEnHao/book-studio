@@ -138,15 +138,18 @@ const ZHI_MARKER = new RegExp(
 const DI_MARKER = new RegExp(`第\\s*([${CN_NUMERAL}]{1,8})\\s*[部篇讲章回卷集节幕]`);
 
 /**
- * 按「天/日/周/月/期/课」计数的连载：「主干（第30天）」「主干（第100天·收官）」。
- * 只认计时/计次量词且必须收在标题尾部，避免把「第一天上班」「第二天就下跌」这类叙述算成连载。
+ * 「第 N <量词>」式连载：「主干（第30天）」「主干（第100天·收官）」「主干（第3更）」。
+ *
+ * 量词不写死：天/周/月/期/季/讲/更/夜… 都是同一结构，写死一份清单就会漏掉新写法。
+ * 可靠的是**位置**——序号必须收在标题尾部（括号内可带副标题后缀），
+ * 这就把「第一天上班」「第二天就下跌」「第一次参展」这类句子中间的叙述序数排除在外。
  */
-const UNIT_UNITS = '天日周月期课';
+const UNIT_CHAR = '\\u4e00-\\u9fa5';
 const BRACKETED_UNIT_TAIL = new RegExp(
-  `[（(]\\s*第\\s*([${CN_NUMERAL}]{1,6})\\s*[${UNIT_UNITS}]\\s*(?:[·・，,、。:：\\-—\\s][^（）()]*)?[)）]\\s*$`,
+  `[（(]\\s*第\\s*([${CN_NUMERAL}]{1,6})\\s*[${UNIT_CHAR}]\\s*(?:[·・，,、。:：\\-—\\s][^（）()]*)?[)）]\\s*$`,
 );
 const BARE_UNIT_TAIL = new RegExp(
-  `(?:^|[\\s，,。.、；;：:—\\-·－])第\\s*([${CN_NUMERAL}]{1,6})\\s*[${UNIT_UNITS}]\\s*$`,
+  `(?:^|[\\s，,。.、；;：:—\\-·－])第\\s*([${CN_NUMERAL}]{1,6})\\s*[${UNIT_CHAR}]\\s*$`,
 );
 
 function cleanPrefix(text: string): string {
@@ -189,12 +192,14 @@ export function explicitSeriesMarker(title: string): [string | null, number | nu
     }
     return [head.length >= 2 ? head : null, cnToInt(tail[1] as string)];
   }
-  // 「主干（第30天）」「主干（第100天·收官）」：按天/周/期计数的连载，序号带量词。
+  // 「主干（第30天）」「主干（第3更）」：带量词的尾部序号。问句形式（「如何评价…第二期」）不算。
   const unitTail = BRACKETED_UNIT_TAIL.exec(text) ?? BARE_UNIT_TAIL.exec(text);
   if (unitTail) {
     const head = cleanPrefix(text.slice(0, unitTail.index));
     const number = cnToInt(unitTail[1] as string);
-    if (head.length >= 2 && number !== null && number > 0) return [head, number];
+    if (head.length >= 2 && number !== null && number > 0 && !QUESTION_START.test(head)) {
+      return [head, number];
+    }
   }
   const zhi = ZHI_MARKER.exec(text);
   if (zhi) {
