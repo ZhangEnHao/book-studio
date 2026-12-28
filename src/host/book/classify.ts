@@ -18,8 +18,8 @@ import { discoverWords, type DiscoverOptions } from './discover.js';
 import { orderSeriesItems, planSeries } from './series.js';
 
 export const OTHER_TOPIC = '其他';
-/** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀；4=单词主题 + 新词发现兜底；5=平台/写作分层 + 发现层标题准入；6=自动发现仅候选、人工表才建主题；7=语料 IDF 加权；8=标题句式规则 + 置信度门槛；9=标题专属词 + 正文降权/饱和计数；10=知乎专栏归属成组 + 篇章叙述顺序（含缺号篇章的唯一补全）；11=知乎专栏按专栏名一律成类，不限同一专栏的篇数；12=编号前缀连载（主干+序号）成组并支持「的」/空格归一；13=两段式领域闸口：标题句式仍全局优先，关键词打分按领域限制候选主题；14=括号编号连载（主干（N）：副标题）成组；15=无专栏文章按同标题主干并入已知专栏。 */
-export const CLASSIFIER_VERSION = 15;
+/** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀；4=单词主题 + 新词发现兜底；5=平台/写作分层 + 发现层标题准入；6=自动发现仅候选、人工表才建主题；7=语料 IDF 加权；8=标题句式规则 + 置信度门槛；9=标题专属词 + 正文降权/饱和计数；10=知乎专栏归属成组 + 篇章叙述顺序（含缺号篇章的唯一补全）；11=知乎专栏按专栏名一律成类，不限同一专栏的篇数；12=编号前缀连载（主干+序号）成组并支持「的」/空格归一；13=两段式领域闸口：标题句式仍全局优先，关键词打分按领域限制候选主题；14=括号编号连载（主干（N）：副标题）成组；15=无专栏文章按同标题主干并入已知专栏；16=ASCII 词按词边界匹配 + 长词特异性加权（通识词表扩容到 29 个主题）。 */
+export const CLASSIFIER_VERSION = 16;
 /** 归入具体主题所需的最低分（规则文件里的 `minScore` 才是权威值，这里只作默认）。 */
 export const MIN_SCORE = 3;
 
@@ -167,22 +167,50 @@ export function resolveClassifyRulesPath(
   return resolved.startsWith(root + path.sep) ? resolved : undefined;
 }
 
+const ASCII_WORD = /^[a-z0-9]+$/i;
+const ALNUM = /[a-z0-9]/i;
+
+/**
+ * 关键词命中次数。纯 ASCII 词（ai / hr / 5g / gdp）要求词边界：
+ * 否则「ai」会命中「said」「email」，「hr」会命中「three」。
+ * 中文没有词边界，保持子串匹配。
+ */
+function countKeyword(text: string, word: string): number {
+  if (!text || !word) return 0;
+  if (!ASCII_WORD.test(word)) return countOccurrences(text, word);
+  const haystack = text.toLowerCase();
+  const needle = word.toLowerCase();
+  let count = 0;
+  let index = haystack.indexOf(needle);
+  while (index !== -1) {
+    const before = index > 0 ? haystack[index - 1] : '';
+    const after = haystack[index + needle.length] ?? '';
+    if (!ALNUM.test(before) && !ALNUM.test(after)) count += 1;
+    index = haystack.indexOf(needle, index + needle.length);
+  }
+  return count;
+}
+
 function hits(text: string, keywords: string[], cap?: number, perWordCap = 5): number {
   if (!text) return 0;
   let total = 0;
+  let raw = 0;
   for (const word of keywords) {
     if (!word) continue;
-    const count = countOccurrences(text, word);
-    if (count) total += Math.min(count, perWordCap);
+    const count = Math.min(countKeyword(text, word), perWordCap);
+    if (!count) continue;
+    raw += count;
+    total += count;
+    if (cap && raw >= cap) break;
   }
-  return cap ? Math.min(total, cap) : total;
+  return total;
 }
 
 function strongHits(text: string, strong: string[]): number {
   if (!text || !strong.length) return 0;
   let total = 0;
   for (const word of strong) {
-    if (countOccurrences(text, word)) total += 1;
+    if (countKeyword(text, word)) total += 1;
   }
   return total;
 }
@@ -220,7 +248,7 @@ function buildCorpusStats(items: ItemRecord[], rules: ClassifyRules): CorpusStat
   for (const item of items) {
     const text = `${item.title ?? ''} ${plainText(item.bodyMd ?? '', rules.bodyLimit || 6000)}`.toLowerCase();
     for (const word of words) {
-      if (countOccurrences(text, word) > 0) df.set(word, (df.get(word) ?? 0) + 1);
+      if (countKeyword(text, word) > 0) df.set(word, (df.get(word) ?? 0) + 1);
     }
   }
 
@@ -246,7 +274,7 @@ function weightedHits(
   let raw = 0;
   for (const word of keywords) {
     if (!word) continue;
-    const count = countOccurrences(text, word);
+    const count = countKeyword(text, word);
     if (!count) continue;
     const limited = Math.min(count, perWordCap);
     total += limited * (idf.get(word) ?? 1);

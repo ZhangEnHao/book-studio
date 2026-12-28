@@ -33,7 +33,7 @@ const GENERAL_CASES: Array<{ title: string; expect: string }> = [
   { title: '如何克服社交焦虑？', expect: '心理' },
   { title: '量子力学和相对论有什么区别？', expect: '科技' },
   { title: '为什么地震后还会有余震？', expect: '科技' },
-  { title: '如何看待新能源汽车行业的发展？', expect: '科技' },
+  { title: '如何看待新能源汽车行业的发展？', expect: '汽车' },
   { title: 'DeepSeek 和 ChatGPT 有什么区别？', expect: '科技' },
   { title: '怎样用 Python 处理 Excel 表格？', expect: '编程' },
   { title: '为什么数据库索引能加快查询？', expect: '编程' },
@@ -58,9 +58,9 @@ const GENERAL_CASES: Array<{ title: string; expect: string }> = [
   { title: '男朋友总是不回消息怎么办？', expect: '情感' },
   { title: '如何看待婚姻里的冷战？', expect: '情感' },
   { title: '电影和原著小说有哪些区别？', expect: '影视' },
-  { title: '原神新版本强度怎么样？', expect: '影视' },
-  { title: '有哪些适合男生的短发发型？', expect: '生活' },
-  { title: '第一次坐飞机需要注意什么？', expect: '生活' },
+  { title: '原神新版本强度怎么样？', expect: '游戏' },
+  { title: '有哪些适合男生的短发发型？', expect: '时尚' },
+  { title: '第一次坐飞机需要注意什么？', expect: '旅游' },
 ];
 
 test('跨领域通识题：标题主题明确时归入正确主题', () => {
@@ -141,7 +141,7 @@ test('只有正文命中时需达到更高门槛；标题有信号则不受该�
 test('分类签名覆盖新增的规则字段', () => {
   const rules = loadClassifyRules();
   const signature = classifySignature(rules);
-  assert.match(signature, /"classifier":15/);
+  assert.match(signature, /"classifier":16/);
   assert.notEqual(classifySignature({ ...rules, bodyWeight: 1 }), signature);
   assert.notEqual(classifySignature({ ...rules, bodyOnlyMinScore: 99 }), signature);
   assert.notEqual(classifySignature({ ...rules, domains: [] }), signature);
