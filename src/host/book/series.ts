@@ -105,6 +105,27 @@ export function numberedSeriesMarker(title: string): [string | null, number | nu
   return [null, null];
 }
 
+/**
+ * 标题前段的系列主干键（用于和已知专栏里的文章按标题认亲）。
+ * 优先取编号连载的主干，其次取第一个分隔符前的片段（如「马尼拉湾的夕阳：“双标”…」）。
+ */
+export function titleStemKey(title: string | null | undefined): string | null {
+  const text = (title ?? '').trim();
+  if (!text) return null;
+  let stem = numberedSeriesMarker(text)[0];
+  if (!stem) {
+    for (let i = 0; i < text.length; i += 1) {
+      if (NUMBERED_SEPARATOR.test(text[i] as string)) {
+        stem = cleanPrefix(text.slice(0, i));
+        break;
+      }
+    }
+  }
+  if (!stem || QUESTION_START.test(stem)) return null;
+  const key = seriesGroupKey(stem);
+  return key.length >= 3 && !/^\d/.test(key) ? key : null;
+}
+
 const INTRO_WORDS = '引子|序章|序幕|楔子|序言|前言|前传|开篇';
 const BRACKETED_INTRO = new RegExp(
   `^[《「『]\\s*([^》」』]{2,40})\\s*[》」』]\\s*(?:${INTRO_WORDS})(?:[：:，,。.、\\s]|$)`,
@@ -254,6 +275,32 @@ export function planSeries(items: ItemRecord[], minDocs = SERIES_MIN_DOCS): Seri
     for (const id of eligible) {
       if (!assigned.has(id)) {
         assigned.set(id, { name, number: marks.get(id)?.number ?? null, source: 'column' });
+      }
+    }
+  }
+
+  // 2.3) 专栏认亲：专栏里已有文章带出标题主干（如「马尼拉湾的夕阳：（3）…」），
+  //      没挂 column 元数据但同主干的篇章（「马尼拉湾的夕阳（14）：…」）并入该专栏，
+  //      不另起一个标题系列，也不散进规则主题。主干同时指向多个专栏时不猜。
+  const columnStem = new Map<string, string | null>();
+  for (const [name, ids] of columnGroups) {
+    for (const id of ids) {
+      if (assigned.get(id)?.name !== name) continue;
+      const key = titleStemKey(titleById.get(id));
+      if (!key) continue;
+      const prev = columnStem.get(key);
+      if (prev === undefined) columnStem.set(key, name);
+      else if (prev !== name) columnStem.set(key, null);
+    }
+  }
+  if (columnStem.size) {
+    for (const item of items) {
+      const id = String(item.id);
+      if (assigned.has(id)) continue;
+      const name = titleStemKey(item.title);
+      const columnName = name ? columnStem.get(name) : undefined;
+      if (columnName) {
+        assigned.set(id, { name: columnName, number: marks.get(id)?.number ?? null, source: 'column' });
       }
     }
   }
