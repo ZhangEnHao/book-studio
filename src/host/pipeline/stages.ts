@@ -11,6 +11,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 
 import type {
   AuthorProfile,
@@ -649,7 +650,10 @@ const classifyStage: StageDef = {
     const manualDiscoveredPath = path.join(store.root, '_discovered_topics_manual.json');
     const manualDiscovered = await readJson<Record<string, string[]>>(manualDiscoveredPath, {});
     // 只有人工表进签名：手改后重排版要让它生效，生成表变化不该影响缓存
-    const signature = `${classifySignature(rules)}|${discoverySignature()}|${JSON.stringify(manualDiscovered)}`;
+    // 专栏归属和标题是系列成组的输入：老缓存没有 column、或后来补抓到了 column，
+    // 都必须重算分类，否则专栏文章会被旧 _topics.json 永久留在规则主题里。
+    const seriesSignature = seriesInputsSignature(state.items);
+    const signature = `${classifySignature(rules)}|${discoverySignature()}|${JSON.stringify(manualDiscovered)}|${seriesSignature}`;
 
     // 2. 复用已有 _topics.json（用户手改过的分类不该被覆盖）
     const existing = await store.readTopics();
@@ -658,9 +662,12 @@ const classifyStage: StageDef = {
     const cachedSeries = new Set(
       Array.isArray(cachedMeta?.series) ? (cachedMeta.series as string[]) : [],
     );
-    const reusable = cachedMeta?.source === 'auto' && cachedMeta?.signature === signature;
+    const reusable =
+      cachedMeta?.source === 'auto'
+      && cachedMeta?.signature === signature
+      && cachedMeta?.seriesInputsSignature === seriesSignature;
     if (existingNames.length && !task.force && !reusable) {
-      state.logger.info('分类规则或系列识别规则已更新，忽略旧分类缓存');
+      state.logger.info('分类规则、专栏归属或标题已更新，忽略旧分类缓存');
     }
     if (existingNames.length && !task.force && reusable) {
       const idsInCache = new Set(existingNames.flatMap((name) => existing[name] ?? []));
@@ -704,6 +711,7 @@ const classifyStage: StageDef = {
       source: 'auto',
       signature,
       rulesVersion: rules.version,
+      seriesInputsSignature: seriesSignature,
       series: result.topics.filter((topic) => topic.kind === 'series').map((topic) => topic.name),
     });
     // 分类明细：每篇落在哪个主题、得了多少分、规则文件是哪份 —— 排查「为什么分到这里」用
@@ -1159,6 +1167,22 @@ function normalizeRef(raw: ItemRef | undefined, kind: string): ItemRef {
   const column = normalizeColumn(value.column);
   if (column) ref.column = column;
   return ref;
+}
+
+/**
+ * 系列/专栏成组的输入指纹：条目 id、类型、标题，以及文章的知乎专栏名。
+ * 只要这些变了，就说明旧的 _topics.json 可能还把专栏文章留在规则主题里，必须重算。
+ */
+function seriesInputsSignature(items: ItemRecord[]): string {
+  const lines = items
+    .map((item) => [
+      String(item.id),
+      item.kind,
+      item.title ?? '',
+      item.kind === 'article' ? (item.column?.title ?? '') : '',
+    ].join('\0'))
+    .sort();
+  return createHash('sha1').update(lines.join('\n')).digest('hex').slice(0, 16);
 }
 
 /** 引擎回传的专栏摘要做防御性清洗；字段缺失/类型不对就当没有，不影响分类排序。 */
