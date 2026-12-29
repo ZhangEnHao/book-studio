@@ -464,14 +464,15 @@ class BookCrawler(XueqiuCrawler):
             try:
                 page.goto(url, wait_until="domcontentloaded", timeout=config.DETAIL_TIMEOUT * 1000)
             except Exception as exc:
-                # 第三方脚本/验证脚本可能拖住 domcontentloaded；先看已渲染的 DOM，
-                # 若已经拿到正文或识别到拦截就直接返回，不必白扔这一页。
+                # 第三方脚本/验证脚本可能拖住 domcontentloaded；此时已渲染的 DOM 可能只是
+                # 文章前半段，绝不能当完整正文写入缓存（否则增量运行会一直沿用半截正文）。
+                # 只有识别到风控拦截才直接返回，其余按本次失败处理，计入连续失败、下次补抓。
                 logger.warning(f"详情页加载超时 {url}: {exc}")
                 try:
                     partial = page.evaluate(_DETAIL_JS) or {}
                 except Exception:
                     partial = {}
-                if partial.get("ok") or partial.get("blocked"):
+                if partial.get("blocked"):
                     return partial
                 raise
             try:

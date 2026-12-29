@@ -124,6 +124,9 @@ export function mountDataView(ctx: ViewContext): ViewInstance {
           { class: 'row' },
           el('span', { class: 'chip' }, `条目 ${overview.itemCount}`),
           failedCount ? el('span', { class: 'chip error' }, `正文失败 ${failedCount} · 增量更新时补抓`) : null,
+          overview?.missingImageCount
+            ? el('span', { class: 'chip warn' }, `图片缺失 ${overview.missingImageCount} 篇 · 增量更新时补回`)
+            : null,
           el('span', { class: 'chip' }, `含评论 ${overview.withComments}`),
           el('span', { class: 'chip' }, `图片 ${overview.imageCount} · ${fmtBytes(overview.imageBytes)}`),
           el('span', { class: 'chip accent' }, `主题 ${overview.topics.length}`),

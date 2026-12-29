@@ -687,6 +687,8 @@ export interface DataOverview {
   kinds: Record<string, number>;
   /** 正文抓取失败、需要补抓的篇数。 */
   failedCount?: number;
+  /** 正文完好、但本地图片文件缺失需要补回的篇数。 */
+  missingImageCount?: number;
   lastUpdated?: number;
   hasStore: boolean;
 }

@@ -43,7 +43,7 @@ import { applyTopLimit, DEFAULT_SORT, describeSort, flatTopic, makeComparator, s
 import { emitEpub, emitText } from './emit.js';
 import { CancelledError, type BuildState, type StageDef, type StageHooks } from './registry.js';
 import { WorkspaceStore, bookRootFor, findWorkspaceByTarget, sanitizeComments, AVATAR_FILE, COVER_FILE } from '../workspace/store.js';
-import { RISK_CONTROL_EMPTY_LIMIT, RISK_CONTROL_MESSAGE, isFailedItem, markItemFailed, normalizeItemHealth, usableBody } from '../workspace/item-health.js';
+import { RISK_CONTROL_EMPTY_LIMIT, RISK_CONTROL_MESSAGE, isFailedItem, markItemFailed, missingAssetFiles, normalizeItemHealth, usableBody } from '../workspace/item-health.js';
 import { nowString, plainText, timeString } from '../util/text.js';
 import { ensureDir, readJson, readJsonSync, writeJsonAtomic } from '../util/fsx.js';
 import { probePython } from '../engine/packs.js';
@@ -127,6 +127,43 @@ async function refreshCachedStats(
     });
     return false;
   }
+}
+
+/**
+ * 正文可用、但记录里的图片文件在本地丢失（例如别的任务重排误清理）时，
+ * 只按记录中的原图地址补下缺失图片，不重抓正文、也不重复请求详情页。
+ */
+async function repairMissingAssets(
+  state: BuildState,
+  store: WorkspaceStore,
+  cached: ItemRecord,
+  missing: string[],
+  hooks: StageHooks,
+): Promise<number> {
+  const liveEngine = state.engine;
+  if (!liveEngine || !missing.length) return 0;
+  const refByFile = new Map((cached.images ?? []).map((image) => [image.file, image]));
+  let repaired = 0;
+  for (const file of missing) {
+    const image = refByFile.get(file);
+    if (!image?.url) continue;
+    try {
+      await liveEngine.call('asset.fetch', {
+        url: image.url,
+        dir: store.assetsDir,
+        name: file,
+        referer: cached.url,
+      }, callOptions(hooks));
+      repaired += 1;
+    } catch (error) {
+      state.logger.warn(`图片补抓失败 ${file}：${(error as Error).message}`, {
+        itemId: cached.id,
+        scope: 'detail',
+      });
+    }
+  }
+  if (repaired) state.logger.info(`补回缺失图片 ${repaired} 张：${cached.title || cached.id}`, { itemId: cached.id, scope: 'detail' });
+  return repaired;
 }
 
 /**
@@ -439,6 +476,7 @@ const detailStage: StageDef = {
       const cached = loaded ? normalizeItemHealth(loaded) : null;
       if (cached && cached !== loaded) await store.saveItem(cached);
       const hasBody = !isFailedItem(cached);
+      let missing = cached ? missingAssetFiles(cached.images, store.assetsDir) : [];
 
       // 离线重排版：只读缓存，绝不联网（缺哪篇或失败就跳过，不编造正文）
       if (state.offline) {
@@ -451,6 +489,18 @@ const detailStage: StageDef = {
         done += 1;
         reportDetail(done === total);
         return cached && hasBody ? cached : null;
+      }
+
+      // 正文健康但图片文件丢失：只补图片，不重抓正文（避免整本重抓与重复请求详情页）。
+      if (cached && hasBody && missing.length && !task.force && state.engine) {
+        const repaired = await repairMissingAssets(state, store, cached, missing, hooks);
+        if (repaired === missing.length) {
+          missing = [];
+        } else {
+          const stillMissing = missing.length - repaired;
+          state.warnings.push(`图片补抓失败：${cached.title || cached.id}（缺 ${stillMissing} 张，下次增量更新会重试）`);
+          state.logger.warn(`图片仍缺失 ${stillMissing} 张：${cached.title || cached.id}`, { itemId: cached.id, scope: 'detail' });
+        }
       }
 
       // 增量续爬的要点：**已经归档过的正文不再重抓**，但「正文抓取失败」的必须补抓。
@@ -1132,20 +1182,27 @@ const reportStage: StageDef = {
       if (state.profile) source.profile = state.profile;
       await store.writeSource(source);
     }
-    // 清掉本次没引用到的图片（重抓后图片会重新生成）
-    try {
-      const referenced = new Set<string>([AVATAR_FILE, COVER_FILE]);
-      for (const item of state.items) for (const image of item.images ?? []) referenced.add(image.file);
-      const files = await fsp.readdir(store.assetsDir).catch(() => [] as string[]);
-      let removed = 0;
-      for (const file of files) {
-        if (referenced.has(file)) continue;
-        await fsp.rm(path.join(store.assetsDir, file), { force: true }).catch(() => undefined);
-        removed += 1;
+    // 清掉本次没引用到的图片（重抓后图片会重新生成）。
+    // 只在工作区确实属于本次任务时清理：离线重排一旦定位到别的作者目录，
+    // 绝不能把那本书的图片当成「未引用」删掉（曾误删 C4Cire 的 9 张图）。
+    const workspaceOwner = source?.taskId;
+    if (workspaceOwner && workspaceOwner !== state.task.id) {
+      state.logger.warn(`工作区归属其他任务（${workspaceOwner}），跳过清理未引用图片`, { scope: 'report' });
+    } else {
+      try {
+        const referenced = new Set<string>([AVATAR_FILE, COVER_FILE]);
+        for (const item of state.items) for (const image of item.images ?? []) referenced.add(image.file);
+        const files = await fsp.readdir(store.assetsDir).catch(() => [] as string[]);
+        let removed = 0;
+        for (const file of files) {
+          if (referenced.has(file)) continue;
+          await fsp.rm(path.join(store.assetsDir, file), { force: true }).catch(() => undefined);
+          removed += 1;
+        }
+        if (removed) state.logger.info(`清理未引用的图片 ${removed} 个`);
+      } catch {
+        /* ignore */
       }
-      if (removed) state.logger.info(`清理未引用的图片 ${removed} 个`);
-    } catch {
-      /* ignore */
     }
     hooks.report('success', { message: `产物：${state.result.outputDir}` });
   },

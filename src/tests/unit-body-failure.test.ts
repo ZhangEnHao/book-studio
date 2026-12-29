@@ -18,7 +18,16 @@ import { DEFAULT_SETTINGS } from '../host/config.js';
 import { DEFAULT_STAGES } from '../host/pipeline/stages.js';
 import type { BuildState, StageHooks } from '../host/pipeline/registry.js';
 import { WorkspaceStore } from '../host/workspace/store.js';
-import { BODY_PLACEHOLDER, EMPTY_BODY_WARNING, isFailedItem, isTruncatedColumnListCache, normalizeItemHealth, usableBody } from '../host/workspace/item-health.js';
+import {
+  BODY_PLACEHOLDER,
+  EMPTY_BODY_WARNING,
+  hasTruncatedBodyTail,
+  isFailedItem,
+  isTruncatedColumnListCache,
+  missingAssetFiles,
+  normalizeItemHealth,
+  usableBody,
+} from '../host/workspace/item-health.js';
 
 function tempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -265,6 +274,132 @@ test('离线重排与成书都跳过失败正文，并明确告知用户', async
     await dedupeStage().run(bookState, makeHooks());
     assert.deepEqual(bookState.items.map((item) => item.id), ['ok-1'], '失败项不应写进书稿');
     assert.ok(bookState.warnings.some((warning) => warning.includes('1 篇正文抓取失败')), '应给用户可见的失败提示');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('半截正文的尾部信号可识别，正常中文省略号不误判', () => {
+  assert.equal(hasTruncatedBodyTail('这篇文章只抓到了开头...'), true);
+  assert.equal(hasTruncatedBodyTail('后面还有内容 展开全文'), true);
+  assert.equal(hasTruncatedBodyTail('正文到此为止……'), false, '中文省略号可能是作者有意的收尾');
+  assert.equal(hasTruncatedBodyTail('— END —'), false);
+  assert.equal(isFailedItem(makeRecord({ bodyMd: '只爬了半截...' })), true);
+  assert.equal(isFailedItem(makeRecord({ bodyMd: '— END —' })), false);
+});
+
+test('缺失或过小的图片文件可识别，防止路径穿越', () => {
+  const dir = tempDir('zhihu-asset-health-');
+  try {
+    const good = path.join(dir, 'img-1.jpg');
+    const tiny = path.join(dir, 'img-2.jpg');
+    fs.writeFileSync(good, 'x'.repeat(1024));
+    fs.writeFileSync(tiny, 'x'.repeat(10));
+    const missing = missingAssetFiles(
+      [
+        { file: 'img-1.jpg', url: 'https://example.com/1.jpg' },
+        { file: 'img-2.jpg', url: 'https://example.com/2.jpg' },
+        { file: 'img-3.jpg', url: 'https://example.com/3.jpg' },
+        { file: '../outside.jpg', url: 'https://example.com/x.jpg' },
+      ],
+      dir,
+    );
+    assert.deepEqual(missing, ['img-2.jpg', 'img-3.jpg']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('正文健康但图片丢失时只补图，不重抓正文', async () => {
+  const dir = tempDir('zhihu-asset-repair-');
+  try {
+    const store = new WorkspaceStore(dir);
+    const cached = makeRecord({
+      id: 'asset-1',
+      images: [{ file: 'img-asset-1-1.jpg', url: 'https://xqimg.imedao.com/a.jpg', bytes: 2048, route: 'download' }],
+    });
+    await store.saveItem(cached);
+
+    const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
+    const fakeEngine = {
+      call: async (cmd: string, args: Record<string, unknown>) => {
+        calls.push({ cmd, args });
+        if (cmd === 'asset.fetch') fs.writeFileSync(path.join(store.assetsDir, String(args.name)), 'x'.repeat(2048));
+        return {};
+      },
+    };
+    const refs: ItemRef[] = [{ id: 'asset-1', kind: 'answer', url: cached.url }];
+    const state = makeState(store, refs, { engine: fakeEngine as unknown as BuildState['engine'] });
+    await detailStage().run(state, makeHooks());
+
+    assert.deepEqual(calls.map((c) => c.cmd), ['asset.fetch'], '只补缺失图片，不请求 item.detail');
+    assert.equal(calls[0]?.args.url, 'https://xqimg.imedao.com/a.jpg');
+    assert.equal(state.stats.fetched, 0);
+    assert.equal(state.stats.cached, 1);
+    assert.equal((await store.overview()).missingImageCount, 0);
+    assert.equal(missingAssetFiles((await store.loadItem('answer', 'asset-1'))?.images, store.assetsDir).length, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('概览统计图片缺失篇数；补不回的图片给出明确提示', async () => {
+  const dir = tempDir('zhihu-asset-missing-');
+  try {
+    const store = new WorkspaceStore(dir);
+    await store.saveItem(makeRecord({
+      id: 'asset-miss',
+      images: [{ file: 'gone.jpg', url: 'https://xqimg.imedao.com/gone.jpg', bytes: 1024, route: 'download' }],
+    }));
+    assert.equal((await store.overview()).missingImageCount, 1);
+
+    const fakeEngine = {
+      call: async () => { throw new Error('HTTP 404'); },
+    };
+    const refs: ItemRef[] = [{ id: 'asset-miss', kind: 'answer', url: 'https://example.com' }];
+    const state = makeState(store, refs, { engine: fakeEngine as unknown as BuildState['engine'] });
+    await detailStage().run(state, makeHooks());
+    assert.ok(state.warnings.some((w) => w.includes('图片补抓失败') && w.includes('缺 1 张')));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('收尾清理图片前核对工作区归属，不删别的任务的图', async () => {
+  const dir = tempDir('zhihu-asset-owner-');
+  try {
+    const store = new WorkspaceStore(dir);
+    await store.writeSource({
+      taskId: 'task-owner',
+      target: 'https://www.xueqiu.com/u/111',
+      token: '111',
+      profile: {
+        token: '111', screenName: '甲', source: 'xueqiu',
+        headline: '', description: '', avatarUrl: '', profileUrl: '',
+        answersCount: 0, articlesCount: 0, pinsCount: 0, followersCount: 0,
+      },
+      packId: 'xueqiu-spyder', createdAt: 1, updatedAt: 1,
+    });
+    const asset = path.join(store.assetsDir, 'owner-only.jpg');
+    fs.writeFileSync(asset, 'x'.repeat(1024));
+
+    const stage = DEFAULT_STAGES.find((candidate) => candidate.id === 'report');
+    assert.ok(stage);
+    const foreign = makeState(store, [], {
+      meta: { bookTitle: '串书测试' } as BuildState['meta'],
+      result: { bookTitle: '串书测试', outputDir: store.root, itemCount: 0, topicCount: 0, volumes: 0, epub: [], html: [], markdownIndex: '', bytes: 0, warnings: [], finishedAt: 0, durationMs: 0 },
+    });
+    await stage.run(foreign, makeHooks());
+    assert.equal(fs.existsSync(asset), true, '归属不匹配时不能清理图片');
+
+    const owner = makeState(store, [], {
+      meta: { bookTitle: '串书测试' } as BuildState['meta'],
+      result: foreign.result,
+    });
+    assert.equal(owner.task.id, 'task-test');
+    owner.task.id = 'task-owner';
+    await stage.run(owner, makeHooks());
+    assert.equal(fs.existsSync(asset), false, '归属一致时仍正常清理未引用图片');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

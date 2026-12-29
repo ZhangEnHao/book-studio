@@ -9,5 +9,6 @@
 - favicon 不动；`pack.json` 的 `icon`/`loginLabel` 管设置页图标与文案。
 - 雪球 PC 易触发 567，正文走 www DOM（见 `packs/xueqiu-spyder/PACK.md`）。
 - 知乎风控 200 空正文即失败；连续 3 篇急停、补抓。
+- C4Cire 曾「部分完成」9 条：天地侠影离线重排串入其目录，收尾清理误删 2 篇的 9 张图；增量只补缺失图片，清理前须核对工作区归属。
 - 抓取频率见 `docs/pacing-policy.md`；新引擎复制包内 `pacer.py`。
 - 分类 29 主题；「其他」是准确优先兜底，别硬塞。

@@ -32,7 +32,7 @@ import type {
 } from '../../shared/contracts.js';
 import { ensureDir, exists, listDir, readJson, writeJsonAtomic, writeBufferAtomic, walkSizeSync } from '../util/fsx.js';
 import { newId, plainText, sanitizeComponent } from '../util/text.js';
-import { isFailedItem, normalizeItemHealth } from './item-health.js';
+import { isFailedItem, missingAssetFiles, normalizeItemHealth } from './item-health.js';
 
 export interface SourceState {
   taskId: string;
@@ -347,6 +347,11 @@ export class WorkspaceStore {
       if (row.topic) topicCount.set(row.topic, (topicCount.get(row.topic) ?? 0) + 1);
     }
     const assets = walkSizeSync(this.assetsDir);
+    let missingImageCount = 0;
+    for (const name of await listDir(this.itemsDir, '.json')) {
+      const record = await readJson<ItemRecord | null>(path.join(this.itemsDir, name), null);
+      if (record?.images?.length && missingAssetFiles(record.images, this.assetsDir).length) missingImageCount += 1;
+    }
     const meta = await this.readMeta<{ bookTitle?: string; archivedAt?: string; latestAt?: number }>({});
     return {
       bookTitle: meta.bookTitle,
@@ -354,6 +359,7 @@ export class WorkspaceStore {
       itemCount: rows.length,
       withComments,
       failedCount,
+      missingImageCount,
       imageCount,
       imageBytes: assets.bytes,
       topics: [...topicCount.entries()]
