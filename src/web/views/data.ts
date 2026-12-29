@@ -26,6 +26,7 @@ export function mountDataView(ctx: ViewContext): ViewInstance {
   let mode: 'items' | 'topics' = 'items';
   let lastMode: 'items' | 'topics' | '' = '';
   let topicsDraft = '';
+  let candidates: Array<{ name: string; ids: string[]; count: number; samples: string[]; checked: boolean; draftName: string }> = [];
   let loading = false;
   let listSignature = '';
 
@@ -76,8 +77,14 @@ export function mountDataView(ctx: ViewContext): ViewInstance {
   async function loadTopics(): Promise<void> {
     if (!taskId) return;
     try {
-      const result = await api.topics(taskId);
+      const [result, found] = await Promise.all([api.topics(taskId), api.topicCandidates(taskId)]);
       topicsDraft = JSON.stringify(result.topics, null, 2);
+      const previous = new Map(candidates.map((entry) => [entry.name, entry]));
+      candidates = found.candidates.map((entry) => ({
+        ...entry,
+        checked: previous.get(entry.name)?.checked ?? true,
+        draftName: previous.get(entry.name)?.draftName ?? entry.name,
+      }));
       render();
     } catch (error) {
       ctx.toast((error as Error).message, 'error');
@@ -424,6 +431,48 @@ export function mountDataView(ctx: ViewContext): ViewInstance {
         }),
       ),
       el('div', { class: 'small muted', style: 'margin-bottom:8px' }, '格式：{"主题名": ["条目id", ...]}。改完保存后重排即可，不会重新抓取。'),
+      ...(candidates.length
+        ? [el(
+            'div',
+            { class: 'card tight', style: 'margin-bottom:10px' },
+            el(
+              'div',
+              { class: 'card-head' },
+              el('h3', {}, '候选主题（从全书标题自动发现）'),
+              el('div', { class: 'spacer' }),
+              buildButton('采纳所选并离线重排', 'primary', async () => {
+                if (!taskId) return;
+                const confirmed: Record<string, string[]> = {};
+                for (const entry of candidates) {
+                  const name = entry.draftName.trim();
+                  if (entry.checked && name) confirmed[name] = entry.ids;
+                }
+                try {
+                  await api.confirmTopicCandidates(taskId, confirmed);
+                  await api.rebuild(taskId);
+                  ctx.toast(`已确认 ${Object.keys(confirmed).length} 个候选主题并开始离线重排`, 'info');
+                } catch (error) {
+                  ctx.toast(`确认失败：${(error as Error).message}`, 'error');
+                }
+              }),
+            ),
+            el('div', { class: 'small muted', style: 'margin-bottom:6px' }, '勾选要成章的候选，可直接改名；确认后只重排、不重新抓取。'),
+            ...candidates.map((entry) => {
+              const box = el('input', { type: 'checkbox', checked: entry.checked });
+              on(box, 'change', () => { entry.checked = box.checked; });
+              const nameInput = el('input', { class: 'input sm', value: entry.draftName, style: 'width:140px' });
+              on(nameInput, 'input', () => { entry.draftName = nameInput.value; });
+              return el(
+                'div',
+                { class: 'row', style: 'align-items:flex-start;gap:8px;border-bottom:1px solid var(--border);padding:6px 0' },
+                box,
+                nameInput,
+                el('span', { class: 'small muted', style: 'min-width:52px' }, `${entry.count} 篇`),
+                el('span', { class: 'small muted', style: 'flex:1;min-width:0' }, entry.samples.filter(Boolean).join(' / ')),
+              );
+            }),
+          )]
+        : []),
       textarea,
       el(
         'div',

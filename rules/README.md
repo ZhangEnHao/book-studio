@@ -41,6 +41,12 @@
 
 每个关键词按它在**当前这本书**里的文档频率加权（`buildCorpusStats`），出现越少的词越有区分度。不要为了「让某个词更重」去改长度权重——那是全局性改动，会牵动引擎包的领域规则（雪球投资角度等）和它们的判例测试。
 
+打分与语料统计都用单遍多模式匹配（`src/host/book/matcher.ts`），与逐词扫描结果逐字节一致；`node scripts/eval-classify.mjs` 可复跑真实语料基线并比对分类指纹。
+
+## 换领域不长词表：标题统计发现 + 一键确认
+
+不再给全局词表无限补词：`src/host/book/terms.ts` 从**全书标题**用互信息（PMI）+ 左右邻字熵筛出 2–6 字词，虚词与问法框架不进候选，只写 `_discovered_topics.json` 供「数据浏览 → 分类编辑」里的候选主题面板勾选/改名/否决；确认后才写 `_discovered_topics_manual.json` 并离线重排成章。发现层签名升到 5，旧分区自动失效。
+
 ## 加新主题的清单
 
 1. 先在 `rules/classify-rules.json` 的 `topics` 里加主题（`name` 2–6 字），配 `keywords` 与 `titleOnly`。

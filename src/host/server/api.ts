@@ -235,6 +235,50 @@ export function buildRouter(deps: ApiDeps): Router {
     return ok({ saved: true, topics: Object.keys(normalized).length });
   });
 
+  /** 候选主题：算法自动发现的章节名 + 代表标题，供一键确认。 */
+  router.get('/api/tasks/:id/topic-candidates', async (ctx) => {
+    const store = await tasks.workspaceFor(ctx.params.id as string);
+    if (!store) return ok({ candidates: [] });
+    const generated = await fsp.readFile(path.join(store.root, '_discovered_topics.json'), 'utf8')
+      .then((raw) => JSON.parse(raw) as Record<string, string[]>)
+      .catch(() => ({} as Record<string, string[]>));
+    const titles = new Map<string, string>();
+    const itemsDir = path.join(store.root, '_store', 'items');
+    if (fs.existsSync(itemsDir)) {
+      for (const file of fs.readdirSync(itemsDir)) {
+        if (!file.endsWith('.json')) continue;
+        try {
+          const item = JSON.parse(fs.readFileSync(path.join(itemsDir, file), 'utf8')) as { id?: string; title?: string };
+          if (item.id) titles.set(String(item.id), item.title ?? '');
+        } catch {
+          // 坏缓存跳过
+        }
+      }
+    }
+    const candidates = Object.entries(generated).map(([name, ids]) => ({
+      name,
+      ids: ids.map(String),
+      count: ids.length,
+      samples: ids.slice(0, 3).map((id) => titles.get(String(id)) ?? ''),
+    }));
+    return ok({ candidates });
+  });
+
+  /** 一键确认候选主题：写入人工发现表，随后离线重排即可成章。 */
+  router.post('/api/tasks/:id/topic-candidates', async (ctx) => {
+    const store = await tasks.workspaceFor(ctx.params.id as string);
+    if (!store) return fail('NO_STORE', '该任务还没有本地数据');
+    const body = await ctx.json<{ confirmed?: Record<string, string[]> }>();
+    const confirmed: Record<string, string[]> = {};
+    for (const [name, ids] of Object.entries(body?.confirmed ?? {})) {
+      if (!name || name.startsWith('_') || !Array.isArray(ids)) continue;
+      confirmed[name] = ids.map(String);
+    }
+    await fsp.writeFile(path.join(store.root, '_discovered_topics_manual.json'), JSON.stringify(confirmed, null, 2), 'utf8');
+    logs.append('info', `已确认 ${Object.keys(confirmed).length} 个候选主题`, { source: 'ui' });
+    return ok({ saved: true, count: Object.keys(confirmed).length });
+  });
+
   router.get('/api/outputs', async () => {
     const records: OutputRecord[] = [];
     let entries: string[] = [];

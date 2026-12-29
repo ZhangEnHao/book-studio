@@ -15,6 +15,7 @@ import type { ItemRecord } from '../../shared/contracts.js';
 import { PROJECT_ROOT } from '../config.js';
 import { countOccurrences, plainText } from '../util/text.js';
 import { discoverWords, type DiscoverOptions } from './discover.js';
+import { KeywordMatcher } from './matcher.js';
 import { orderSeriesItems, planSeries } from './series.js';
 
 export const OTHER_TOPIC = '其他';
@@ -279,6 +280,8 @@ function matchTitlePattern(title: string, rules: ClassifyRules): string | null {
 /** 语料级 IDF：一个词出现在越多文章里，区分度越低。 */
 interface CorpusStats {
   idf: Map<string, number>;
+  /** 全部规则词的单遍匹配器，标题与正文各扫一遍即可取得所有词的出现次数。 */
+  matcher: KeywordMatcher;
 }
 
 function buildCorpusStats(items: ItemRecord[], rules: ClassifyRules): CorpusStats {
@@ -288,14 +291,13 @@ function buildCorpusStats(items: ItemRecord[], rules: ClassifyRules): CorpusStat
   }
   for (const word of rules.strongKeywords ?? []) if (word) words.add(word);
 
+  const matcher = new KeywordMatcher(words);
   const total = items.length || 1;
   const df = new Map<string, number>();
   for (const word of words) df.set(word, 0);
   for (const item of items) {
-    const text = `${item.title ?? ''} ${plainText(item.bodyMd ?? '', rules.bodyLimit || 6000)}`.toLowerCase();
-    for (const word of words) {
-      if (countKeyword(text, word) > 0) df.set(word, (df.get(word) ?? 0) + 1);
-    }
+    const text = `${item.title ?? ''} ${plainText(item.bodyMd ?? '', rules.bodyLimit || 6000)}`;
+    for (const word of matcher.counts(text).keys()) df.set(word, (df.get(word) ?? 0) + 1);
   }
 
   const idf = new Map<string, number>();
@@ -305,7 +307,7 @@ function buildCorpusStats(items: ItemRecord[], rules: ClassifyRules): CorpusStat
     // 下限不能太低，否则单篇新文章里的明确标题词会被 minScore 误杀。
     idf.set(word, Math.log((total + 1) / (seen + 1)) + 0.75);
   }
-  return { idf };
+  return { idf, matcher };
 }
 
 function weightedHits(
@@ -330,6 +332,28 @@ function weightedHits(
   return total;
 }
 
+/** 与 weightedHits 完全同序同上限，只是次数来自单遍匹配结果。 */
+function weightedHitsFromCounts(
+  counts: Map<string, number>,
+  keywords: string[],
+  idf: Map<string, number>,
+  cap?: number,
+  perWordCap = 5,
+): number {
+  let total = 0;
+  let raw = 0;
+  for (const word of keywords) {
+    if (!word) continue;
+    const count = counts.get(word.toLowerCase()) ?? 0;
+    if (!count) continue;
+    const limited = Math.min(count, perWordCap);
+    total += limited * (idf.get(word) ?? 1);
+    raw += limited;
+    if (cap && raw >= cap) break;
+  }
+  return total;
+}
+
 interface TopicEvidence {
   /** 标题关键词（含标题专属词）+ 强信号加权。 */
   title: number;
@@ -343,16 +367,18 @@ function evidenceInCorpus(title: string, body: string, rules: ClassifyRules, sta
   const scores: Record<string, TopicEvidence> = {};
   const head = title ?? '';
   const tail = (body ?? '').slice(0, rules.bodyLimit || 6000);
+  const headCounts = stats.matcher.counts(head);
+  const tailCounts = stats.matcher.counts(tail);
   const strong = rules.strongKeywords ?? [];
   const bodyWeight = rules.bodyWeight ?? 1;
   const bodyKeywordCap = rules.bodyKeywordCap ?? 5;
   for (const topic of rules.topics) {
     const keywords = topic.keywords ?? [];
     const titleKeywords = [...keywords, ...(topic.titleOnly ?? [])];
-    const headScore = weightedHits(head, titleKeywords, stats.idf, 12) * (rules.titleWeight || 4);
+    const headScore = weightedHitsFromCounts(headCounts, titleKeywords, stats.idf, 12) * (rules.titleWeight || 4);
     const strongOfTopic = strong.filter((word) => titleKeywords.includes(word));
-    const strongBoost = strongOfTopic.length ? weightedHits(head, strongOfTopic, stats.idf, 6) * 2 : 0;
-    const bodyScore = weightedHits(tail, keywords, stats.idf, 8, bodyKeywordCap) * bodyWeight;
+    const strongBoost = strongOfTopic.length ? weightedHitsFromCounts(headCounts, strongOfTopic, stats.idf, 6) * 2 : 0;
+    const bodyScore = weightedHitsFromCounts(tailCounts, keywords, stats.idf, 8, bodyKeywordCap) * bodyWeight;
     const titleScore = headScore + strongBoost;
     scores[topic.name] = { title: titleScore, body: bodyScore, total: titleScore + bodyScore };
   }
@@ -587,12 +613,17 @@ export function buildTopics(
   // 原因：n-gram 会把「没有 / 一下 / 20」这类高频片段误判成主题，实测反复出现。
   const discovered: Record<string, string[]> = {};
   const knownWords = [
-    ...rules.topics.flatMap((topic) => topic.keywords ?? []),
+    ...rules.topics.flatMap((topic) => [...(topic.keywords ?? []), ...(topic.titleOnly ?? [])]),
     ...(rules.strongKeywords ?? []),
   ];
   if (discovery.autoDiscover) {
-    const otherItems = items.filter((item) => item.topic === OTHER_TOPIC);
-    for (const found of discoverWords(otherItems, { ...discovery.discoverOptions, knownWords })) {
+    // 只从「其他」里找词会漏掉本书真正的领域骨架（那些词已被规则接住，或散在多个主题里）。
+    // 候选从全书标题里发现，但仍只写入候选表，绝不自动成章。
+    for (const found of discoverWords(items, {
+      maxTopics: 12,
+      ...discovery.discoverOptions,
+      knownWords,
+    })) {
       discovered[found.name] = found.items;
     }
   }

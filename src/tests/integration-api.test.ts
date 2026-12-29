@@ -176,6 +176,20 @@ test('HTTP API 全流程：信息 → 任务 → 运行 → 数据 → 产物 �
     const reloaded = await call<{ topics: Record<string, string[]> }>(base, 'GET', `/api/tasks/${task.id}/topics`);
     assert.deepEqual(Object.keys(reloaded.topics), ['我的分类']);
 
+    // ---------- 候选主题一键确认
+    const candidates = await call<{ candidates: Array<{ name: string; ids: string[]; count: number; samples: string[] }> }>(
+      base, 'GET', `/api/tasks/${task.id}/topic-candidates`,
+    );
+    assert.ok(Array.isArray(candidates.candidates));
+    const confirmed = { 测试候选主题: [first.id] };
+    const confirmedResult = await call<{ saved: boolean; count: number }>(base, 'POST', `/api/tasks/${task.id}/topic-candidates`, { confirmed });
+    assert.equal(confirmedResult.saved, true);
+    assert.equal(confirmedResult.count, 1);
+    const store = await tasks.workspaceFor(task.id);
+    assert.ok(store);
+    const manual = JSON.parse(fs.readFileSync(path.join(store.root, '_discovered_topics_manual.json'), 'utf8')) as Record<string, string[]>;
+    assert.deepEqual(manual, confirmed);
+
     // ---------- 产物
     const outputs = await call<{ records: Array<{ bookTitle: string; epub: string[] }> }>(base, 'GET', '/api/outputs');
     assert.ok(outputs.records.length >= 1);

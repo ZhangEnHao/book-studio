@@ -25,6 +25,23 @@
 
 ## [未发布]
 
+### 2026-12-29 · perf+feat(classify): 单遍匹配提速 10.3 倍，标题统计发现替代词频碎片并一键确认
+
+- **改了什么**
+    - `src/host/book/matcher.ts` 新增 Aho-Corasick 单遍关键词匹配，语料 DF 与标题/正文打分各扫一遍；语义与逐词扫描逐字节一致（`unit-classify-matcher.test.ts` 对照逐词实现）。
+    - `src/host/book/terms.ts` 用互信息（PMI）+ 左右邻字熵筛 2–6 字标题术语；`discover.ts` 改为调用它，发现层签名 4→5，候选从**全书标题**发现（不再只从「其他」），仍只写 `_discovered_topics.json`、不自动成章。
+    - 「数据浏览 → 分类编辑」新增候选主题面板：勾选/改名/否决后一键写入 `_discovered_topics_manual.json` 并离线重排（后端 `GET/POST /api/tasks/:id/topic-candidates`）。
+    - 新增 `scripts/eval-classify.mjs` 真实语料基线脚本（逐书「其他」占比、单篇章数、耗时、分类指纹）。
+- **为什么**
+    - 用户要求不接大模型、在现有规则上把效率和准确性大幅提高，且换领域不再大面积落「其他」。实测旧实现 31,363 篇要 936.7 秒（29.87 ms/篇），85% 耗在正文逐词扫描；换领域「其他」高的另一半原因是旧书签着 `classifier:10/19` 的陈旧分区，以及旧 n-gram 发现吐出「一条 / 不能 / 还有 / 越来越」这类转折字碎片。
+- **影响面**
+    - 分类结果逐字节不变（指纹 `c5351eda…`），不改 `rules/classify-rules.json` 与算法版本，旧缓存继续有效；`CLASSIFIER_VERSION` 未升，发现层签名变化会使分区缓存重算一次。界面多一个候选确认面板，不增加出书步数。
+- **验证**
+    - 全语料 26 本 31,363 篇：936.7s → **90.6s（10.34×，2.89 ms/篇）**，分类指纹与改前完全一致；「其他」19.5%、单篇章 323 均与改前一致。
+    - 域外书候选质量：高空的风发现「运河/多模态/流体力学」、Thutmose「黑手党/秦国」、C4Cire「价值投资/巴菲特/老窖」、蕾丝侠「退货率/马云」；模拟确认后「其他」分别 25.0%→20.5%、28.8%→25.6%、19.6%→17.7%，单篇章不增加。
+    - `classify-eval.test.ts`、`unit-discover.test.ts`、`unit-classify-vocab.test.ts`、`unit-classify-matcher.test.ts`、`integration-discover-pipeline.test.ts`、`integration-api.test.ts` 全绿；全量 `node --test` 仅剩 1 项既有失败（`docs/agents/handoff.md` 1071 字节超出 900 预算，HEAD 即已存在，本轮未改）。
+- commit: 见 git log --grep '单遍匹配提速'
+
 ### 2026-12-29 · feat(pacing): 改为「累积疲劳 + 风控冷却」，知乎/雪球共用同一份节奏器
 
 - **改了什么**

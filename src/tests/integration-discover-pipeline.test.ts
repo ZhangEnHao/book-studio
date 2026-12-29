@@ -49,16 +49,19 @@ test('新词发现：生成表只读输出，签名含发现层版本', { timeou
     const discoveredPath = path.join(store.root, '_discovered_topics.json');
     assert.ok(fs.existsSync(discoveredPath), '分类阶段应写 _discovered_topics.json');
     const discoveredRaw = await fsp.readFile(discoveredPath, 'utf8');
-    assert.deepEqual(JSON.parse(discoveredRaw), {}, '已知领域里发现表应为空对象');
+    const discovered = JSON.parse(discoveredRaw) as Record<string, string[]>;
+    // 全书标题发现允许把「副业笔记」这类系列名列为候选，但不得出现虚词碎片。
+    assert.equal(Object.prototype.hasOwnProperty.call(discovered, '了一'), false, '已知领域里不应发现虚词主题');
 
     const meta = await store.readTopicsMeta();
-    assert.ok(String(meta?.signature ?? '').includes('"discovery":4'), '分类签名应含发现层版本');
+    assert.ok(String(meta?.signature ?? '').includes('"discovery":5'), '分类签名应含发现层版本');
 
     // 生成表是只读输出：真正分类时会重算覆盖，且不会被当回人工表
     await fsp.writeFile(discoveredPath, JSON.stringify({ 了一: ['manual-1'] }, null, 2), 'utf8');
     await tasks.start(task.id, { offline: true, force: true });
     assert.equal(await waitForTerminal(tasks, task.id), 'success');
-    assert.deepEqual(JSON.parse(await fsp.readFile(discoveredPath, 'utf8')), {}, '生成表应在重新分类时被覆盖');
+    const refreshed = JSON.parse(await fsp.readFile(discoveredPath, 'utf8')) as Record<string, string[]>;
+    assert.equal(Object.prototype.hasOwnProperty.call(refreshed, '了一'), false, '生成表应在重新分类时被覆盖');
   } finally {
     await tasks.shutdown();
     logs.close();

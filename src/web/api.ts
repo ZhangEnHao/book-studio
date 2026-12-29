@@ -111,6 +111,12 @@ export const api = {
   topics: (id: string) => request<{ topics: Record<string, string[]> }>('GET', `/api/tasks/${encodeURIComponent(id)}/topics`),
   saveTopics: (id: string, topics: Record<string, string[]>) =>
     request<{ saved: boolean }>('POST', `/api/tasks/${encodeURIComponent(id)}/topics`, { topics }),
+  topicCandidates: (id: string) =>
+    request<{ candidates: Array<{ name: string; ids: string[]; count: number; samples: string[] }> }>(
+      'GET', `/api/tasks/${encodeURIComponent(id)}/topic-candidates`,
+    ),
+  confirmTopicCandidates: (id: string, confirmed: Record<string, string[]>) =>
+    request<{ saved: boolean; count: number }>('POST', `/api/tasks/${encodeURIComponent(id)}/topic-candidates`, { confirmed }),
 
   outputs: () => request<{ records: OutputRecord[] }>('GET', '/api/outputs'),
   books: () => request<BooksPayload>('GET', '/api/books'),
