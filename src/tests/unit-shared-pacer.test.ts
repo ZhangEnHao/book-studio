@@ -15,7 +15,7 @@ import { spawn } from 'node:child_process';
 
 import { PROJECT_ROOT } from '../host/config.js';
 import { probePython } from '../host/engine/packs.js';
-import { RequestCoordinator } from '../host/engine/coordinator.js';
+import { RequestCoordinator, type CoordinatorReply } from '../host/engine/coordinator.js';
 
 const PYTHON = await probePython('python');
 
@@ -73,6 +73,81 @@ test('两个 Python 进程连同一协调器时 acquire 被错开，403 反馈�
     const observed = await runPython(`${preamble}; p.acquire(); print(p.current_ms())`, { ...env, ZHIHU_STUDIO_RUN_ID: 'run-b' });
     assert.equal(observed.code, 0, observed.stderr);
     assert.ok(Number(observed.stdout.trim()) > 400, `另一进程应看到全局退让，实际 ${observed.stdout.trim()}`);
+  } finally {
+    await coordinator.close();
+  }
+});
+
+test('两个引擎包的 pacer.py 是同一份实现，新引擎直接复制即可', () => {
+  const zhihu = fs.readFileSync(path.join(PROJECT_ROOT, 'packs', 'zhihu-spyder', 'pacer.py'), 'utf8');
+  const xueqiu = fs.readFileSync(path.join(PROJECT_ROOT, 'packs', 'xueqiu-spyder', 'pacer.py'), 'utf8');
+  assert.equal(xueqiu, zhihu, '知乎与雪球必须共用同一套节奏策略，避免改了一处忘了另一处');
+  assert.match(zhihu, /FATIGUE_RATIO/, '应包含累积疲劳曲线');
+  assert.match(zhihu, /on_risk/, '应支持静默风控上报');
+});
+
+test('累积疲劳与风控冷却：TS 协调器与 Python 本地 Pacer 的轨迹逐项一致', { skip: !PYTHON.ok, timeout: 20000 }, async () => {
+  // 宿主的全局协调器与包内本地兜底必须同策略，否则「单任务/多任务」快慢会打架
+  const coordinator = new RequestCoordinator({ initialMs: 1000, minMs: 400, maxMs: 30000 });
+  await coordinator.start();
+  try {
+    const ts: number[] = [];
+    for (let i = 0; i < 60; i += 1) {
+      const acquired = coordinator['acquire']('run-ts') as CoordinatorReply;
+      ts.push(acquired.intervalMs ?? 0);
+      if (i === 25) coordinator['report']({ token: coordinator.authToken, cmd: 'report', runId: 'run-ts', status: 403 });
+      else coordinator['report']({ token: coordinator.authToken, cmd: 'report', runId: 'run-ts', status: 200, elapsedMs: 100 });
+    }
+    const cleanEnv: Record<string, string> = {};
+    for (const key of Object.keys(process.env)) {
+      if (!key.startsWith('ZHIHU_STUDIO_COORDINATOR_') && key !== 'ZHIHU_STUDIO_RUN_ID') {
+        cleanEnv[key] = process.env[key] ?? '';
+      }
+    }
+    const py = await runPython(`
+import json, pacer
+pacer.time.sleep = lambda s: None  # 只比间隔计算，不真的睡 60 次
+p = pacer.Pacer(initial_ms=1000, min_ms=400, max_ms=30000)
+seq = []
+for i in range(60):
+    p.acquire()
+    seq.append(p.current_ms())
+    if i == 25:
+        p.on_throttle(403)
+    else:
+        p.on_success(100)
+print(json.dumps(seq))
+`, cleanEnv);
+    assert.equal(py.code, 0, py.stderr);
+    const pySeq = JSON.parse(py.stdout.trim()) as number[];
+    assert.deepEqual(ts, pySeq, '两条路径的间隔轨迹应完全一致');
+    assert.ok(ts[0] > ts[5], '前几次成功应有限收紧');
+    assert.ok(ts[55] > ts[5], '累计请求多了以后下限应抬高（累积疲劳）');
+    assert.ok(ts[26] > ts[25] * 2, '403 应立即大幅退让');
+    assert.ok(ts[27] >= Math.trunc(ts[26] * 0.85), '冷却期不得加速');
+  } finally {
+    await coordinator.close();
+  }
+});
+
+test('静默风控（200 空正文/567）经协调器让所有引擎同步冷却，连续风控指数退避', { skip: !PYTHON.ok, timeout: 20000 }, async () => {
+  const coordinator = new RequestCoordinator({ initialMs: 1000, minMs: 400, maxMs: 30000 });
+  await coordinator.start();
+  const env = { ...coordinator.env(), ZHIHU_STUDIO_RUN_ID: 'run-risk' };
+  const preamble = 'import json, pacer; pacer.time.sleep = lambda s: None; p = pacer.Pacer(initial_ms=1000, min_ms=400, max_ms=30000)';
+  try {
+    const first = await runPython(`${preamble}; p.acquire(); p.on_risk(); print(p.current_ms(), p.in_cooldown)`, { ...env, ZHIHU_STUDIO_RUN_ID: 'run-a' });
+    assert.equal(first.code, 0, first.stderr);
+    assert.equal(first.stdout.trim(), '2500 True', '静默风控立刻 ×2.5 并进入冷却');
+
+    // 另一进程看到全员退让，且继续 on_risk 时指数退避
+    const second = await runPython(`${preamble}; p.acquire(); p.on_risk(); print(p.current_ms(), p.in_cooldown)`, { ...env, ZHIHU_STUDIO_RUN_ID: 'run-b' });
+    assert.equal(second.code, 0, second.stderr);
+    const [interval, cooldown] = second.stdout.trim().split(' ');
+    assert.ok(Number(interval) >= 6250, `连续风控应继续指数退避，实际 ${interval}`);
+    assert.equal(cooldown, 'True');
+
+    assert.equal(RequestCoordinator.isThrottleStatus(567), true, '雪球 567 属于风控状态码');
   } finally {
     await coordinator.close();
   }

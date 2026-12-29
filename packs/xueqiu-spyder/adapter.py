@@ -165,6 +165,8 @@ class Adapter:
         self.sink = sink
 
     def _blocked_error(self, reason="HTTP 567 安全策略拦截"):
+        # 567 / 安全验证页 / 连续空正文都是风控：立刻通知统一节奏器退让并冷却
+        pacer.report_risk()
         message = (
             "雪球暂时限制了本机访问（%s），本次抓取已停止；"
             "请等待几小时后再试，或先用雪球 App 确认账号正常" % reason
@@ -177,6 +179,7 @@ class Adapter:
             self._empty_detail_streak = 0
             return
         self._empty_detail_streak += 1
+        pacer.report_risk()
         if self._empty_detail_streak >= 3:
             raise self._blocked_error("连续 3 篇正文为空，疑似被风控")
 

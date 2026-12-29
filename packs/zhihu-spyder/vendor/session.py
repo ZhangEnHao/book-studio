@@ -373,6 +373,8 @@ class ZhihuSession:
             if status in allow_status:
                 return {"__status__": status}
             if status == 401 or (isinstance(data, dict) and (data.get("error") or {}).get("code") in (100, 602)):
+                if self.pacer is not None:
+                    self.pacer.on_throttle(401)
                 raise AuthError("知乎返回 401/未授权：当前 Chrome 里没有有效的知乎登录态，"
                                 "请先运行 python main.py login。")
             if status == 403:
@@ -424,6 +426,12 @@ class ZhihuSession:
                         pass
                 page.wait_for_timeout(wait_ms)
                 if self._is_login_wall(page):
+                    # 验证页/登录墙是风控信号：让节奏器立刻退让并冷却
+                    try:
+                        import pacer as _pacer_module
+                        _pacer_module.report_risk()
+                    except Exception:  # noqa: BLE001
+                        pass
                     page.close()
                     raise AuthError(f"页面出现登录墙：{url}")
                 return page

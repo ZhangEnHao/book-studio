@@ -31,6 +31,7 @@ if PACK_DIR not in sys.path:
     sys.path.insert(0, PACK_DIR)
 
 import config as skill_config  # noqa: E402  (必须在 sys.path 设好之后)
+import pacer  # noqa: E402  (统一节奏器：与宿主协调器对接，静默风控也要退让)
 
 # 宿主通过这些环境变量把界面里的设置传下来
 if os.environ.get("ZHIHU_REQUEST_DELAY"):
@@ -257,6 +258,9 @@ class Adapter:
             self._empty_detail_streak = 0
             return
         self._empty_detail_streak += 1
+        # 200 空正文是最隐蔽的风控：HTTP 状态码全绿，节奏器却一直全速。
+        # 上报静默风控，让本地与全局节奏立刻退让、进入冷却。
+        pacer.report_risk()
         if self._empty_detail_streak >= RISK_CONTROL_EMPTY_LIMIT:
             raise RiskControlError(
                 "连续 %d 篇正文抓不到，疑似知乎账号被风控；已停止本轮抓取，"

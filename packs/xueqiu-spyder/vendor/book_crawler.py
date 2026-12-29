@@ -351,10 +351,12 @@ class BookCrawler(XueqiuCrawler):
                     if result.get("ok"):
                         break
                     if result.get("blocked"):
+                        pacer.report_risk()
                         raise CrawlerError(_BLOCKED_MESSAGE)
                     message = str(result.get("error") or "")
                     if "频率" in message or "太频繁" in message:
                         wait = 4 * attempt
+                        pacer.report_risk()
                         logger.warning(f"第 {page_num} 页被限流，{wait}s 后重试（{attempt}/3）")
                         pacer.wait(wait)
                         continue
@@ -371,6 +373,7 @@ class BookCrawler(XueqiuCrawler):
                             page.wait_for_timeout(2500)
                         except Exception:
                             pass
+                        pacer.report_risk()
                         pacer.wait(6 * attempt)
                         continue
                     break
@@ -380,8 +383,10 @@ class BookCrawler(XueqiuCrawler):
                     logger.warning(f"列表第 {page_num} 页失败: {message}")
                     # 连续重试后仍被风控/限流：立刻停整轮，不要静默返回半截清单
                     if result and result.get("blocked"):
+                        pacer.report_risk()
                         raise CrawlerError(_BLOCKED_MESSAGE)
                     if any(word in message for word in ("非 JSON", "未登录", "频率", "太频繁", "安全策略")):
+                        pacer.report_risk()
                         raise CrawlerError(_BLOCKED_MESSAGE)
                     break
 
@@ -419,6 +424,7 @@ class BookCrawler(XueqiuCrawler):
             if result.get("ok"):
                 return result
             if result.get("blocked"):
+                pacer.report_risk()
                 return result
             logger.warning(f"详情 JSON 未拿到正文 {status_id}: {result.get('error')}")
         except Exception as exc:
@@ -437,7 +443,10 @@ class BookCrawler(XueqiuCrawler):
 
         for attempt in range(1, max(1, retries) + 1):
             detail = self._fetch_detail_once(url)
-            if detail.get("ok") or detail.get("blocked"):
+            if detail.get("blocked"):
+                pacer.report_risk()
+                return detail
+            if detail.get("ok"):
                 return detail
             if attempt < retries:
                 pacer.wait(5 * attempt)

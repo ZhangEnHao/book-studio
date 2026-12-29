@@ -66,7 +66,7 @@ test('浏览器路径：_sleep 读 pacer 当前值，不再固定 2 秒', { skip
 s = session.ZhihuSession.__new__(session.ZhihuSession)
 s.pacer = pacer_mod.Pacer(initial_ms=2000, min_ms=400, max_ms=8000)
 slept = []
-s._raw_sleep = lambda seconds: slept.append(round(seconds, 3))
+pacer_mod.time.sleep = lambda seconds: slept.append(round(seconds, 3))
 s._sleep(1)
 print('slept_times', len(slept))
 print('under_2s', slept[0] < 2.0)
@@ -77,12 +77,13 @@ print('under_2s', slept[0] < 2.0)
   assert.equal(under, 'under_2s False');
 });
 
-test('浏览器路径：pacer 收紧后，_sleep 的实际等待跟着变短', { skip: SKIP }, () => {
+test('浏览器路径：pacer 收紧后，_sleep 的实际等待跟着变短，但停在当前累积疲劳下限', { skip: SKIP }, () => {
   const out = runPython(`
 s = session.ZhihuSession.__new__(session.ZhihuSession)
 s.pacer = pacer_mod.Pacer(initial_ms=2000, min_ms=400, max_ms=8000)
 slept = []
-s._raw_sleep = lambda seconds: slept.append(seconds)
+session.random.uniform = lambda a, b: 0.0  # 去掉抖动，只比节奏器间隔
+pacer_mod.time.sleep = lambda seconds: slept.append(seconds)
 s._sleep(1)
 first = slept[-1]
 # 模拟连续成功（api() 成功分支会这么做）
@@ -94,18 +95,19 @@ print('interval_after', s.pacer.current_ms())
 print('shorter', last < first)
 `);
   const [interval, shorter] = out.split('\n');
-  // 2000 * 0.85^6 ≈ 754.3；每步 int() 截断，累计得到 753（实测值）
-  assert.equal(interval, 'interval_after 753');
+  // 2000×0.92^6≈1210，但累积疲劳下限在第 2 次 acquire 后已抬到 1409：
+  // 连续成功只能收紧到 1409，不再像旧版那样冲到 400ms 撞风控
+  assert.equal(interval, 'interval_after 1409');
   assert.equal(shorter, 'shorter True');
 });
 
-test('浏览器路径：风控 403 让间隔立刻变长', { skip: SKIP }, () => {
+test('浏览器路径：风控 403 让间隔立刻变长并进入冷却', { skip: SKIP }, () => {
   const out = runPython(`
 s = session.ZhihuSession.__new__(session.ZhihuSession)
 s.pacer = pacer_mod.Pacer(initial_ms=1000, min_ms=200, max_ms=8000, relax_ratio=2)
 before = s.pacer.current_ms()
 s.pacer.on_throttle(403)
-print(before, s.pacer.current_ms())
+print(before, s.pacer.current_ms(), s.pacer.in_cooldown)
 `);
-  assert.equal(out, '1000 2000');
+  assert.equal(out, '1000 2500 True');
 });

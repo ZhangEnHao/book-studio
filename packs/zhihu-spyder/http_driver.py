@@ -423,7 +423,8 @@ class HttpDriver:
                     raise AccountDestroyed(
                         "该账号已注销，知乎已不提供其历史回答（HTTP %s / 310000）" % error.code
                     )
-                if Pacer.is_throttle_status(error.code):
+                # 401 与 403 一样是登录/风控信号，不能只当「签名问题」全速继续
+                if error.code == 401 or Pacer.is_throttle_status(error.code):
                     self.pacer.on_throttle(error.code)
                 self._report_stats(url, started, sleep_total, error.code, len(body), kind=kind)
                 if error.code in (403, 401):
