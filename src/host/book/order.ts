@@ -99,8 +99,17 @@ export function topicRank(name: string): 0 | 1 | 2 | 3 {
   return text === '其他' || !text ? 3 : 2;
 }
 
+/** 规则可声明本书/本领域的章节呈现顺序（精确主题名，依次靠前）；「其他」永远垫底。 */
+export function topicOrderRank(name: string, order?: string[]): number {
+  if (!order?.length) return -1;
+  const text = (name ?? '').trim();
+  if (!text || text === '其他') return -1;
+  return order.indexOf(text);
+}
+
 /**
  * 主题内排序，并把主题按「系列优先 → 实践类 → 理论类 → 其余具体主题 → 其他 → 篇数降序」重排编号。
+ * 若规则声明了 `topicOrder`，先按它排列，未列出的具体主题仍按实践/理论/其余排在其后，「其他」垫底。
  *
  * 系列/专栏内部不套用热度或任务排序：按标题里的叙述顺序（引子 → 第一章 → 第二章…）排，
  * 无序号时才用发表时间兜底。否则人气高的后一章会被排到前面，拆散故事。
@@ -109,6 +118,7 @@ export function sortTopics(
   topics: TopicDraft[],
   itemsById: Map<string, ItemRecord>,
   rules: SortRule[],
+  topicOrder?: string[],
 ): TopicDraft[] {
   const comparator = makeComparator(rules);
   for (const topic of topics) {
@@ -125,11 +135,19 @@ export function sortTopics(
         .map((item) => String(item.id));
     }
   }
+  const seriesSlot = topicOrder ? topicOrder.indexOf('$series') : -1;
+  const rankOf = (name: string): number => {
+    if (topicRank(name) === 3) return Number.MAX_SAFE_INTEGER;
+    const explicit = topicOrderRank(name, topicOrder);
+    return explicit >= 0 ? explicit : (topicOrder?.length ?? 0) + topicRank(name);
+  };
+  const groupOf = (topic: TopicDraft): number => {
+    if (topic.kind === 'series') return seriesSlot >= 0 ? seriesSlot : -1;
+    return rankOf(topic.name);
+  };
   topics.sort((a, b) => {
-    // 1. 系列专题永远最前：它是一整组，后置会打断阅读
-    if ((a.kind === 'series') !== (b.kind === 'series')) return a.kind === 'series' ? -1 : 1;
-    // 2. 实践类 → 理论类 → 其余具体主题 → 「其他」垫底
-    const groupDiff = topicRank(a.name) - topicRank(b.name);
+    // 1. 系列专题默认最前（是一整组）；规则可用 '$series' 指定它的位置
+    const groupDiff = groupOf(a) - groupOf(b);
     if (groupDiff !== 0) return groupDiff;
     // 3. 同组内篇数多的靠前
     if (a.items.length !== b.items.length) return b.items.length - a.items.length;

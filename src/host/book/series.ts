@@ -64,7 +64,9 @@ export function normalizeSeriesName(name: string | null | undefined): string {
  * 因此沿分隔符逐个尝试前缀，而不是只取第一个冒号前的内容。
  */
 const NUMBERED_SEPARATOR = /[：:，,。.\s\-—（()）【\[|]/;
-const TRAILING_NUMBER = /^(.{2,30}?)\s*(\d{1,3}|[一二三四五六七八九十百零两]{1,6})$/;
+// 裸数字连载只认 1–2 位：3 位以上贴近汉字的数字基本是年份（「巴菲特1979」曾被误拆成「巴菲特1」+979）。
+// 三位序号仍由括号形式（BRACKETED_NUMBER，如「（100）」）与「第N天」规则覆盖。
+const TRAILING_NUMBER = /^(.{2,30}?)\s*(\d{1,2}|[一二三四五六七八九十百零两]{1,6})$/;
 const BRACKETED_NUMBER = /^(.{2,30}?)\s*[（(]\s*(\d{1,3}|[一二三四五六七八九十百零两]{1,6})\s*[)）]$/;
 const QUESTION_START = /^(?:如何|为什么|怎么|怎样|什么|谁|是否|哪些|哪个|多少|聊聊|谈谈|关于|推荐|请问)/;
 
@@ -97,9 +99,12 @@ export function numberedSeriesMarker(title: string): [string | null, number | nu
       // 不该盖过前面真正的编号前缀；同样不对过长主干用括号数字认系列。
       if (pattern === BRACKETED_NUMBER && (stem.includes('：') || stem.includes(':') || stem.length > 20)) continue;
       const bare = seriesGroupKey(stem);
-      if (bare.length < 3 || /^\d/.test(bare) || QUESTION_START.test(bare)) continue;
+      if (bare.length < 3 || /^\d/.test(bare) || /\d$/.test(bare) || QUESTION_START.test(bare)) continue;
       const number = cnToInt(match[2] as string);
       if (number === null || number <= 0) continue;
+      // 序号后面还紧跟着数字 => 是年份/编号的一部分（「巴菲特1979」不是「巴菲特19」第79期）。
+      const afterDigits = prefix.slice(match[0].length);
+      if (/^\d/.test(afterDigits)) continue;
       return [stem, number];
     }
   }

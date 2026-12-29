@@ -42,6 +42,8 @@ test('编号前缀连载：序号贴在主干后、冒号前也能识别系列�
 });
 
 test('编号前缀连载：不把年份、普通问句或零散数字误当系列', () => {
+  assert.deepEqual(seriesMarker('巴菲特1979：在股市中，你要为一片欢腾的共识付出很高的代价'), [null, null]);
+  assert.deepEqual(seriesMarker('巴菲特1999：当股神失去魔力'), [null, null]);
   assert.deepEqual(seriesMarker('2026年投资展望'), [null, null]);
   assert.deepEqual(seriesMarker('如何评价 iPhone 16？'), [null, null]);
   assert.deepEqual(seriesMarker('投资交易之道'), [null, null]);

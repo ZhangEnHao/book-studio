@@ -873,7 +873,16 @@ const orderStage: StageDef = {
   async run(state, hooks) {
     const store = requireStore(state);
     const itemsById = new Map(state.items.map((item) => [String(item.id), item]));
-    state.topics = sortTopics(state.topics, itemsById, state.task.sort);
+    const overridePath = path.join(store.root, RULES_OVERRIDE_FILE);
+    const rulesPath = resolveClassifyRulesPath(
+      state.pack ? { dir: state.pack.dir, classifyRules: state.pack.classifyRules } : undefined,
+      fs.existsSync(overridePath) ? overridePath : undefined,
+    );
+    const rules = loadClassifyRules(rulesPath);
+    const topicOrder = rules.topicOrder?.flatMap((entry) =>
+      entry === '$company' ? (rules.companyTopics ?? []).map((company) => company.name) : [entry],
+    );
+    state.topics = sortTopics(state.topics, itemsById, state.task.sort, topicOrder);
     const profile = state.profile;
     const stamps = state.items.map((item) => item.createdAt).filter((value) => value > 0);
     const years = [...new Set(stamps.map((value) => String(new Date(value).getFullYear())))].sort();

@@ -143,3 +143,20 @@ test('上市公司归属：同公司多篇按公司名单独成章，单篇与�
     assert.equal(got, expected, `「${title}」期望 ${expected}，实际 ${got}`);
   }
 });
+
+test('公司短别名作比喻或枚举时不建公司章', () => {
+  const rules = loadClassifyRules(RULES_FILE);
+  const titles = [
+    'X中茅台可以休矣',
+    '日常吐槽：市场涌现几十只茅台与腾讯',
+    '《扁鹊见蔡桓公》在讲什么？',
+    '假如站在1884年，你该如何创造可口可乐——芒格演讲摘录',
+  ];
+  const result = buildTopics(titles.map((title, index) => item(String(index + 1), title)), undefined, rules);
+  const byId = new Map(result.assignments);
+  for (let i = 0; i < titles.length; i += 1) {
+    assert.notEqual(byId.get(String(i + 1))?.topic, '贵州茅台', `「${titles[i]}」不应归到贵州茅台`);
+  }
+  assert.equal(byId.get('3')?.topic, '读书随笔');
+  assert.equal(byId.get('4')?.topic, '读书随笔');
+});

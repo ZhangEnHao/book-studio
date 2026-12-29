@@ -71,6 +71,8 @@ export interface ClassifyRules {
   companyTopics?: Array<{ name: string; aliases?: string[] }>;
   /** 上市公司单独成章所需的最少篇数（默认 2）。 */
   companyMinDocs?: number;
+  /** 可选的章节呈现顺序（精确主题名，依次靠前）；「其他」始终垫底。 */
+  topicOrder?: string[];
 }
 
 const RULES_FILE = 'classify-rules.json';
@@ -233,9 +235,24 @@ function strongHits(text: string, strong: string[]): number {
   return total;
 }
 
+/** 公司上下文词：短别名不在句首时，需要这些词才认定是讲这家公司。 */
+const COMPANY_CONTEXT = /公司|股份|集团|股票|股价|股民|年报|季报|中报|财报|业绩|市值|估值|分红|公告|调研|董事长|股东|减持|回购|造假|上市|破产|营收|利润|现金流|资产|负债|业务|券商|基金/;
+/** 标题首个分隔符前的主干（用于判断短别名是否是标题主语）。 */
+const TITLE_HEAD = /[：:，,。.、；;（(\s\-—|]/;
+
+/** 短别名（如「茅台」「腾讯」）只有在某个标题分句开头，或带公司上下文时才算公司归属。 */
+function shortAliasIsSubject(title: string, alias: string): boolean {
+  const clauses = title.split(TITLE_HEAD).map((part) => part.trim()).filter(Boolean);
+  if (clauses.some((clause) => clause.startsWith(alias))) return true;
+  return clauses.some((clause) =>
+    clause.includes(alias) && COMPANY_CONTEXT.test(title) && !/几十只|与|和|等/.test(clause),
+  );
+}
+
 /**
  * 标题里的上市公司归属：命中公司名或别名时取最长匹配，避免「海螺」抢「海螺水泥」、
  * 「中国石化」被更短的别名抢走。纯 ASCII 名称按词边界匹配。
+ * 短别名额外要求它是标题主语，防止「市场涌现几十只茅台与腾讯」把文章塞进「贵州茅台」章。
  */
 function companyTopicFor(title: string, rules: ClassifyRules): string | null {
   const companies = rules.companyTopics;
@@ -245,6 +262,7 @@ function companyTopicFor(title: string, rules: ClassifyRules): string | null {
     if (!company?.name) continue;
     for (const alias of [company.name, ...(company.aliases ?? [])]) {
       if (!alias || countKeyword(title, alias) <= 0) continue;
+      if (alias.length < 3 && !shortAliasIsSubject(title, alias)) continue;
       if (!best || alias.length > best.length) best = { name: company.name, length: alias.length };
     }
   }
