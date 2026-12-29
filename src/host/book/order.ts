@@ -76,7 +76,7 @@ const THEORY_KEYWORDS = [
   '恋爱', '婚姻', '抑郁', '焦虑', '星座', '小说', '动漫', '评价',
 ];
 
-/** 主题名 → 呈现分组：0 实践、1 理论、2 其他。 */
+/** 主题名 → 呈现分组：0 实践、1 理论、2 其他（含未识别的具体主题）。 */
 export function topicGroup(name: string): 0 | 1 | 2 {
   const text = (name ?? '').toLowerCase();
   if (!text.trim()) return 2;
@@ -86,7 +86,21 @@ export function topicGroup(name: string): 0 | 1 | 2 {
 }
 
 /**
- * 主题内排序，并把主题按「系列优先 → 实践类 → 理论类 → 其他 → 篇数降序」重排编号。
+ * 最终排序档位：0 实践、1 理论、2 未归入前三档的具体主题、3 真正的「其他」。
+ *
+ * 主题词表按平台/领域可换（雪球的「财务与会计」「宏观市场」等不在知乎的实践词表里），
+ * 所以「未识别的具体主题」不能与「其他」同档——否则「其他」会按篇数挤到书中间。
+ * 无论哪套规则、哪个引擎包，兜底的「其他」永远垫底。
+ */
+export function topicRank(name: string): 0 | 1 | 2 | 3 {
+  const group = topicGroup(name);
+  if (group !== 2) return group;
+  const text = (name ?? '').trim();
+  return text === '其他' || !text ? 3 : 2;
+}
+
+/**
+ * 主题内排序，并把主题按「系列优先 → 实践类 → 理论类 → 其余具体主题 → 其他 → 篇数降序」重排编号。
  *
  * 系列/专栏内部不套用热度或任务排序：按标题里的叙述顺序（引子 → 第一章 → 第二章…）排，
  * 无序号时才用发表时间兜底。否则人气高的后一章会被排到前面，拆散故事。
@@ -114,8 +128,8 @@ export function sortTopics(
   topics.sort((a, b) => {
     // 1. 系列专题永远最前：它是一整组，后置会打断阅读
     if ((a.kind === 'series') !== (b.kind === 'series')) return a.kind === 'series' ? -1 : 1;
-    // 2. 实践类 → 理论类 → 其他（其他必须垫底）
-    const groupDiff = topicGroup(a.name) - topicGroup(b.name);
+    // 2. 实践类 → 理论类 → 其余具体主题 → 「其他」垫底
+    const groupDiff = topicRank(a.name) - topicRank(b.name);
     if (groupDiff !== 0) return groupDiff;
     // 3. 同组内篇数多的靠前
     if (a.items.length !== b.items.length) return b.items.length - a.items.length;

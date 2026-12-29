@@ -25,6 +25,19 @@
 
 ## [未发布]
 
+### 2026-12-29 · fix(order): 雪球等自定义词表下「其他」也永远垫底
+
+- **改了什么**
+    - `src/host/book/order.ts` 新增 `topicRank()`：实践(0) → 理论(1) → 其余具体主题(2) → 真正的「其他」(3)；`sortTopics` 改用它排序，系列仍最前。
+    - 新增 `src/tests/unit-classify-order.test.ts` 雪球主题名回归用例。
+- **为什么**
+    - 用户发现雪球书里「其他」夹在中间（C4Cire 第 6/14、天地侠影第 5/13）：主题排序的 `PRACTICAL_KEYWORDS`/`THEORY_KEYWORDS` 照知乎词表硬编码，雪球的「财务与会计/宏观市场/行业观察」等全部落进第 2 组，与「其他」同档并按篇数降序，导致「其他」被顶到中间，违背 `order.ts` 「其他必须垫底」的约定。
+- **影响面**
+    - 只改主题呈现次序与章节编号，不改分类结果、排序内文规则、EPUB/HTML 样式；下次离线重排生效，旧产物需重排后才会更新目录顺序。
+- **验证**
+    - 实测 C4Cire、天地侠影、Danly贸屿三本书模拟排序，「其他」均为最后一章；`unit-classify-order.test.js`、`unit-xueqiu-series.test.js`、`unit-series-column.test.js` 共 56 项通过。
+- commit: 见 git log --grep '其他也永远垫底'
+
 ### 2026-12-29 · perf+feat(classify): 单遍匹配提速 10.3 倍，标题统计发现替代词频碎片并一键确认
 
 - **改了什么**

@@ -446,6 +446,32 @@ test('sortTopics：实践类在前、理论类在后、其他垫底', () => {
   );
 });
 
+test('sortTopics：雪球主题里「其他」也永远垫底，不和未识别的具体主题同档', () => {
+  const items = new Map<string, ReturnType<typeof item>>([
+    ['1', item({ id: '1', voteup: 1 })],
+    ['2', item({ id: '2', voteup: 2 })],
+    ['3', item({ id: '3', voteup: 3 })],
+    ['4', item({ id: '4', voteup: 4 })],
+    ['5', item({ id: '5', voteup: 5 })],
+  ]);
+  const topics = sortTopics(
+    [
+      { name: '其他', dir: '01_其他', items: ['1', '2', '3', '4', '5'], kind: 'topic' },
+      { name: '财务与会计', dir: '02_财务与会计', items: ['1'], kind: 'topic' },
+      { name: '读书随笔', dir: '03_读书随笔', items: ['2'], kind: 'topic' },
+      { name: '宏观市场', dir: '04_宏观市场', items: ['3'], kind: 'topic' },
+      { name: '投资理念', dir: '05_投资理念', items: ['4'], kind: 'topic' },
+    ],
+    items,
+    [{ field: 'voteup', direction: 'desc' }],
+  );
+  assert.deepEqual(
+    topics.map((topic) => topic.name),
+    ['投资理念', '读书随笔', '财务与会计', '宏观市场', '其他'],
+  );
+  assert.equal(topics[topics.length - 1]?.dir, '05_其他');
+});
+
 test('topicGroup：实践 / 理论 / 其他', () => {
   assert.equal(topicGroup('副业与赚钱'), 0);
   assert.equal(topicGroup('职场与成长'), 0);
