@@ -8,6 +8,6 @@
 - `gh` 未装；规格暂放 `docs/specs/`。
 - 数据目录 `book-studio`，首启迁旧名并留备份。
 - favicon 不动；`pack.json` 的 `icon`/`loginLabel` 管设置页图标与文案。
-- 雪球 PC 或触发 567 拦截无法登录，见 `packs/xueqiu-spyder/PACK.md`。
+- 雪球 PC 或触发 567 拦截无法登录；`/statuses/show.json` 已 403 不可用，专栏正文走 `www.xueqiu.com/<uid>/<id>` DOM，见 `packs/xueqiu-spyder/PACK.md`。
 - 知乎风控返回 200 空正文即失败；补抓，连续 3 篇急停。
 - 分类词表 29 主题；「其他」是准确优先兜底，别为压比例硬塞。

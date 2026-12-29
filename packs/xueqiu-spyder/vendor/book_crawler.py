@@ -26,8 +26,15 @@ _AVATAR_SUFFIX = re.compile(r"!\d+(?:x\d+)?\.[A-Za-z0-9]+$")
 _BLOCKED_MESSAGE = "雪球暂时限制了本机访问（HTTP 567 安全策略拦截），请稍后再试或检查登录状态；连续抓取会延长限制"
 _BLOCKED_CHECK_JS = """
 const blocked = (resp, text) => {
-    if (resp.status === 567 || text.includes('请求异常已被安全策略拦截') || text.includes('访问提示 - 雪球')) {
-        return {ok: false, blocked: true, error: 'HTTP ' + resp.status + ' 安全策略拦截（访问提示）'};
+    const status = resp && resp.status ? resp.status : 200;
+    const body = String(text || '').slice(0, 800);
+    if (status === 567) {
+        return {ok: false, blocked: true, error: 'HTTP ' + status + ' 安全策略拦截（访问提示）'};
+    }
+    if (body.includes('请求异常已被安全策略拦截') || body.includes('访问提示 - 雪球')
+        || body.includes('Security Verification') || body.includes('EO-Bot-Captcha-Token')
+        || body.includes('Protected by Tencent Cloud EdgeOne')) {
+        return {ok: false, blocked: true, error: 'HTTP ' + status + ' 安全验证/风控拦截'};
     }
     return null;
 };
@@ -136,8 +143,9 @@ async (args) => {
 _DETAIL_JS = """
 () => {
     """ + _BLOCKED_CHECK_JS + """
-    const text = (document.body && document.body.innerText || '').slice(0, 400);
-    const hit = blocked({status: 200}, text);
+    const head = (document.title || '').slice(0, 200);
+    const text = (document.body && document.body.innerText || '').slice(0, 800);
+    const hit = blocked({status: 200}, head + '\\n' + text);
     if (hit) return hit;
     const bodySels = ['.article__bd__detail', '.article__bd', '#articleContent',
                       '.status-content', '.status__content', '.detail__content',
@@ -174,18 +182,23 @@ _DETAIL_JS = """
 # 不新开标签页、不导航整页，避免触发风控与 25s 级别的页面加载超时。
 _STATUS_DETAIL_JS = """
 async (args) => {
+    """ + _BLOCKED_CHECK_JS + """
     try {
         const resp = await fetch('/statuses/show.json?id=' + encodeURIComponent(args.id),
                                  {credentials: 'include'});
+        const text = await resp.text();
+        // 详情接口本身已返回 403「unknown error」（接口下线/限权），不代表整站风控，
+        // 交给 DOM 详情页兜底；真正的 567 / EdgeOne 安全验证页仍按风控急停。
+        if (resp.status === 403 && text.trim() === 'unknown error') {
+            return {ok: false, error: 'HTTP 403 详情接口不可用'};
+        }
+        const hit = blocked(resp, text);
+        if (hit) return hit;
         const ct = resp.headers.get('content-type') || '';
         if (!ct.includes('json')) {
-            const text = await resp.text();
-            """ + _BLOCKED_CHECK_JS + """
-            const hit = blocked(resp, text);
-            if (hit) return hit;
             return {ok: false, error: 'HTTP ' + resp.status + ' 非 JSON'};
         }
-        const data = await resp.json();
+        const data = JSON.parse(text);
         if (data.error_code) return {ok: false, error: String(data.error_description || data.error_code)};
         const status = data.status || data;
         if (args.id && String(status.id || '') !== String(args.id)) {
@@ -432,22 +445,38 @@ class BookCrawler(XueqiuCrawler):
         return {}
 
     def _fetch_detail_once(self, url):
+        # 详情页直连 www 主域，避免 xueqiu.com 跳转时触发 EdgeOne 安全验证
+        url = url.replace("https://xueqiu.com/", "https://www.xueqiu.com/", 1)
         page = getattr(self, "_detail_page", None)
         try:
             if page is None or page.is_closed():
                 page = self._browser.contexts[0].new_page()
                 self._detail_page = page
-            page.goto(url, wait_until="domcontentloaded", timeout=10000)
+            try:
+                page.goto(url, wait_until="domcontentloaded", timeout=config.DETAIL_TIMEOUT * 1000)
+            except Exception as exc:
+                # 第三方脚本/验证脚本可能拖住 domcontentloaded；先看已渲染的 DOM，
+                # 若已经拿到正文或识别到拦截就直接返回，不必白扔这一页。
+                logger.warning(f"详情页加载超时 {url}: {exc}")
+                try:
+                    partial = page.evaluate(_DETAIL_JS) or {}
+                except Exception:
+                    partial = {}
+                if partial.get("ok") or partial.get("blocked"):
+                    return partial
+                raise
             try:
                 page.wait_for_selector(
-                    ".article__bd__detail, .article__bd, .status-content, #articleContent",
-                    timeout=4000,
+                    ".article__bd__detail, .article__bd, .status-content, #articleContent, "
+                    ".detail__content, .article__content, article",
+                    timeout=6000,
                 )
             except Exception:
                 pass
             return page.evaluate(_DETAIL_JS) or {}
         except Exception as exc:
-            logger.warning(f"详情页抓取异常 {url}: {exc}")
+            if "加载超时" not in str(exc):
+                logger.warning(f"详情页抓取异常 {url}: {exc}")
             # 卡死的标签页可能拖垮后续请求，下次重建
             try:
                 page.close()

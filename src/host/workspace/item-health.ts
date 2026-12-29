@@ -20,7 +20,12 @@ export const RISK_CONTROL_EMPTY_LIMIT = 3;
 export const RISK_CONTROL_MESSAGE =
   '连续 %d 篇正文抓不到，疑似知乎账号被风控，已立即停止本轮（避免继续请求加重限制）；已抓到的内容保留，稍后重跑会自动补抓失败项';
 
-export type BodyHealth = Pick<ItemRecord, 'bodyMd' | 'warnings' | 'status'>;
+export type BodyHealth = Pick<ItemRecord, 'bodyMd' | 'warnings' | 'status' | 'detailRoute' | 'url'>;
+
+/** 雪球专栏长文列表只给摘要，detailRoute=list 的历史缓存必然不完整，需要补抓。 */
+export function isTruncatedColumnListCache(record: BodyHealth): boolean {
+  return record.detailRoute === 'list' && /\/(\d+)\/(\d+)(?:\?.*)?$/.test(record.url ?? '');
+}
 
 /** 可用的正文 Markdown；占位文字与空白都视为「没有正文」。 */
 export function usableBody(bodyMd: string | null | undefined): string {
@@ -33,6 +38,7 @@ export function isFailedItem(record: BodyHealth | null | undefined): boolean {
   if (!record) return false;
   if (record.status === 'failed') return true;
   if (record.warnings?.some((warning) => warning === EMPTY_BODY_WARNING || warning === '正文抓取失败')) return true;
+  if (isTruncatedColumnListCache(record)) return true;
   return !usableBody(record.bodyMd);
 }
 

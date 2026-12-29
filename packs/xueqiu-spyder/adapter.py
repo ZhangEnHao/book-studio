@@ -389,6 +389,13 @@ class Adapter:
                     html, body_md, images = dom_html, dom_md, dom_images
                     title = title or str(detail.get("title") or "").strip()
                     route = "dom"
+            if route == "list" and truncated:
+                # 列表缓存只是摘要，详情接口与详情页都没拿到正文：绝对不能把摘要当完整正文写进书里。
+                # 清空正文并计入连续失败，宿主会标为失败、跳过成书、连续 3 篇急停，下次自动补抓。
+                self.sink and self.sink.log(
+                    "只拿到列表摘要，详情接口与详情页均不可用：%s" % url, level="warn", scope="detail"
+                )
+                html, body_md, images = "", "", []
         self._record_detail_body(body_md)
         if not body_md.strip():
             self.sink and self.sink.log("正文为空：%s" % url, level="warn", scope="detail")

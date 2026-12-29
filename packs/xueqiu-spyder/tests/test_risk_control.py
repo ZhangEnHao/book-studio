@@ -14,7 +14,7 @@ if PACK_DIR not in sys.path:
     sys.path.insert(0, PACK_DIR)
 
 import adapter as adapter_module
-from book_crawler import BookCrawler, _DETAIL_JS
+from book_crawler import BookCrawler, _BLOCKED_CHECK_JS, _DETAIL_JS, _STATUS_DETAIL_JS
 from crawler import CrawlerError
 
 
@@ -122,6 +122,43 @@ class XueqiuRiskControlTest(unittest.TestCase):
     def test_detail_js_detects_blocked_page(self):
         self.assertIn('请求异常已被安全策略拦截', _DETAIL_JS)
         self.assertIn('访问提示 - 雪球', _DETAIL_JS)
+        self.assertIn('Security Verification', _DETAIL_JS)
+        self.assertIn('const hit = blocked(resp, text);', _STATUS_DETAIL_JS)
+        self.assertIn('status === 567', _BLOCKED_CHECK_JS)
+        self.assertNotIn('status === 403', _BLOCKED_CHECK_JS, '详情 JSON 403 只表示接口不可用，应继续走 DOM 兜底')
+
+    def test_truncated_list_summary_never_counted_as_body(self):
+        """详情接口与详情页都失败时，列表摘要不能当完整正文写进书里。"""
+        crawler = FakeCrawler(status_detail=None, dom_detail={})
+        binding = make_adapter(crawler)
+        binding.status_cache['307837152'] = {
+            'id': 307837152,
+            'title': '考拉游记',
+            'description': '<p>读者：<br/>请问墨尔本有哪些值得去的图书馆？...</p>',
+            'target': '/1720252828/307837152',
+        }
+        with self.assertRaisesRegex(CrawlerError, '风控|限制'):
+            for index in range(1, 4):
+                binding.status_cache[str(308000000 + index)] = {
+                    'id': 308000000 + index,
+                    'title': '考拉游记',
+                    'description': '<p>列表摘要...</p>',
+                    'target': '/1720252828/%s' % (308000000 + index),
+                }
+                result = binding.item_detail(detail_args(308000000 + index))
+                self.assertEqual(result['item']['bodyMd'], '', '摘要不能被当成正文返回')
+                self.assertEqual(result['item']['warnings'], ['正文为空'])
+
+    def test_http_403_detail_api_falls_back_to_dom(self):
+        """详情 JSON 返回 403 unknown error 只是接口不可用，DOM 详情页仍可能拿得到正文。"""
+        crawler = FakeCrawler(
+            status_detail={'ok': False, 'error': 'HTTP 403 详情接口不可用'},
+            dom_detail={'ok': True, 'html': '<p>DOM 兜底拿到的完整正文</p>'},
+        )
+        binding = make_adapter(crawler)
+        result = binding.item_detail(detail_args(1))
+        self.assertIn('DOM 兜底拿到的完整正文', result['item']['bodyMd'])
+        self.assertEqual(result['item']['detailRoute'], 'dom')
 
     def test_repeated_risk_control_list_pages_stop_run(self):
         class FakeListPage:

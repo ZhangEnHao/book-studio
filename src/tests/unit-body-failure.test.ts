@@ -18,7 +18,7 @@ import { DEFAULT_SETTINGS } from '../host/config.js';
 import { DEFAULT_STAGES } from '../host/pipeline/stages.js';
 import type { BuildState, StageHooks } from '../host/pipeline/registry.js';
 import { WorkspaceStore } from '../host/workspace/store.js';
-import { BODY_PLACEHOLDER, EMPTY_BODY_WARNING, isFailedItem, normalizeItemHealth, usableBody } from '../host/workspace/item-health.js';
+import { BODY_PLACEHOLDER, EMPTY_BODY_WARNING, isFailedItem, isTruncatedColumnListCache, normalizeItemHealth, usableBody } from '../host/workspace/item-health.js';
 
 function tempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -126,6 +126,26 @@ test('占位正文不算可用正文，归一化后标注为失败并清掉占�
   assert.deepEqual(fixed.warnings, [EMPTY_BODY_WARNING], '重复警告应归一');
   assert.equal(isFailedItem(fixed), true);
   assert.equal(isFailedItem(makeRecord()), false);
+});
+
+test('雪球专栏列表摘要缓存不算可用正文，增量运行会补抓', () => {
+  const summary = makeRecord({
+    kind: 'article',
+    url: 'https://xueqiu.com/8601813520/21960693',
+    detailRoute: 'list',
+    bodyMd: '2011年，阳光私募基金“紫石一期”以全年35.98%的高收益率一度惊艳整个基金业，作为该私募管理人的董事长…',
+  });
+  assert.equal(isTruncatedColumnListCache(summary), true);
+  assert.equal(isFailedItem(summary), true, '专栏长文的 list 路由缓存只是列表摘要');
+  const fixed = normalizeItemHealth(summary);
+  assert.equal(fixed.bodyMd, '');
+  assert.equal(fixed.status, 'failed');
+  assert.equal(fixed.detailRoute, '');
+  assert.equal(isFailedItem(fixed), true);
+
+  // 短动态与知乎等其他路由不受影响
+  assert.equal(isFailedItem(makeRecord({ url: 'https://xueqiu.com/statuses/1001', detailRoute: 'list' })), false);
+  assert.equal(isFailedItem(makeRecord({ url: 'https://xueqiu.com/8601813520/21960693', detailRoute: 'api' })), false);
 });
 
 test('工作区修复失败项：概览与索引给出失败数，可筛出失败行', async () => {
