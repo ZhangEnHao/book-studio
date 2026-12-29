@@ -127,6 +127,27 @@ test('离线重排仍能找到老目录（昵称 / 昵称（雪球））与新�
   assert.ok(['自在谷（雪球）', '自在谷-1720252828', '自在谷'].includes(path.basename(found!.root)));
 });
 
+test('多本雪球文集按作者 UID 区分，离线重排不会串到别的作者', async () => {
+  const out = tempDir();
+  for (const [dirName, screenName, uid] of [
+    ['C4Cire-4373567778', 'C4Cire', '4373567778'],
+    ['天地侠影-8601813520', '天地侠影', '8601813520'],
+  ] as const) {
+    const store = new WorkspaceStore(path.join(out, dirName));
+    await store.writeSource({
+      taskId: dirName, target: `https://www.xueqiu.com/u/${uid}`, token: uid,
+      profile: {
+        token: uid, screenName, source: 'xueqiu',
+        headline: '', description: '', avatarUrl: '', profileUrl: '',
+        answersCount: 0, articlesCount: 0, pinsCount: 0, followersCount: 0,
+      },
+      packId: 'xueqiu-spyder', createdAt: 1, updatedAt: 1,
+    });
+  }
+  const found = await findWorkspaceByTarget(out, 'https://www.xueqiu.com/u/8601813520', { source: 'authored' });
+  assert.equal(path.basename(found!.root), '天地侠影-8601813520');
+});
+
 test('默认书名带平台名，EPUB 与全量 HTML 同级且同名', async () => {
   assert.equal(defaultBookTitle('自在谷', ['article'], 'authored', '雪球'), '自在谷的雪球文章合集');
   assert.equal(defaultBookTitle('Solana', ['answer'], 'authored', '知乎'), 'Solana的知乎回答合集');

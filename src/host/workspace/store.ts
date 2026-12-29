@@ -430,6 +430,7 @@ export function normalizeTargetKey(raw: string): string {
     .replace(/^https?:\/\/zhuanlan\.zhihu\.com\/column\//i, '')
     .replace(/^https?:\/\/(?:www\.)?zhihu\.com\/(?:people|org)\//i, '')
     .replace(/^https?:\/\/zhuanlan\.zhihu\.com\//i, '')
+    .replace(/^https?:\/\/(?:www\.)?xueqiu\.com\/u\//i, '')
     .split(/[/?#]/)[0]
     .trim()
     .toLowerCase();
