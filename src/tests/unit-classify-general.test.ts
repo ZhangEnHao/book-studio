@@ -141,10 +141,11 @@ test('只有正文命中时需达到更高门槛；标题有信号则不受该�
 test('分类签名覆盖新增的规则字段', () => {
   const rules = loadClassifyRules();
   const signature = classifySignature(rules);
-  assert.match(signature, /"classifier":19/);
+  assert.match(signature, /"classifier":20/);
   assert.notEqual(classifySignature({ ...rules, bodyWeight: 1 }), signature);
   assert.notEqual(classifySignature({ ...rules, bodyOnlyMinScore: 99 }), signature);
   assert.notEqual(classifySignature({ ...rules, domains: [] }), signature);
+  assert.notEqual(classifySignature({ ...rules, companyTopics: [{ name: '示例公司' }] }), signature);
   const changed = {
     ...rules,
     topics: rules.topics.map((topic, index) => (index === 0 ? { ...topic, titleOnly: ['测试专属词'] } : topic)),

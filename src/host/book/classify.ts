@@ -18,8 +18,8 @@ import { discoverWords, type DiscoverOptions } from './discover.js';
 import { orderSeriesItems, planSeries } from './series.js';
 
 export const OTHER_TOPIC = '其他';
-/** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀；4=单词主题 + 新词发现兜底；5=平台/写作分层 + 发现层标题准入；6=自动发现仅候选、人工表才建主题；7=语料 IDF 加权；8=标题句式规则 + 置信度门槛；9=标题专属词 + 正文降权/饱和计数；10=知乎专栏归属成组 + 篇章叙述顺序（含缺号篇章的唯一补全）；11=知乎专栏按专栏名一律成类，不限同一专栏的篇数；12=编号前缀连载（主干+序号）成组并支持「的」/空格归一；13=两段式领域闸口：标题句式仍全局优先，关键词打分按领域限制候选主题；14=括号编号连载（主干（N）：副标题）成组；15=无专栏文章按同标题主干并入已知专栏；16=ASCII 词按词边界匹配（通识词表扩容到 29 个主题）；17=按天/周/期计数的连载（主干（第 N 天）·副标题）成组，同名无序号篇当引子排最前；18=尾部「第N<量词>」不限量词（更/季/讲/夜…），问句不算；19=兜底主题「评价」：规则判不出来且标题是「如何评价/如何看待」时归它。 */
-export const CLASSIFIER_VERSION = 19;
+/** 分类算法版本：2=支持「之第N部 / 第N部」；3=系列目录名不再带「系列专题」前缀；4=单词主题 + 新词发现兜底；5=平台/写作分层 + 发现层标题准入；6=自动发现仅候选、人工表才建主题；7=语料 IDF 加权；8=标题句式规则 + 置信度门槛；9=标题专属词 + 正文降权/饱和计数；10=知乎专栏归属成组 + 篇章叙述顺序（含缺号篇章的唯一补全）；11=知乎专栏按专栏名一律成类，不限同一专栏的篇数；12=编号前缀连载（主干+序号）成组并支持「的」/空格归一；13=两段式领域闸口：标题句式仍全局优先，关键词打分按领域限制候选主题；14=括号编号连载（主干（N）：副标题）成组；15=无专栏文章按同标题主干并入已知专栏；16=ASCII 词按词边界匹配（通识词表扩容到 29 个主题）；17=按天/周/期计数的连载（主干（第 N 天）·副标题）成组，同名无序号篇当引子排最前；18=尾部「第N<量词>」不限量词（更/季/讲/夜…），问句不算；19=兜底主题「评价」：规则判不出来且标题是「如何评价/如何看待」时归它；20=规则可声明公司词表，标题命中的上市公司按公司名单独成章（达到最少篇数时）。 */
+export const CLASSIFIER_VERSION = 20;
 /** 归入具体主题所需的最低分（规则文件里的 `minScore` 才是权威值，这里只作默认）。 */
 export const MIN_SCORE = 3;
 
@@ -62,6 +62,14 @@ export interface ClassifyRules {
    * 像「学习」「孩子」「关注」这类词放在正文里到处都是，只适合判断标题主题。
    */
   topics: Array<{ name: string; keywords: string[]; titleOnly?: string[] }>;
+  /**
+   * 上市公司归属：标题命中公司名或别名时，按公司名单独成章（内容自带归属，优先于主题规则）。
+   * 由引擎包词表声明，适用于任意作者；只有达到 `companyMinDocs` 篇才真正成章，
+   * 否则该篇仍按主题规则归类，避免一稿一章。
+   */
+  companyTopics?: Array<{ name: string; aliases?: string[] }>;
+  /** 上市公司单独成章所需的最少篇数（默认 2）。 */
+  companyMinDocs?: number;
 }
 
 const RULES_FILE = 'classify-rules.json';
@@ -139,6 +147,8 @@ export function classifySignature(rules: ClassifyRules): string {
     domains: rules.domains ?? [],
     fallback: rules.fallback ?? null,
     topics: rules.topics.map(({ name, keywords, titleOnly }) => [name, keywords, titleOnly ?? []]),
+    companyTopics: rules.companyTopics ?? [],
+    companyMinDocs: rules.companyMinDocs ?? 2,
   });
 }
 
@@ -220,6 +230,35 @@ function strongHits(text: string, strong: string[]): number {
     if (countKeyword(text, word)) total += 1;
   }
   return total;
+}
+
+/**
+ * 标题里的上市公司归属：命中公司名或别名时取最长匹配，避免「海螺」抢「海螺水泥」、
+ * 「中国石化」被更短的别名抢走。纯 ASCII 名称按词边界匹配。
+ */
+function companyTopicFor(title: string, rules: ClassifyRules): string | null {
+  const companies = rules.companyTopics;
+  if (!companies?.length || !title) return null;
+  let best: { name: string; length: number } | null = null;
+  for (const company of companies) {
+    if (!company?.name) continue;
+    for (const alias of [company.name, ...(company.aliases ?? [])]) {
+      if (!alias || countKeyword(title, alias) <= 0) continue;
+      if (!best || alias.length > best.length) best = { name: company.name, length: alias.length };
+    }
+  }
+  return best?.name ?? null;
+}
+
+/** 统计标题里命中各上市公司的篇数，达到门槛的公司才单独成章。 */
+function eligibleCompanyTopics(items: ItemRecord[], rules: ClassifyRules): Set<string> {
+  const minDocs = rules.companyMinDocs ?? 2;
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const name = companyTopicFor(item.title ?? '', rules);
+    if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return new Set([...counts.entries()].filter(([, count]) => count >= minDocs).map(([name]) => name));
 }
 
 /** 标题句式规则：命中后直接定主题，优先级高于关键词和语料 IDF。 */
@@ -501,6 +540,7 @@ export function buildTopics(
   const assignments = new Map<string, { topic: string; score: number; series?: string }>();
   const itemById = new Map(items.map((item) => [String(item.id), item]));
   const corpus = buildCorpusStats(items, rules);
+  const companies = eligibleCompanyTopics(items, rules);
 
   for (const item of items) {
     const id = String(item.id);
@@ -517,6 +557,16 @@ export function buildTopics(
       // 系列内容也要有主题；目录里只显示系列名，不再带「系列专题」前缀
       item.topic = seat.name;
       assignments.set(id, { topic: item.topic, score: 0, series: seat.name });
+      continue;
+    }
+    // 标题里的上市公司归属是内容自带归属，优先于主题句式与关键词。
+    const company = companyTopicFor(item.title ?? '', rules);
+    if (company && companies.has(company)) {
+      item.topic = company;
+      assignments.set(id, { topic: company, score: 0 });
+      const bucket = byTopic.get(company) ?? [];
+      bucket.push(id);
+      byTopic.set(company, bucket);
       continue;
     }
     // 标题句式规则仍全局优先；只有进入关键词打分时才按领域闸口收窄候选。
@@ -625,6 +675,7 @@ export function applyTaxonomy(
   items: ItemRecord[],
   taxonomy: Record<string, string[]>,
   topup = true,
+  rules: ClassifyRules = loadClassifyRules(),
 ): ClassifyResult {
   const assigned = new Map<string, string>();
   for (const [topic, ids] of Object.entries(taxonomy)) {
@@ -635,6 +686,7 @@ export function applyTaxonomy(
   const itemById = new Map(items.map((item) => [String(item.id), item]));
   const seriesPlan = planSeries(items);
   const assignments = new Map<string, { topic: string; score: number; series?: string }>();
+  const companies = eligibleCompanyTopics(items, rules);
 
   for (const item of items) {
     const id = String(item.id);
@@ -652,7 +704,9 @@ export function applyTaxonomy(
       assignments.set(id, { topic: seat.name, score: 0, series: seat.name });
       continue;
     }
-    let topic = assigned.get(id);
+    // 上市公司归属与连载一样属于内容自带归属，优先于分类表。
+    const company = companyTopicFor(item.title ?? '', rules);
+    let topic = company && companies.has(company) ? company : assigned.get(id);
     let score = 0;
     if (!topic) {
       if (!topup) continue;
