@@ -23,6 +23,7 @@ import type { BookMeta, ItemRecord, TaskConfig } from '../shared/contracts.js';
 
 const PROJECT_ROOT = path.resolve(import.meta.dirname, '..', '..');
 const PACK_DIR = path.join(PROJECT_ROOT, 'packs', 'zhihu-spyder');
+const XUEQIU_PACK_DIR = path.join(PROJECT_ROOT, 'packs', 'xueqiu-spyder');
 const SUBTITLE = '最后更新：2024-01-02 08:00\n归档时间：2026-01-01 10:00';
 
 function pythonWithPillow(): string | null {
@@ -187,6 +188,7 @@ test(
       const state = makeState(store, {
         meta: makeMeta(),
         offline: true,
+        coverPy: path.join(PACK_DIR, 'cover.py'),
         settings: { pythonPath: PYTHON } as never,
       });
       await stageOf('cover').run(state, hooks);
@@ -216,6 +218,40 @@ test(
         fs.readFileSync(actual).equals(fs.readFileSync(expected)),
         '离线重排的封面应与写入「最后更新 + 归档时间」的期望图一致',
       );
+    });
+  },
+);
+
+test(
+  '封面合成（雪球离线重排）：包根 cover.py 存在并能合成封面',
+  { skip: PYTHON ? false : '没有可用的 Python + Pillow' },
+  async () => {
+    const coverPy = path.join(XUEQIU_PACK_DIR, 'cover.py');
+    assert.ok(fs.existsSync(coverPy), '雪球包根应有 cover.py（离线重排直接调用它）');
+    await withStore(async (store) => {
+      const avatar = store.assetPath(AVATAR_FILE);
+      const made = spawnSync(
+        PYTHON as string,
+        [
+          '-c',
+          [
+            'from PIL import Image',
+            `Image.new("RGB", (160, 160), (30, 80, 120)).save(${JSON.stringify(avatar)})`,
+          ].join('\n'),
+        ],
+        { encoding: 'utf8' },
+      );
+      assert.equal(made.status, 0, made.stderr);
+
+      const state = makeState(store, {
+        meta: makeMeta({ bookTitle: '雪球测试文集' }),
+        offline: true,
+        coverPy,
+        settings: { pythonPath: PYTHON } as never,
+      });
+      await stageOf('cover').run(state, hooks);
+
+      assert.ok(fs.existsSync(store.assetPath(COVER_FILE)), '雪球离线重排应写出封面图');
     });
   },
 );

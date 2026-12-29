@@ -21,9 +21,13 @@ _chrome = os.environ.get("BOOK_STUDIO_CHROME_PATH") or os.environ.get("ZHIHU_CHR
 if _chrome:
     os.environ.setdefault("XUEQIU_CHROME_PATH", _chrome)
 
+# 包根目录必须排在 vendor/ 前面：同名模块以包自己的为准（如 cover.py）。
+# 引擎进程启动时已把 PACK_DIR 放进 sys.path，若只补插 VENDOR_DIR，vendor/cover.py
+# 会盖过包根 cover.py，`compose_cover(..., style=...)` 参数对不上，封面就合成不出来。
 for _path in (VENDOR_DIR, PACK_DIR):
-    if _path not in sys.path:
-        sys.path.insert(0, _path)
+    if _path in sys.path:
+        sys.path.remove(_path)
+    sys.path.insert(0, _path)
 
 import config as skill_config  # noqa: E402
 import pacer  # noqa: E402

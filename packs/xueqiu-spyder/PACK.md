@@ -8,6 +8,9 @@
   把分页等待接入全局节奏器、并让 Chrome 路径按需探测；另按宿主实测修正用户资料查询：
   按目标 `id` 请求 `/user/show.json?id=<uid>` 并校验返回 `id`，不匹配时回退到目标动态列表的 `status.user`（同样校验 `id`），
   头像地址规整为可下载的原图 URL。其余抓取语义与 skill 保持一致（本机 skill 原文件未改）。
+  `vendor/cover.py` 是 skill 副本（不再被封面合成调用）；封面合成实际用**包根 `cover.py`**
+  （与知乎包同一份实现、同一套 48:69 模糊延伸规格），包根优先于 `vendor/`，
+  联网（`cover.render`）与离线重排（宿主直接调包根 `cover.py`）走同一个模块。
 - `adapter.py`：把雪球状态条目归一化成宿主 `ItemRef` / `ItemRecord` / `AuthorProfile`，
   实现 `hello` / `auth.status` / `auth.login` / `profile.resolve` / `source.list` / `item.detail` / `asset.fetch` / `cover.render` / `selftest` / `shutdown`。
 - `classify-rules.json`：雪球通用投资领域分类规则（由 `pack.json` 的 `classifyRules` 声明），
@@ -56,6 +59,7 @@ pack.json
 icon.png
 adapter.py
 classify-rules.json
+cover.py
 engine.py
 pacer.py
 runtime.py
