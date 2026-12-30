@@ -45,40 +45,66 @@ class WatchdogTest(unittest.TestCase):
     def tearDown(self):
         engine.STOP.set()
 
-    def test_run_handler_reports_stuck_and_cleans_chrome(self):
+    def test_command_watchdog_reports_stuck_and_cleans_chrome(self):
         sink = FakeSink()
         cleaned = []
         exited = []
-        gate = threading.Event()
-
-        def stuck_handler(_args):
-            gate.wait(10)
-
+        wd = engine.CommandWatchdog(
+            sink, 'item.detail', timeout_s=0.3,
+            on_stuck=lambda: cleaned.append(True),
+            exit_process=lambda code: exited.append(code),
+        )
+        wd.start()
         try:
-            with self.assertRaises(TimeoutError):
-                engine.run_handler(
-                    stuck_handler, {}, sink, 'item.detail', timeout_s=0.3,
-                    on_stuck=lambda: cleaned.append(True),
-                    exit_process=lambda code: exited.append(code),
-                )
+            deadline = __import__('time').monotonic() + 3
+            while not cleaned and __import__('time').monotonic() < deadline:
+                __import__('time').sleep(0.05)
         finally:
-            gate.set()
+            wd.stop()
 
         self.assertEqual(cleaned, [True], '超时应清理卡死的专用 Chrome')
         self.assertEqual(exited, [1], '超时应退出引擎进程，让宿主下轮重启干净实例')
+        self.assertTrue(wd.triggered)
         self.assertTrue(any(event.get('code') == 'ENGINE_STUCK' for event in sink.events))
         self.assertTrue(any('卡死' in event.get('msg', '') for event in sink.events))
 
-    def test_run_handler_normal_result_and_exception(self):
+    def test_command_watchdog_stays_quiet_when_command_finishes(self):
         sink = FakeSink()
-        self.assertEqual(engine.run_handler(lambda a: a['x'] + 1, {'x': 41}, sink, 'hello'), 42)
-
-        def boom(_args):
-            raise ValueError('坏参数')
-
-        with self.assertRaisesRegex(ValueError, '坏参数'):
-            engine.run_handler(boom, {}, sink, 'hello')
+        wd = engine.CommandWatchdog(
+            sink, 'hello', timeout_s=0.3,
+            on_stuck=lambda: None, exit_process=lambda code: None,
+        )
+        wd.start()
+        wd.stop()
+        __import__('time').sleep(0.4)
+        self.assertFalse(wd.triggered)
         self.assertEqual(sink.events, [])
+
+    def test_handler_runs_on_worker_thread_not_watchdog_thread(self):
+        """回归：Playwright sync API 绑定线程，命令绝不能跑在看门狗新建的线程里。"""
+        class FakeConn:
+            def __init__(self):
+                self.lines = []
+
+            def sendall(self, data):
+                self.lines.append(data.decode('utf-8'))
+
+        conn = FakeConn()
+        work = queue.Queue()
+        work.put(engine.Request(conn, 'r1', 'hello', {}, 'tok'))
+        work.put(engine.Request(conn, 'r2', 'shutdown', {}, 'tok'))
+        seen = []
+        worker_thread = threading.current_thread().ident
+
+        def hello_on_worker(_self, _args):
+            seen.append((threading.current_thread().ident, threading.current_thread().name))
+            return {}
+
+        with patch('adapter.Adapter.hello', new=hello_on_worker):
+            engine.worker_loop(work, None, runtime.BufferingLogBridge(), command_timeout_s=5)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0][0], worker_thread, '命令必须在调用 worker_loop 的同一线程执行')
+        self.assertNotEqual(seen[0][1], 'xueqiu-watchdog')
 
     def test_worker_loop_uses_watchdog(self):
         class FakeConn:

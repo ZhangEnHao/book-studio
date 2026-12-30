@@ -21,44 +21,49 @@ STOP = threading.Event()
 COMMAND_TIMEOUT_S = 45
 
 
-def run_handler(handler, args, sink, cmd, timeout_s=COMMAND_TIMEOUT_S,
-                on_stuck=None, exit_process=None):
-    """在独立线程里执行命令并加硬看门狗。
+class CommandWatchdog:
+    """独立监控线程盯住工作线程里的命令，超时报错并自愈。
 
-    Playwright 的 cookies() / new_cdp_session() / CDP send() 在后台 Chrome 渲染进程
-    卡死时可能永久阻塞，CDP 的 timeout 参数也救不了传输层；超时必须自愈并给出原因，
-    而不是让宿主等满 90s 报「无响应」。
+    关键：**不能把 Playwright 命令挪到看门狗线程里跑**。Playwright sync API 绑定在
+    创建 `sync_playwright()` 的那个线程/greenlet；每换一个线程执行命令都会让驱动
+    「Playwright connection closed」，反而逼着每轮重建浏览器会话、把 Chrome 拖死。
+    所以命令始终留在 worker_loop 线程，看门狗只负责计时和超时收尾。
     """
-    box = {}
 
-    def _work():
-        try:
-            box['data'] = handler(args)
-        except BaseException as error:  # noqa: BLE001
-            box['error'] = error
-        finally:
-            box['done'] = True
+    def __init__(self, sink, cmd, timeout_s=COMMAND_TIMEOUT_S, on_stuck=None, exit_process=None):
+        self.sink = sink
+        self.cmd = cmd
+        self.timeout_s = timeout_s
+        self.on_stuck = on_stuck
+        self.exit_process = exit_process
+        self.done = threading.Event()
+        self.triggered = False
 
-    threading.Thread(target=_work, name='xueqiu-command', daemon=True).start()
-    deadline = time.monotonic() + timeout_s
-    while not box.get('done'):
-        if STOP.is_set():
-            raise runtime.ClientGone(cmd)
-        if time.monotonic() >= deadline:
-            sink.log(
-                '命令 %s 超过 %ss 无响应，雪球后台浏览器可能已卡死，正在清理并重启…' % (cmd, timeout_s),
+    def start(self):
+        threading.Thread(target=self._watch, name='xueqiu-watchdog', daemon=True).start()
+
+    def stop(self):
+        self.done.set()
+
+    def _watch(self):
+        deadline = time.monotonic() + self.timeout_s
+        while not self.done.wait(0.1):  # pacing-ok: 看门狗轮询，不是 HTTP 请求
+            if STOP.is_set():
+                return
+            if time.monotonic() < deadline:
+                continue
+            self.triggered = True
+            self.sink.log(
+                '命令 %s 超过 %ss 无响应，雪球后台浏览器可能已卡死，正在清理并重启…'
+                % (self.cmd, self.timeout_s),
                 level='warn', scope='session',
             )
-            sink.error('ENGINE_STUCK', '雪球后台浏览器无响应，已自动清理，请重试')
-            if on_stuck:
-                on_stuck()
-            if exit_process:
-                exit_process(1)
-            raise TimeoutError('命令 %s 超过 %ss 无响应' % (cmd, timeout_s))
-        time.sleep(0.05)  # pacing-ok: 看门狗轮询，不是 HTTP 请求
-    if 'error' in box:
-        raise box['error']
-    return box['data']
+            self.sink.error('ENGINE_STUCK', '雪球后台浏览器无响应，已自动清理，请重试')
+            if self.on_stuck:
+                self.on_stuck()
+            if self.exit_process:
+                self.exit_process(1)
+            return
 
 
 class Request:
@@ -127,11 +132,15 @@ def worker_loop(work_queue, log_file, bridge,
                 sink.error("UNKNOWN_COMMAND", "未知命令：%s" % request.cmd)
                 request.done.set()
                 continue
-            data = run_handler(
-                handler, request.args, sink, request.cmd,
-                timeout_s=command_timeout_s,
+            watchdog = CommandWatchdog(
+                sink, request.cmd, timeout_s=command_timeout_s,
                 on_stuck=on_stuck, exit_process=exit_process,
             )
+            watchdog.start()
+            try:
+                data = handler(request.args)
+            finally:
+                watchdog.stop()
             sink.result(data)
             if request.cmd == "shutdown":
                 STOP.set()

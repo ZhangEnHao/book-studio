@@ -23,6 +23,8 @@
   后台 Chrome 卡死导致 Playwright 传输层无限等待时，明确报「浏览器无响应」、只关闭雪球专用调试端口上的 Chrome
   （自启的按 pid 结束，复用的走 CDP `Browser.close`）并让宿主下轮重启干净引擎；
   不会拖到宿主的 90s 空闲超时，也不会碰用户自己的浏览器。
+  **命令必须留在固定的 `xueqiu-worker` 线程执行**（Playwright sync API 绑定创建它的线程/greenlet），
+  看门狗只在独立线程计时，绝不能把命令挪进新线程，否则每轮都报「Playwright connection closed」。
 
 ## 内容映射
 
