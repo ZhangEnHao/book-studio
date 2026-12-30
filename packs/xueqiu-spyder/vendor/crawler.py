@@ -103,6 +103,39 @@ def pick_healthy_page(context, prefer_home=True):
         page.goto(config.XUEQIU_HOME, wait_until="domcontentloaded", timeout=15000)
     return page
 
+def chrome_pid_file():
+    """记录本引擎亲自拉起的雪球调试 Chrome 的 pid（不碰用户自己的浏览器）。"""
+    return os.path.join(os.path.dirname(USER_DATA_DIR) or ".", "xueqiu-chrome.pid")
+
+
+def reset_stuck_chrome():
+    """卡死自愈：只结束本引擎拉起的调试 Chrome 进程树，让下一轮重新拉起干净实例。"""
+    pid_file = chrome_pid_file()
+    try:
+        with open(pid_file, "r", encoding="utf-8") as handle:
+            pid = int(handle.read().strip())
+    except (OSError, ValueError):
+        return False
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=8,
+                check=False,
+            )
+        else:
+            os.kill(pid, 9)
+    except Exception:
+        pass
+    try:
+        os.remove(pid_file)
+    except OSError:
+        pass
+    return True
+
+
 def _find_chrome():
     """按常见安装位置定位 Chrome/Edge 可执行文件"""
     candidates = [
@@ -199,12 +232,17 @@ class XueqiuCrawler:
             raise CrawlerError("未找到 Chrome/Edge 可执行文件，请设置 XUEQIU_CHROME_PATH")
         cmd = chrome_launch_command(CHROME_PATH, DEBUG_PORT, USER_DATA_DIR)
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-        subprocess.Popen(
+        proc = subprocess.Popen(
             cmd,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             creationflags=flags,
         )
+        try:
+            with open(chrome_pid_file(), "w", encoding="utf-8") as handle:
+                handle.write(str(proc.pid))
+        except OSError:
+            pass
 
     def _fetch_json(self, url, params=None):
         """在浏览器内 fetch API，返回 JSON"""

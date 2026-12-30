@@ -17,6 +17,48 @@ if PACK_DIR not in sys.path:
 import runtime  # noqa: E402
 
 STOP = threading.Event()
+# 宿主空闲超时 90s；引擎命令必须更早给出明确结论，否则用户只看到「引擎无响应」。
+COMMAND_TIMEOUT_S = 45
+
+
+def run_handler(handler, args, sink, cmd, timeout_s=COMMAND_TIMEOUT_S,
+                on_stuck=None, exit_process=None):
+    """在独立线程里执行命令并加硬看门狗。
+
+    Playwright 的 cookies() / new_cdp_session() / CDP send() 在后台 Chrome 渲染进程
+    卡死时可能永久阻塞，CDP 的 timeout 参数也救不了传输层；超时必须自愈并给出原因，
+    而不是让宿主等满 90s 报「无响应」。
+    """
+    box = {}
+
+    def _work():
+        try:
+            box['data'] = handler(args)
+        except BaseException as error:  # noqa: BLE001
+            box['error'] = error
+        finally:
+            box['done'] = True
+
+    threading.Thread(target=_work, name='xueqiu-command', daemon=True).start()
+    deadline = time.monotonic() + timeout_s
+    while not box.get('done'):
+        if STOP.is_set():
+            raise runtime.ClientGone(cmd)
+        if time.monotonic() >= deadline:
+            sink.log(
+                '命令 %s 超过 %ss 无响应，雪球后台浏览器可能已卡死，正在清理并重启…' % (cmd, timeout_s),
+                level='warn', scope='session',
+            )
+            sink.error('ENGINE_STUCK', '雪球后台浏览器无响应，已自动清理，请重试')
+            if on_stuck:
+                on_stuck()
+            if exit_process:
+                exit_process(1)
+            raise TimeoutError('命令 %s 超过 %ss 无响应' % (cmd, timeout_s))
+        time.sleep(0.05)  # pacing-ok: 看门狗轮询，不是 HTTP 请求
+    if 'error' in box:
+        raise box['error']
+    return box['data']
 
 
 class Request:
@@ -43,9 +85,16 @@ def configure_logging(bridge):
 import logging  # noqa: E402
 
 
-def worker_loop(work_queue, log_file, bridge):
+def worker_loop(work_queue, log_file, bridge,
+                on_stuck=None, exit_process=None, command_timeout_s=COMMAND_TIMEOUT_S):
     import adapter as adapter_module
+    import crawler as crawler_module
     from crawler import CrawlerError
+
+    if on_stuck is None:
+        on_stuck = crawler_module.reset_stuck_chrome
+    if exit_process is None:
+        exit_process = os._exit
 
     binding = adapter_module.Adapter(sink=None)
     while not STOP.is_set():
@@ -78,7 +127,11 @@ def worker_loop(work_queue, log_file, bridge):
                 sink.error("UNKNOWN_COMMAND", "未知命令：%s" % request.cmd)
                 request.done.set()
                 continue
-            data = handler(request.args)
+            data = run_handler(
+                handler, request.args, sink, request.cmd,
+                timeout_s=command_timeout_s,
+                on_stuck=on_stuck, exit_process=exit_process,
+            )
             sink.result(data)
             if request.cmd == "shutdown":
                 STOP.set()
