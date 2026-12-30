@@ -1,3 +1,6 @@
+import base64
+import json
+import socket
 import time
 import re
 import logging
@@ -108,32 +111,71 @@ def chrome_pid_file():
     return os.path.join(os.path.dirname(USER_DATA_DIR) or ".", "xueqiu-chrome.pid")
 
 
+def _cdp_close_browser():
+    """通过雪球专用调试端口发 CDP Browser.close（覆盖非本引擎拉起、复用的 Chrome）。"""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{DEBUG_PORT}/json/version", timeout=2) as resp:
+            ws_url = json.load(resp).get("webSocketDebuggerUrl") or ""
+        if not ws_url.startswith("ws://"):
+            return False
+        host_port, ws_path = ws_url[5:].split("/", 1)
+        host, port = host_port.split(":")
+        sock = socket.create_connection((host, int(port)), timeout=3)
+        try:
+            key = base64.b64encode(os.urandom(16)).decode("ascii")
+            handshake = (
+                f"GET /{ws_path} HTTP/1.1\r\nHost: {host_port}\r\n"
+                f"Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            )
+            sock.sendall(handshake.encode("ascii"))
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    return False
+                buf += chunk
+            payload = json.dumps({"id": 1, "method": "Browser.close"}).encode("utf-8")
+            mask = os.urandom(4)
+            masked = bytes(byte ^ mask[i % 4] for i, byte in enumerate(payload))
+            sock.sendall(bytes([0x81, 0x80 | len(payload)]) + mask + masked)
+            return True
+        finally:
+            sock.close()
+    except Exception:
+        return False
+
+
 def reset_stuck_chrome():
-    """卡死自愈：只结束本引擎拉起的调试 Chrome 进程树，让下一轮重新拉起干净实例。"""
+    """卡死自愈：只结束雪球专用调试端口上的 Chrome，绝不碰用户自己的浏览器。"""
+    closed = False
     pid_file = chrome_pid_file()
     try:
         with open(pid_file, "r", encoding="utf-8") as handle:
             pid = int(handle.read().strip())
     except (OSError, ValueError):
-        return False
-    try:
-        if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/PID", str(pid), "/T", "/F"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=8,
-                check=False,
-            )
-        else:
-            os.kill(pid, 9)
-    except Exception:
-        pass
-    try:
-        os.remove(pid_file)
-    except OSError:
-        pass
-    return True
+        pid = None
+    if pid is not None:
+        try:
+            if os.name == "nt":
+                subprocess.run(
+                    ["taskkill", "/PID", str(pid), "/T", "/F"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=8,
+                    check=False,
+                )
+            else:
+                os.kill(pid, 9)
+            closed = True
+        except Exception:
+            pass
+        try:
+            os.remove(pid_file)
+        except OSError:
+            pass
+    # 复用的 Chrome 没有 pid 文件，用 CDP Browser.close 兜底
+    return _cdp_close_browser() or closed
 
 
 def _find_chrome():

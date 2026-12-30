@@ -92,6 +92,12 @@ export class EngineClient {
     const socket = net.connect({ port: this.options.port, host: this.host });
     socket.setNoDelay(true);
     const lines = readline.createInterface({ input: socket, crlfDelay: Number.POSITIVE_INFINITY });
+    // readline 会把底层 socket 的 error 再发一次到 Interface；不兜住就会让整个工作台进程崩掉
+    // （引擎被取消/超时/自愈重启时 socket 重置会触发 ECONNRESET）。
+    lines.on('error', (error) => {
+      if (!failure) failure = new EngineError('ENGINE_IO', error.message);
+      wake();
+    });
 
     const queue: EngineEvent[] = [];
     let finished = false;

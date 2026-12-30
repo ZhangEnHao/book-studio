@@ -7,6 +7,7 @@
 import json
 import os
 import queue
+import socket
 import sys
 import threading
 import unittest
@@ -113,16 +114,53 @@ class WatchdogTest(unittest.TestCase):
         self.assertEqual(cleaned, [True])
         self.assertEqual(exited, [1])
 
+    def test_cdp_browser_close_reaches_reused_chrome(self):
+        """复用的 Chrome 没有 pid 文件时，也能通过专用端口的 CDP Browser.close 关闭。"""
+        received = []
+
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.bind(('127.0.0.1', 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+
+        def serve():
+            conn, _ = srv.accept()
+            try:
+                conn.recv(4096)
+                conn.sendall(b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n')
+                frame = conn.recv(4096)
+                mask = frame[2:6]
+                payload = bytes(b ^ mask[i % 4] for i, b in enumerate(frame[6:]))
+                received.append(payload.decode('utf-8'))
+            finally:
+                conn.close()
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        ws_url = 'ws://127.0.0.1:%d/devtools/browser/abc' % port
+        with patch.object(crawler_module, 'DEBUG_PORT', port), \
+                patch.object(crawler_module.urllib.request, 'urlopen',
+                             return_value=unittest.mock.Mock(
+                                 __enter__=lambda self: unittest.mock.Mock(
+                                     read=lambda: json.dumps({'webSocketDebuggerUrl': ws_url}).encode('utf-8')),
+                                 __exit__=lambda self, *a: None)):
+            self.assertTrue(crawler_module._cdp_close_browser())
+        thread.join(timeout=3)
+        srv.close()
+        self.assertTrue(any('Browser.close' in msg for msg in received), received)
+
     def test_reset_stuck_chrome_only_touches_own_pid_file(self):
         pid_file = os.path.join(PACK_DIR, 'xueqiu-chrome.pid')
         with patch.object(crawler_module, 'chrome_pid_file', return_value=pid_file), \
+                patch.object(crawler_module, '_cdp_close_browser', return_value=False), \
                 patch('builtins.open', unittest.mock.mock_open(read_data='99999999')), \
                 patch('os.remove') as remove:
             self.assertTrue(crawler_module.reset_stuck_chrome())
             remove.assert_called_once_with(pid_file)
         with patch.object(crawler_module, 'chrome_pid_file', return_value=pid_file), \
+                patch.object(crawler_module, '_cdp_close_browser', return_value=True), \
                 patch('builtins.open', side_effect=FileNotFoundError):
-            self.assertFalse(crawler_module.reset_stuck_chrome(), '没有 pid 文件时不应报错')
+            self.assertTrue(crawler_module.reset_stuck_chrome(), '复用的 Chrome 也应由 CDP 兜底关闭')
 
 
 if __name__ == '__main__':
