@@ -23,8 +23,14 @@ EVAL_TIMEOUT_MS = 15000
 
 
 def bounded_eval(page, expression, timeout_ms=EVAL_TIMEOUT_MS):
-    """带超时的页面求值；超时抛异常，让上层跳过或重建卡死标签。"""
-    session = page.context.new_cdp_session(page)
+    """带超时的页面求值；复用每页一个 CDP 会话，避免反复 attach/detach 抖动卡死 Chrome。"""
+    session = getattr(page, "_xueqiu_cdp", None)
+    if session is None:
+        session = page.context.new_cdp_session(page)
+        try:
+            setattr(page, "_xueqiu_cdp", session)
+        except Exception:
+            pass
     try:
         reply = session.send("Runtime.evaluate", {
             "expression": expression,
@@ -32,11 +38,12 @@ def bounded_eval(page, expression, timeout_ms=EVAL_TIMEOUT_MS):
             "awaitPromise": True,
             "timeout": int(timeout_ms),
         })
-    finally:
+    except Exception:
         try:
-            session.detach()
+            delattr(page, "_xueqiu_cdp")
         except Exception:
             pass
+        raise
     if reply.get("exceptionDetails"):
         raise RuntimeError(str(reply["exceptionDetails"].get("text") or "页面求值异常"))
     return reply.get("result", {}).get("value")

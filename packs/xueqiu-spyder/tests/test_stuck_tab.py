@@ -12,6 +12,7 @@ PACK_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PACK_DIR not in sys.path:
     sys.path.insert(0, PACK_DIR)
 
+import adapter as adapter_module
 import book_crawler as bc
 import crawler as crawler_module
 
@@ -111,6 +112,59 @@ class StuckTabTest(unittest.TestCase):
         self.assertTrue(page.closed)
         self.assertEqual(page.last_timeout, crawler_module.PROBE_TIMEOUT_MS,
                          '超时后只允许限时探一次风控页，不能无超时求值')
+
+    def test_crawler_alive_retries_transient_cookies_error(self):
+        """cookies() 偶发失败不应立刻判「连接已断」，否则每篇都重建 Playwright 驱动并卡死 Chrome。"""
+        calls = []
+
+        class FakeCtx:
+            def cookies(self):
+                calls.append(1)
+                if len(calls) == 1:
+                    raise RuntimeError('Target temporarily unavailable')
+                return []
+
+        class FakeBrowser:
+            contexts = [FakeCtx()]
+
+            def is_connected(self):
+                return True
+
+        crawler = type('C', (), {'_browser': FakeBrowser()})()
+        self.assertTrue(adapter_module.Adapter._crawler_alive(crawler))
+        self.assertEqual(len(calls), 2, '瞬时错误应重试一次')
+
+        class DeadCtx:
+            def cookies(self):
+                raise RuntimeError('Browser has been closed')
+
+        dead = type('C', (), {'_browser': type('B', (), {
+            'contexts': [DeadCtx()], 'is_connected': lambda self: True,
+        })()})()
+        self.assertFalse(adapter_module.Adapter._crawler_alive(dead))
+
+    def test_bounded_eval_reuses_cdp_session(self):
+        sessions = []
+
+        class FakeCDPSession:
+            def __init__(self):
+                sessions.append(self)
+
+            def send(self, method, params):
+                return {'result': {'value': 2}}
+
+        class FakeContext:
+            def new_cdp_session(self, page):
+                return FakeCDPSession()
+
+        class FakePage:
+            def __init__(self):
+                self.context = FakeContext()
+
+        page = FakePage()
+        self.assertEqual(crawler_module.bounded_eval(page, '1+1'), 2)
+        self.assertEqual(crawler_module.bounded_eval(page, '1+1'), 2)
+        self.assertEqual(len(sessions), 1, '每页只应建立一个 CDP 会话')
 
     def test_page_scripts_have_fetch_abort_timeout(self):
         for js in (bc._STATUS_DETAIL_JS, bc._TIMELINE_JS, bc._COLUMN_JS, bc._IMAGE_DATA_URL_JS):

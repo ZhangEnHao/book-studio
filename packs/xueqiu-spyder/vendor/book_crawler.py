@@ -446,6 +446,7 @@ class BookCrawler(XueqiuCrawler):
             except Exception:
                 pass
             self._page = None
+        logger.info("正在挑选可用的雪球标签页…")
         page = pick_healthy_page(self._browser.contexts[0])
         self._page = page
         return page
@@ -456,8 +457,10 @@ class BookCrawler(XueqiuCrawler):
             return None
         pacer.wait(config.REQUEST_DELAY)
         try:
+            logger.info("请求详情 JSON %s…", status_id)
             page = self._usable_page()
             args = {"id": str(status_id), "timeoutMs": int(config.REQUEST_TIMEOUT * 1000)}
+            logger.info("详情 JSON 求值 %s…", status_id)
             result = bounded_eval(page, "(%s)(%s)" % (_STATUS_DETAIL_JS, json.dumps(args))) or {}
             if result.get("ok"):
                 return result

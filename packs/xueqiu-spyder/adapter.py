@@ -4,10 +4,13 @@
 的副本，只把分页等待接进全局节奏器、并让 Chrome 路径按需探测。
 字段名在这一层统一转成宿主的 camelCase 契约。
 """
+import logging
 import os
 import re
 import sys
 import time
+
+logger = logging.getLogger(__name__)
 
 PACK_DIR = os.path.dirname(os.path.abspath(__file__))
 VENDOR_DIR = os.path.join(PACK_DIR, "vendor")
@@ -194,19 +197,29 @@ class Adapter:
         Chrome 被关掉后，进程里缓存的 Playwright 连接对象还在：
         - 彻底断开时 contexts 会变成空列表，继续拿 contexts[0] 就是 IndexError；
         - 正常关闭时 is_connected()/contexts 可能还来不及更新，需要发一次本地 CDP 读取确认上下文真能用。
-        读 cookies 只走本机调试协议，不访问网络，也不会改动登录态。
+
+        但 cookies() 偶发 CDP 抖动不能当成「连接已死」：每次误判都会重建 Playwright 驱动、
+        反复 attach 同一个 Chrome，正是 2026-12-30 学知利行任务反复卡死前的固定前兆。
+        这里对瞬时错误重试一次，并把原因写进日志，避免静默重建。
         """
-        try:
-            browser = getattr(crawler, "_browser", None)
-            if browser is None or not browser.is_connected():
-                return False
-            contexts = browser.contexts
-            if not contexts:
-                return False
-            contexts[0].cookies()
-            return True
-        except Exception:
+        browser = getattr(crawler, "_browser", None)
+        if browser is None or not browser.is_connected():
             return False
+        contexts = browser.contexts
+        if not contexts:
+            return False
+        for attempt in range(2):
+            try:
+                contexts[0].cookies()
+                return True
+            except Exception as error:  # noqa: BLE001
+                text = str(error)
+                if attempt == 0:
+                    time.sleep(0.2)  # pacing-ok: 本地 CDP 探活重试，不是 HTTP 请求
+                    continue
+                logger.warning("浏览器探活失败（判定断开）：%s", text[:200])
+                return False
+        return False
 
     @staticmethod
     def _browser_context(crawler):
