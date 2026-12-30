@@ -8,6 +8,7 @@
 - 帖子详情：正文 HTML（专栏文章正文在详情页，列表接口只给摘要）
 - 二进制下载：头像与正文图片（复用浏览器 Cookie，绕过防盗链）
 """
+import json
 import logging
 import random
 import re
@@ -15,7 +16,7 @@ import time
 
 import config
 import pacer
-from crawler import XueqiuCrawler, CrawlerError
+from crawler import CrawlerError, PROBE_TIMEOUT_MS, XueqiuCrawler, bounded_eval, pick_healthy_page
 
 logger = logging.getLogger(__name__)
 
@@ -42,10 +43,12 @@ const blocked = (resp, text) => {
 
 _TIMELINE_JS = """
 async (args) => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), args.timeoutMs || 15000);
     try {
         const url = '/v4/statuses/user_timeline.json?user_id=' + encodeURIComponent(args.uid)
             + '&page=' + args.page + '&count=' + args.count + (args.extra || '');
-        const resp = await fetch(url, {credentials: 'include'});
+        const resp = await fetch(url, {credentials: 'include', signal: ctrl.signal});
         const ct = resp.headers.get('content-type') || '';
         if (!ct.includes('json')) {
             const text = await resp.text();
@@ -62,17 +65,21 @@ async (args) => {
         return {ok: true, statuses: list, count: data.count || 0, maxPage: data.maxPage || 0};
     } catch (e) {
         return {ok: false, error: String(e)};
+    } finally {
+        clearTimeout(timer);
     }
 }
 """
 
 _COLUMN_JS = """
 async (args) => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), args.timeoutMs || 15000);
     try {
         // 专栏页（/u/<uid>/column）用的就是这个"原发长文"接口，能翻到 maxPage 页
         const url = '/statuses/original/timeline.json?user_id=' + encodeURIComponent(args.uid)
             + '&page=' + args.page + '&count=' + args.count;
-        const resp = await fetch(url, {credentials: 'include'});
+        const resp = await fetch(url, {credentials: 'include', signal: ctrl.signal});
         const ct = resp.headers.get('content-type') || '';
         if (!ct.includes('json')) {
             const text = await resp.text();
@@ -89,6 +96,8 @@ async (args) => {
         return {ok: true, statuses: list, count: data.count || 0, maxPage: data.maxPage || 0};
     } catch (e) {
         return {ok: false, error: String(e)};
+    } finally {
+        clearTimeout(timer);
     }
 }
 """
@@ -183,9 +192,11 @@ _DETAIL_JS = """
 _STATUS_DETAIL_JS = """
 async (args) => {
     """ + _BLOCKED_CHECK_JS + """
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), args.timeoutMs || 10000);
     try {
         const resp = await fetch('/statuses/show.json?id=' + encodeURIComponent(args.id),
-                                 {credentials: 'include'});
+                                 {credentials: 'include', signal: ctrl.signal});
         const text = await resp.text();
         // 详情接口本身已返回 403「unknown error」（接口下线/限权），不代表整站风控，
         // 交给 DOM 详情页兜底；真正的 567 / EdgeOne 安全验证页仍按风控急停。
@@ -208,7 +219,27 @@ async (args) => {
         return {ok: !!html.trim(), title: String(status.title || ''), html: html, text: String(status.text || '')};
     } catch (e) {
         return {ok: false, error: String(e)};
+    } finally {
+        clearTimeout(timer);
     }
+}
+"""
+
+_IMAGE_DATA_URL_JS = """
+async (u) => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 10000);
+    try {
+        const r = await fetch(u, {credentials: 'include', signal: ctrl.signal});
+        const b = await r.blob();
+        return await new Promise((res, rej) => {
+            const fr = new FileReader();
+            fr.onload = () => res(fr.result);
+            fr.onerror = () => rej(new Error('reader'));
+            fr.readAsDataURL(b);
+        });
+    } catch (e) { return ''; }
+    finally { clearTimeout(timer); }
 }
 """
 
@@ -347,6 +378,7 @@ class BookCrawler(XueqiuCrawler):
                     result = page.evaluate(js, {
                         "uid": str(user_id), "page": page_num,
                         "count": page_size, "extra": extra,
+                        "timeoutMs": int(config.REQUEST_TIMEOUT * 1000),
                     })
                     if result.get("ok"):
                         break
@@ -402,15 +434,20 @@ class BookCrawler(XueqiuCrawler):
 
     # ---------- 帖子详情 ----------
     def _usable_page(self):
-        """优先用已处于雪球域名下的页面；必要时新开一个，避免复用卡死的详情页。"""
-        for page in self._browser.contexts[0].pages:
+        """复用已探活的主页标签；绝不盲选第一个 xueqiu.com 标签（它可能是卡死的详情页）。"""
+        page = getattr(self, "_page", None)
+        try:
+            if page is not None and not page.is_closed() and "xueqiu.com" in page.url:
+                bounded_eval(page, "1+1", timeout_ms=PROBE_TIMEOUT_MS)
+                return page
+        except Exception:
             try:
-                if "xueqiu.com" in page.url and not page.is_closed():
-                    return page
+                page.close(timeout=PROBE_TIMEOUT_MS)
             except Exception:
-                continue
-        page = self._browser.contexts[0].new_page()
-        page.goto(config.XUEQIU_HOME, wait_until="domcontentloaded", timeout=15000)
+                pass
+            self._page = None
+        page = pick_healthy_page(self._browser.contexts[0])
+        self._page = page
         return page
 
     def fetch_status_detail(self, status_id):
@@ -420,7 +457,8 @@ class BookCrawler(XueqiuCrawler):
         pacer.wait(config.REQUEST_DELAY)
         try:
             page = self._usable_page()
-            result = page.evaluate(_STATUS_DETAIL_JS, {"id": str(status_id)}) or {}
+            args = {"id": str(status_id), "timeoutMs": int(config.REQUEST_TIMEOUT * 1000)}
+            result = bounded_eval(page, "(%s)(%s)" % (_STATUS_DETAIL_JS, json.dumps(args))) or {}
             if result.get("ok"):
                 return result
             if result.get("blocked"):
@@ -428,7 +466,8 @@ class BookCrawler(XueqiuCrawler):
                 return result
             logger.warning(f"详情 JSON 未拿到正文 {status_id}: {result.get('error')}")
         except Exception as exc:
-            logger.warning(f"详情 JSON 请求异常 {status_id}: {exc}")
+            logger.warning(f"详情 JSON 请求异常/超时 {status_id}: {exc}")
+            self._page = None  # 求值超时说明标签可能已卡死，下次重建
         return None
 
     def fetch_detail(self, target_path, retries=1):
@@ -469,7 +508,8 @@ class BookCrawler(XueqiuCrawler):
                 # 只有识别到风控拦截才直接返回，其余按本次失败处理，计入连续失败、下次补抓。
                 logger.warning(f"详情页加载超时 {url}: {exc}")
                 try:
-                    partial = page.evaluate(_DETAIL_JS) or {}
+                    # 限时识别风控页；绝不在卡死标签上做无超时的二次求值
+                    partial = bounded_eval(page, "(%s)()" % _DETAIL_JS, timeout_ms=PROBE_TIMEOUT_MS) or {}
                 except Exception:
                     partial = {}
                 if partial.get("blocked"):
@@ -483,13 +523,13 @@ class BookCrawler(XueqiuCrawler):
                 )
             except Exception:
                 pass
-            return page.evaluate(_DETAIL_JS) or {}
+            return bounded_eval(page, "(%s)()" % _DETAIL_JS, timeout_ms=5000) or {}
         except Exception as exc:
             if "加载超时" not in str(exc):
                 logger.warning(f"详情页抓取异常 {url}: {exc}")
             # 卡死的标签页可能拖垮后续请求，下次重建
             try:
-                page.close()
+                page.close(timeout=PROBE_TIMEOUT_MS)
             except Exception:
                 pass
             self._detail_page = None
@@ -544,23 +584,12 @@ class BookCrawler(XueqiuCrawler):
             page = self._browser.contexts[0].new_page()
             try:
                 page.goto("https://xueqiu.com/", wait_until="domcontentloaded", timeout=15000)
-                data_url = page.evaluate(
-                    """async (u) => {
-                        try {
-                            const r = await fetch(u, {credentials: 'include'});
-                            const b = await r.blob();
-                            return await new Promise((res, rej) => {
-                                const fr = new FileReader();
-                                fr.onload = () => res(fr.result);
-                                fr.onerror = () => rej(new Error('reader'));
-                                fr.readAsDataURL(b);
-                            });
-                        } catch (e) { return ''; }
-                    }""",
-                    url,
-                )
+                data_url = bounded_eval(page, "(%s)(%s)" % (_IMAGE_DATA_URL_JS, json.dumps(url)))
             finally:
-                page.close()
+                try:
+                    page.close(timeout=PROBE_TIMEOUT_MS)
+                except Exception:
+                    pass
             if data_url and "," in data_url:
                 import base64
                 return base64.b64decode(data_url.split(",", 1)[1])

@@ -43,7 +43,7 @@ def configure_logging(bridge):
 import logging  # noqa: E402
 
 
-def worker_loop(work_queue, log_file):
+def worker_loop(work_queue, log_file, bridge):
     import adapter as adapter_module
     from crawler import CrawlerError
 
@@ -56,6 +56,9 @@ def worker_loop(work_queue, log_file):
         if request is None:
             break
         sink = runtime.Sink(request.conn, request.request_id, log_file=log_file)
+        # 把技能内部 logger 的日志接到当前请求：否则风控/超时警告只攒在 BufferingLogBridge 里，
+        # 宿主的 90s 空闲超时看起来就成了「毫无原因的无响应」。
+        bridge.flush_to(sink)
         binding.bind(sink)
         try:
             handler = getattr(binding, {
@@ -120,7 +123,7 @@ def main():
 
     import queue
     work_queue = queue.Queue()
-    worker = threading.Thread(target=worker_loop, args=(work_queue, log_file), name="xueqiu-worker", daemon=True)
+    worker = threading.Thread(target=worker_loop, args=(work_queue, log_file, bridge), name="xueqiu-worker", daemon=True)
     worker.start()
 
     server.settimeout(1.0)

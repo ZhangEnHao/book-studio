@@ -50,7 +50,7 @@ def configure_logging(bridge):
     root.setLevel(logging.INFO)
 
 
-def worker_loop(work_queue, log_file):
+def worker_loop(work_queue, log_file, bridge):
     """独占 Playwright 会话的工作线程。"""
     import adapter as adapter_module
     from session import AuthError, CrawlerError
@@ -64,6 +64,8 @@ def worker_loop(work_queue, log_file):
         if request is None:
             break
         sink = runtime.Sink(request.conn, request.request_id, log_file=log_file)
+        # 把技能内部 logger 的日志接到当前请求，避免内部警告只留在 BufferingLogBridge 里。
+        bridge.flush_to(sink)
         binding.bind(sink)
         try:
             if request.cmd == "hello":
@@ -140,7 +142,7 @@ def main():
     print("listening on 127.0.0.1:%s" % port, file=sys.stderr, flush=True)
 
     work_queue = __import__("queue").Queue()
-    worker = threading.Thread(target=worker_loop, args=(work_queue, log_file), name="zhihu-worker", daemon=True)
+    worker = threading.Thread(target=worker_loop, args=(work_queue, log_file, bridge), name="zhihu-worker", daemon=True)
     worker.start()
 
     server.settimeout(1.0)

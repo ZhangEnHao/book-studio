@@ -14,28 +14,50 @@ if PACK_DIR not in sys.path:
 import crawler as crawler_module
 
 
+class FakeCDPSession:
+    def __init__(self, page):
+        self.page = page
+
+    def send(self, method, params):
+        if method != "Runtime.evaluate":
+            raise AssertionError(method)
+        self.page.last_timeout = params.get("timeout")
+        if not self.page.healthy:
+            raise RuntimeError("CDP Runtime.evaluate timeout")
+        return {"result": {"value": 2}}
+
+    def detach(self):
+        pass
+
+
 class FakePage:
     def __init__(self, url, healthy=True):
         self.url = url
         self.healthy = healthy
         self.closed = False
+        self.last_timeout = None
+        self.context = None
 
     def is_closed(self):
         return self.closed
 
-    def evaluate(self, _expr):
-        if not self.healthy:
-            raise RuntimeError("Target closed / frozen")
-        return 2
+    def close(self, timeout=None):
+        self.closed = True
 
 
 class FakeContext:
     def __init__(self, pages=None):
         self.pages = pages or []
         self.created = []
+        for page in self.pages:
+            page.context = self
+
+    def new_cdp_session(self, page):
+        return FakeCDPSession(page)
 
     def new_page(self):
         page = FakePage("https://xueqiu.com/")
+        page.context = self
         self.pages.append(page)
         self.created.append(page)
         return page
@@ -70,6 +92,8 @@ class ChromeLaunchGuardTest(unittest.TestCase):
         good = FakePage("https://xueqiu.com/")
         ctx = FakeContext([frozen, good])
         self.assertIs(crawler_module.pick_healthy_page(ctx), good)
+        self.assertTrue(frozen.closed, "卡死标签应关掉，避免下轮复用")
+        self.assertEqual(frozen.last_timeout, crawler_module.PROBE_TIMEOUT_MS, "探活必须限时")
 
     def test_pick_healthy_page_opens_new_page_when_all_frozen(self):
         frozen = FakePage("https://xueqiu.com/1720252828/313276049", healthy=False)
@@ -77,6 +101,12 @@ class ChromeLaunchGuardTest(unittest.TestCase):
         page = crawler_module.pick_healthy_page(ctx)
         self.assertIsNot(page, frozen)
         self.assertEqual(len(ctx.created), 1)
+
+    def test_bounded_eval_passes_timeout_and_runs_js(self):
+        good = FakePage("https://xueqiu.com/")
+        ctx = FakeContext([good])
+        self.assertEqual(crawler_module.bounded_eval(good, "1+1", timeout_ms=4321), 2)
+        self.assertEqual(good.last_timeout, 4321)
 
 
 if __name__ == "__main__":

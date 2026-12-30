@@ -98,7 +98,18 @@ class XueqiuRiskControlTest(unittest.TestCase):
         self.assertEqual(len(detail_calls), 2, '偶发空正文恢复后不该触发风控急停')
 
     def test_fetch_detail_propagates_blocked_result(self):
+        class FakeCDPSession:
+            def send(self, method, params):
+                return {'result': {'value': {'ok': False, 'blocked': True,
+                                             'error': 'HTTP 567 安全策略拦截（访问提示）'}}}
+
+            def detach(self):
+                pass
+
         class FakePage:
+            def __init__(self, context=None):
+                self.context = context
+
             def is_closed(self):
                 return False
 
@@ -108,14 +119,18 @@ class XueqiuRiskControlTest(unittest.TestCase):
             def wait_for_selector(self, *a, **kw):
                 pass
 
-            def evaluate(self, script):
-                return {'ok': False, 'blocked': True, 'error': 'HTTP 567 安全策略拦截（访问提示）'}
+            def close(self, **kwargs):
+                pass
 
-        class FakeBrowser:
-            contexts = [type('Ctx', (), {'new_page': lambda self: FakePage()})()]
+        class FakeContext:
+            def new_page(self):
+                return FakePage(self)
+
+            def new_cdp_session(self, page):
+                return FakeCDPSession()
 
         crawler = BookCrawler.__new__(BookCrawler)
-        crawler._browser = FakeBrowser()
+        crawler._browser = type('Browser', (), {'contexts': [FakeContext()]})()
         result = crawler.fetch_detail('https://xueqiu.com/1720252828/1', retries=1)
         self.assertTrue(result.get('blocked'), 'DOM 页被风控拦截时不能吞掉 blocked 标记')
 

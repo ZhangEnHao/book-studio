@@ -12,6 +12,32 @@ import pacer
 
 logger = logging.getLogger(__name__)
 
+# Playwright 的 page.evaluate 没有 timeout：标签页渲染进程卡住、或页面内 fetch 永不返回时，
+# 调用会永久阻塞，宿主只能靠 90s 空闲超时报「引擎无响应」。
+# 所有页面求值改走 CDP Runtime.evaluate（带 timeout），复用标签前先限时探活。
+PROBE_TIMEOUT_MS = 2500
+EVAL_TIMEOUT_MS = 15000
+
+
+def bounded_eval(page, expression, timeout_ms=EVAL_TIMEOUT_MS):
+    """带超时的页面求值；超时抛异常，让上层跳过或重建卡死标签。"""
+    session = page.context.new_cdp_session(page)
+    try:
+        reply = session.send("Runtime.evaluate", {
+            "expression": expression,
+            "returnByValue": True,
+            "awaitPromise": True,
+            "timeout": int(timeout_ms),
+        })
+    finally:
+        try:
+            session.detach()
+        except Exception:
+            pass
+    if reply.get("exceptionDetails"):
+        raise RuntimeError(str(reply["exceptionDetails"].get("text") or "页面求值异常"))
+    return reply.get("result", {}).get("value")
+
 
 def chrome_launch_command(chrome_path, debug_port, profile_dir):
     """单实例 Chrome 启动命令行：最小化、不抢焦点，且刻意不使用无头模式。
@@ -48,16 +74,30 @@ def wait_for_cdp(probe, timeout=15.0, interval=0.25, sleeper=time.sleep):
         sleeper(interval)
 
 
-def pick_healthy_page(context):
-    """跳过已卡死的详情页标签，复用可用的雪球页面；没有就新开一个。"""
-    for page in context.pages:
+def pick_healthy_page(context, prefer_home=True):
+    """跳过并关掉所有卡死的标签，优先复用雪球主页；没有就新开一个。
+
+    详情页标签可能停在「暂时下线」等异常页面上，渲染进程或 fetch 卡死后不能用
+    普通 page.evaluate 探活（它没有超时，会连带把整个引擎拖死）。
+    """
+    candidates = list(context.pages)
+    if prefer_home:
+        candidates.sort(key=lambda item: 0 if (item.url or "").rstrip("/") == config.XUEQIU_HOME.rstrip("/") else 1)
+    healthy = None
+    for page in candidates:
         try:
             if page.is_closed() or "xueqiu.com" not in page.url:
                 continue
-            page.evaluate("1+1")
-            return page
+            bounded_eval(page, "1+1", timeout_ms=PROBE_TIMEOUT_MS)
+            if healthy is None:
+                healthy = page
         except Exception:
-            continue
+            try:
+                page.close(timeout=PROBE_TIMEOUT_MS)
+            except Exception:
+                pass
+    if healthy is not None:
+        return healthy
     page = context.new_page()
     if "xueqiu.com" not in page.url:
         page.goto(config.XUEQIU_HOME, wait_until="domcontentloaded", timeout=15000)
