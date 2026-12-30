@@ -160,3 +160,47 @@ test('公司短别名作比喻或枚举时不建公司章', () => {
   assert.equal(byId.get('3')?.topic, '读书随笔');
   assert.equal(byId.get('4')?.topic, '读书随笔');
 });
+
+test('投资人物、人物访谈、高尔夫与公司归属：通用题材按标题句式成类，泛词不误判', () => {
+  const rules = loadClassifyRules(RULES_FILE);
+  const cases: Array<[string, string]> = [
+    // 投资大师的原文、信件、股东会与身边人物
+    ['巴菲特公开发表的第一篇文章：《The Security I like best》', '投资人物'],
+    ['巴菲特2025年感恩节信（中文译文）', '投资人物'],
+    ['“99%和1%”——巴菲特1972年给喜诗糖果总裁的一封信', '投资人物'],
+    ['巴菲特身边的隐藏巨富们之 Bill Scott', '投资人物'],
+    // 演讲/访谈/录像：读书随笔的「演讲摘录」优先级更高，不被抢走
+    ['丁磊2005年在浙大的演讲', '人物访谈'],
+    ['乔布斯1992年在麻省理工的讲座 1/3', '人物访谈'],
+    ['黄仁勋接受央视《面对面》栏目采访的视频', '人物访谈'],
+    ['芒格演讲摘录', '读书随笔'],
+    // 高尔夫爱好与赛事
+    ['第38场球“破百”了', '高尔夫'],
+    ['几乎破九暨人生第一个Eagle', '高尔夫'],
+    ['高尔夫记杆小程序的说明书', '高尔夫'],
+    // 「量化工具」里的「化工」不是化工行业
+    ['借助量化工具进步', '其他'],
+  ];
+  const items = cases.map(([title], index) => item(String(index + 1), title));
+  const result = buildTopics(items, undefined, rules);
+  const byId = new Map(result.assignments);
+  for (let i = 0; i < cases.length; i += 1) {
+    const [title, expected] = cases[i];
+    const got = byId.get(String(i + 1))?.topic ?? '其他';
+    assert.equal(got, expected, `「${title}」期望 ${expected}，实际 ${got}`);
+  }
+});
+
+test('公司归属：潮玩上市公司及旗下 IP 达到篇数门槛后单独成章', () => {
+  const rules = loadClassifyRules(RULES_FILE);
+  const titles = [
+    '『泡泡玛特城市乐园』半日游',
+    '泡泡玛特打开了我的送礼新思路',
+    '北京王府中环“星星人”特展',
+  ];
+  const result = buildTopics(titles.map((title, index) => item(String(index + 1), title)), undefined, rules);
+  const byId = new Map(result.assignments);
+  for (let i = 0; i < titles.length; i += 1) {
+    assert.equal(byId.get(String(i + 1))?.topic, '泡泡玛特', `「${titles[i]}」应归入泡泡玛特`);
+  }
+});

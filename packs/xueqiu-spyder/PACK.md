@@ -15,8 +15,10 @@
   实现 `hello` / `auth.status` / `auth.login` / `profile.resolve` / `source.list` / `item.detail` / `asset.fetch` / `cover.render` / `selftest` / `shutdown`。
 - `classify-rules.json`：雪球通用投资领域分类规则（由 `pack.json` 的 `classifyRules` 声明），
   适用于任意雪球作者；书目录的 `_classify_rules.json` 仍可覆盖。
-  除主题词表外还含通用上市公司词表 `companyTopics`：标题提到名单中的公司且同公司达到 `companyMinDocs` 篇时，
-  按公司名单独成章（如「广汇能源」「海螺水泥」），单篇仍按主题归类，避免碎章。
+  除主题词表外还含通用上市公司词表 `companyTopics`：标题提到名单中的公司或旗下 IP 且同公司达到 `companyMinDocs` 篇时，
+  按公司名单独成章（如「广汇能源」「海螺水泥」「泡泡玛特」），单篇仍按主题归类，避免碎章。
+  标题句式还覆盖「投资人物」（投资大师原文/信件/股东会）、「人物访谈」（演讲/访谈/录像）、「高尔夫」等通用题材，
+  并避免把「量化工具」里的「化工」误判成化工行业。
 - `engine.py` / `runtime.py`：NDJSON 协议服务进程（端口文件握手）。
 
 ## 内容映射
